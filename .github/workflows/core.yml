@@ -40,11 +40,12 @@ jobs:
           if (Test-Path plugin/KotNode.HlrBridge.dll) { throw 'Disabled experimental HLR bridge must not enter Flatshot package.' }
           Get-ChildItem plugin -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content plugin/SHA256SUMS.txt
       - name: Publish plugin prerelease
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/rebrand/knot' && contains(github.event.head_commit.message, '[windows]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          Copy-Item assets/knot.svg plugin/knot.svg -Force
           Compress-Archive -Path plugin/* -DestinationPath Knot-AutoCAD2021.zip -Force
           gh release create "ci-knot-${{ github.run_id }}-${{ github.run_attempt }}" Knot-AutoCAD2021.zip --target "${{ github.sha }}" --title "Knot CI #${{ github.run_number }}" --notes "AutoCAD 2021 plugin; NETLOAD KotNode.AutoCAD.dll." --prerelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
