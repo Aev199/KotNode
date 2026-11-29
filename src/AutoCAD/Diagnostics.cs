@@ -30,7 +30,7 @@ namespace KotNode.AutoCAD
                 directory=directory??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KotNode","Logs");
                 Directory.CreateDirectory(directory);
                 var path=Path.Combine(directory,"trace-"+command+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".log");
-                File.WriteAllText(path,"KotNode "+Version+Environment.NewLine+string.Join(Environment.NewLine,steps)+Environment.NewLine,new UTF8Encoding(false));
+                File.WriteAllText(path,"Knot "+Version+Environment.NewLine+string.Join(Environment.NewLine,steps)+Environment.NewLine,new UTF8Encoding(false));
                 liveTrace=path;LastLog=path;return path;
             }
             catch{liveTrace=null;return null;}
@@ -44,7 +44,7 @@ namespace KotNode.AutoCAD
                 directory=directory??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KotNode","Logs");
                 Directory.CreateDirectory(directory);
                 string path=Path.Combine(directory,"error-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".log");
-                var body=new StringBuilder().AppendLine("KotNode "+Version).AppendLine("Assembly: "+typeof(Diagnostics).Assembly.Location).AppendLine("Runtime: "+Environment.Version).AppendLine("OS: "+Environment.OSVersion).AppendLine("Stage: "+Stage).AppendLine("Steps:").AppendLine(string.Join(Environment.NewLine,steps)).AppendLine("Exception:").AppendLine(exception.ToString());
+                var body=new StringBuilder().AppendLine("Knot "+Version).AppendLine("Assembly: "+typeof(Diagnostics).Assembly.Location).AppendLine("Runtime: "+Environment.Version).AppendLine("OS: "+Environment.OSVersion).AppendLine("Stage: "+Stage).AppendLine("Steps:").AppendLine(string.Join(Environment.NewLine,steps)).AppendLine("Exception:").AppendLine(exception.ToString());
                 File.WriteAllText(path,body.ToString(),new UTF8Encoding(true));LastLog=path;return path;
             }
             catch(Exception logError)

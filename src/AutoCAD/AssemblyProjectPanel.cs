@@ -108,7 +108,7 @@ namespace KotNode.AutoCAD
         internal void Guard(Action action)
         {
             try{action();}
-            catch(System.Exception ex){MessageBox.Show(ex.Message,"Проект KotNode (Schema 2)",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            catch(System.Exception ex){MessageBox.Show(ex.Message,"Проект Knot (Schema 2)",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         }
         internal void Need(){if(Project==null||Store==null)throw new InvalidOperationException("Сначала откройте или создайте проект Schema 2.");}
         internal string CurrentScope()=>scopeBox.SelectedIndex<=0?null:(string)scopeBox.SelectedItem;
@@ -122,7 +122,7 @@ namespace KotNode.AutoCAD
                 f.TextField("Название","name","Ограждение котлована");
                 f.ValidateFields=()=>{if(string.IsNullOrWhiteSpace(f.Get("code"))||string.IsNullOrWhiteSpace(f.Get("name")))throw new InvalidOperationException("Заполните шифр и название.");};
                 if(f.ShowDialog()!=DialogResult.OK)return;
-                using(var dlg=new SaveFileDialog{Filter="Проект KotNode v2 (*.knproject2.json)|*.knproject2.json",FileName="project.knproject2.json",OverwritePrompt=true})
+                using(var dlg=new SaveFileDialog{Filter="Проект Knot v2 (*.knproject2.json)|*.knproject2.json",FileName="project.knproject2.json",OverwritePrompt=true})
                 {
                     if(dlg.ShowDialog()!=DialogResult.OK)return;
                     if(File.Exists(dlg.FileName))throw new IOException("Выберите новое имя файла проекта.");
@@ -134,7 +134,7 @@ namespace KotNode.AutoCAD
         }
         void OpenProject()
         {
-            using(var dlg=new OpenFileDialog{Filter="Проект KotNode v2 (*.knproject2.json)|*.knproject2.json|JSON (*.json)|*.json"})
+            using(var dlg=new OpenFileDialog{Filter="Проект Knot v2 (*.knproject2.json)|*.knproject2.json|JSON (*.json)|*.json"})
             {
                 if(dlg.ShowDialog()!=DialogResult.OK)return;
                 var store=new AssemblyProjectStore(dlg.FileName);
@@ -149,7 +149,7 @@ namespace KotNode.AutoCAD
                 if(open.ShowDialog()!=DialogResult.OK)return;
                 var legacy=new ProjectStore(open.FileName).Load();
                 var migrated=AssemblyProject.FromLegacy(legacy);
-                using(var save=new SaveFileDialog{Title="Сохранить новый проект Schema 2",Filter="Проект KotNode v2 (*.knproject2.json)|*.knproject2.json",FileName=Path.GetFileNameWithoutExtension(open.FileName)+".v2.knproject2.json",OverwritePrompt=true})
+                using(var save=new SaveFileDialog{Title="Сохранить новый проект Schema 2",Filter="Проект Knot v2 (*.knproject2.json)|*.knproject2.json",FileName=Path.GetFileNameWithoutExtension(open.FileName)+".v2.knproject2.json",OverwritePrompt=true})
                 {
                     if(save.ShowDialog()!=DialogResult.OK)return;
                     if(string.Equals(Path.GetFullPath(save.FileName),Path.GetFullPath(open.FileName),StringComparison.OrdinalIgnoreCase))
@@ -172,7 +172,7 @@ namespace KotNode.AutoCAD
             if(idx<0||idx>=allIds.Count)return;
             var id=allIds[idx];
             if(Project.Uses.Any(u=>u.MarkId==id))throw new InvalidOperationException("Сначала удалите применения этой марки.");
-            if(MessageBox.Show("Удалить выбранную марку из проекта?","Проект KotNode",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            if(MessageBox.Show("Удалить выбранную марку из проекта?","Проект Knot",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             var p=ModelJson.Copy(Project);
             p.Assemblies.RemoveAll(a=>a.Id==id);
             p.Marks.RemoveAll(m=>m.Id==id);
@@ -307,7 +307,7 @@ namespace KotNode.AutoCAD
             if(palette==null)
             {
                 panel=new AssemblyProjectPanel();
-                palette=new PaletteSet("KotNode — Проект (Schema 2)",new Guid("c4e12f9b-83a1-4b22-9f4e-77c3b20f1e02")){Size=new Size(560,600),MinimumSize=new Size(480,460),KeepFocus=false};
+                palette=new PaletteSet("Knot — Проект (Schema 2)",new Guid("c4e12f9b-83a1-4b22-9f4e-77c3b20f1e02")){Size=new Size(560,600),MinimumSize=new Size(480,460),KeepFocus=false};
                 palette.Add("Проект 2.0",panel);
             }
             palette.Visible=true;
