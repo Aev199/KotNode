@@ -15,6 +15,11 @@ try {
     Copy-Item docs/USER_GUIDE_RU.md plugin/README_RU.md -Force
     Copy-Item docs/UI_UX_AUDIT_RU.md plugin/UI_UX_AUDIT_RU.md -Force
     Copy-Item docs/REVIEW_0_3_0_RU.md plugin/REVIEW_0_3_0_RU.md -Force
+    Copy-Item docs/REVIEW_0_3_[3-8]_RU.md plugin -Force
+    Copy-Item docs/AUTOCAD_GEOMETRY_CHECK_RU.md plugin/TEST_AUTOCAD_RU.md -Force
+    Copy-Item docs/GEOMETRY_CHECKPOINT_RU.md plugin/GEOMETRY_STATUS_RU.md -Force
+    Copy-Item docs/RD_FAMILIES_PLAN_RU.md plugin/RD_FAMILIES_PLAN_RU.md -Force
+    Copy-Item assets/knot.svg plugin/knot.svg -Force
     Copy-Item docs/prototype/preview.png plugin/preview.png -Force
     Write-Host 'Ready: plugin/KotNode.AutoCAD.dll. Load with NETLOAD in AutoCAD 2021.'
 } finally { Pop-Location }

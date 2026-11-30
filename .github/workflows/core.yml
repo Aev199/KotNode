@@ -38,14 +38,14 @@ jobs:
             Write-Host "$name : $($file.Length) bytes"
           }
           if (Test-Path plugin/KotNode.HlrBridge.dll) { throw 'Disabled experimental HLR bridge must not enter Flatshot package.' }
-          Get-ChildItem plugin -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content plugin/SHA256SUMS.txt
+          Get-ChildItem plugin -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content plugin/SHA256SUMS.txt
       - name: Publish plugin prerelease
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/rebrand/knot' && contains(github.event.head_commit.message, '[windows]'))
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/rebrand/knot' || github.ref == 'refs/heads/feat/rd-families') && contains(github.event.head_commit.message, '[windows]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Copy-Item assets/knot.svg plugin/knot.svg -Force
           Compress-Archive -Path plugin/* -DestinationPath Knot-AutoCAD2021.zip -Force
-          gh release create "ci-knot-${{ github.run_id }}-${{ github.run_attempt }}" Knot-AutoCAD2021.zip --target "${{ github.sha }}" --title "Knot CI #${{ github.run_number }}" --notes "AutoCAD 2021 plugin; NETLOAD KotNode.AutoCAD.dll." --prerelease
+          $version = (Get-Item plugin/KotNode.AutoCAD.dll).VersionInfo.FileVersion
+          gh release create "ci-knot-${{ github.run_id }}-${{ github.run_attempt }}" Knot-AutoCAD2021.zip --target "${{ github.sha }}" --title "Knot $version - AutoCAD 2021" --notes "AutoCAD 2021 plugin; NETLOAD KotNode.AutoCAD.dll. Start with TEST_AUTOCAD_RU.md in the archive." --prerelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
