@@ -413,7 +413,7 @@ namespace KotNode.AutoCAD
                         var auxRef=ReviewBlock(nodesDb,tr,new Point3d(8000,1000,0));
                         AssemblyDrawing.AddAuxiliary(nodesDb,tr,a,new[]{auxRef.ObjectId});
                         bool refused=false;
-                        try{AssemblyViews.AttachSnapshot(nodesDb,tr,bAfter,auxRef,new AssemblyViews.ViewData{Name="Wrong owner"});}
+                        try{AssemblyViews.AttachSnapshot(nodesDb,tr,bAfter,auxRef,new AssemblyViews.ViewData{Name="Wrong owner",Frame=new RigidPlacement()});}
                         catch(InvalidOperationException){refused=true;}
                         Assert(refused&&AssemblyViews.Find(nodesDb,tr,bAfter).All(v=>v.Reference.ObjectId!=auxRef.ObjectId),
                             "Import cannot steal another node's auxiliary block",log);
@@ -428,7 +428,11 @@ namespace KotNode.AutoCAD
                         var av=AssemblyViews.Find(nodesDb,tr,a).Single();var bv=AssemblyViews.Find(nodesDb,tr,bAfter).Single();
                         var adim=ReviewDimension(nodesDb,tr,a,av);var bdim=ReviewDimension(nodesDb,tr,bAfter,bv);
                         var legacyRef=ReviewBlock(nodesDb,tr,new Point3d(13000,1000,0));
-                        var legacyData=new AssemblyViews.ViewData{Name="Legacy movable view"};
+                        bool badFrameRejected=false;
+                        try{AssemblyViews.AttachSnapshot(nodesDb,tr,bAfter,legacyRef,new AssemblyViews.ViewData{Name="Missing plane"});}
+                        catch(InvalidOperationException){badFrameRejected=true;}
+                        Assert(badFrameRejected&&legacyRef.ExtensionDictionary.IsNull,"Snapshot without a projection plane is rejected before metadata is written",log);
+                        var legacyData=new AssemblyViews.ViewData{Name="Legacy movable view",Frame=new RigidPlacement()};
                         AssemblyViews.AttachSnapshot(nodesDb,tr,bAfter,legacyRef,legacyData);
                         legacyData.ManualSnapshot=false;AssemblyViews.Save(legacyRef,tr,legacyData);
                         var legacyBefore=legacyRef.Position;var liveBefore=bv.Reference.Position;

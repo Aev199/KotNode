@@ -94,6 +94,13 @@ namespace KotNode.AutoCAD
             using(var sha=SHA256.Create())
                 return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(ModelJson.Write(mark))));
         }
+        static void ValidateData(ViewData data)
+        {
+            if(data==null||data.Id==Guid.Empty||string.IsNullOrWhiteSpace(data.Name))
+                throw new InvalidOperationException("Повреждены данные представления.");
+            if(data.Frame==null)throw new InvalidOperationException("Не задана плоскость представления «"+data.Name+"».");
+            data.Frame.Validate();
+        }
         internal static List<Entry> Find(Database db,Transaction tr,AssemblyMark mark)
         {
             var result=new List<Entry>();
@@ -104,9 +111,8 @@ namespace KotNode.AutoCAD
                 var dict=(DBDictionary)tr.GetObject(b.ExtensionDictionary,OpenMode.ForRead);
                 var data=AssemblyDrawing.Read<ViewData>(dict,Key,tr);
                 if(data==null||data.Handle!=b.Handle.ToString()||data.MarkId!=mark.Id)continue;
-                if(data.Id==Guid.Empty||data.Frame==null||string.IsNullOrWhiteSpace(data.Name)||result.Any(e=>e.Data.Id==data.Id))
-                    throw new InvalidOperationException("Повреждены данные представления.");
-                data.Frame.Validate();
+                ValidateData(data);
+                if(result.Any(e=>e.Data.Id==data.Id))throw new InvalidOperationException("Повторный идентификатор представления.");
                 result.Add(new Entry{Reference=b,Data=data});
             }
             return result;
@@ -123,6 +129,8 @@ namespace KotNode.AutoCAD
         }
         internal static void Save(BlockReference b,Transaction tr,ViewData data)
         {
+            // Reject unreadable metadata before modifying the native reference/dictionary.
+            ValidateData(data);
             if(!b.IsWriteEnabled)b.UpgradeOpen();
             if(b.ExtensionDictionary.IsNull)b.CreateExtensionDictionary();
             data.Handle=b.Handle.ToString();
