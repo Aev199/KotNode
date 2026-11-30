@@ -485,6 +485,38 @@ namespace KotNode.AutoCAD
                     }
                 });
 
+                using(var barDb=new Database(true,true))
+                WithDatabase(barDb,_=>{
+                    using(var tr=barDb.TransactionManager.StartTransaction())
+                    {
+                        var mark=new AssemblyMark{Code="E2E-BAR",Name="Гнутый анкер"};
+                        var part=new PartDefinition{Name="Анкер",Position="24",Kind=PartKind.Rebar,
+                            Rebar=new RebarShape{Diameter=20,Points=new List<Vector3>{new Vector3(0,0,0),new Vector3(-100,0,0),new Vector3(-966,0,-500)},BendRadii=new List<double>{90}}};
+                        var inst=mark.AddPart(part,new RigidPlacement());
+                        AssemblyDrawing.Insert(barDb,tr,mark,inst,AssemblyDrawing.Geometry(barDb,tr,part));AssemblyDrawing.Save(barDb,tr,mark);
+                        var refs=AssemblyDrawing.Synchronize(barDb,tr,mark);var draft=KotNode.Core.Json.Copy(mark);
+                        draft.Parameters.Add(new MarkParameter{Name="Angle",Value=45});
+                        draft.RebarBindings.Add(new RebarPathBinding{PartId=part.Id,Profile=RebarBendProfile.Periodic,Points=new List<RebarPointExpr>{
+                            new RebarPointExpr{X="0",Y="0",Z="0"},new RebarPointExpr{X="-100",Y="0",Z="0"},
+                            new RebarPointExpr{X="-100-1000*cos(Angle)",Y="0",Z="-1000*sin(Angle)"}},MandrelDiameters=new List<string>{"160"}});
+                        ParametricCommands.ApplyParameterDraft(barDb,tr,mark,draft,refs);
+                        var saved=AssemblyDrawing.Load(barDb,tr);var shape=saved.Parts.Single().Rebar;
+                        Assert(saved.Schema==13&&saved.RebarBindings.Count==1&&Math.Abs(shape.BendRadii.Single()-90)<1e-8&&Math.Abs(shape.Points[1].Z)<1e-8,
+                            "NAPARAMS persists bent-bar formulas, tooling conversion and horizontal branch",log);
+                        var block=(BlockTableRecord)tr.GetObject(refs[inst.Id].BlockTableRecord,OpenMode.ForRead);
+                        var solids=block.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().ToList();
+                        double volume=Math.PI*100*shape.CenterlineLengthMm();
+                        Assert(solids.Count==3&&Math.Abs(solids.Sum(b=>b.MassProperties.Volume)-volume)<volume*1e-6,
+                            "Formula-driven bar rebuilds two straight solids and a circular bend with analytic volume",log);
+                        string before=KotNode.Core.Json.Write(saved);draft=KotNode.Core.Json.Copy(saved);draft.RebarBindings[0].MandrelDiameters[0]="100";
+                        bool rejected=false;
+                        try{ParametricCommands.ApplyParameterDraft(barDb,tr,saved,draft,refs);}catch(System.IO.InvalidDataException){rejected=true;}
+                        Assert(rejected&&KotNode.Core.Json.Write(AssemblyDrawing.Load(barDb,tr))==before,
+                            "Undersized mandrel is rejected before DWG data is overwritten",log);
+                        tr.Commit();
+                    }
+                });
+
                 // --- TEST 2: All 4 Built-In Families + Live 3D Angled Pipe-to-Waler Re-Solve + SaveAs DWG ---
                 var families=NodeFamilyLibrary.BuiltIn();
                 for(int fi=0;fi<3;fi++)

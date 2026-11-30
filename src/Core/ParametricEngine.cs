@@ -468,6 +468,7 @@ namespace KotNode.Core
                 }
             }
 
+            report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);
             EndPlaneLinks.ClearDerivedCuts(draft);
             // Validate final dimensions together, never transient combinations.
             foreach(var part in draft.Parts)part.Validate();
@@ -590,6 +591,7 @@ namespace KotNode.Core
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
+            if(RebarPathFormulas.HasBindings(draft))draft.Schema=Math.Max(draft.Schema,13);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;
@@ -598,6 +600,7 @@ namespace KotNode.Core
             mark.Parameters=draft.Parameters;
             mark.Bindings=draft.Bindings;
             mark.PolygonBindings=draft.PolygonBindings;
+            mark.RebarBindings=draft.RebarBindings;
             mark.PlacementRules=draft.PlacementRules;
             mark.EndPlaneLinks=draft.EndPlaneLinks;
             return report;

@@ -53,7 +53,7 @@ static class Program
         }
         if(result==0)
         {
-            try{PolygonFormulaSmoke.Run();}
+            try{PolygonFormulaSmoke.Run();RebarPathSmoke.Run();}
             catch(Exception error){Console.Error.WriteLine(error);result=1;}
         }
         return result;

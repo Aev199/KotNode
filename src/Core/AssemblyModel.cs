@@ -18,6 +18,7 @@ namespace KotNode.Core
         public List<WeldDefinition> WeldDefinitions { get; set; }=new List<WeldDefinition>();
         public List<MarkParameter> Parameters { get; set; } = new List<MarkParameter>();
         public List<PartBinding> Bindings { get; set; } = new List<PartBinding>();
+        public List<RebarPathBinding> RebarBindings { get; set; } = new List<RebarPathBinding>();
         public List<PolygonBinding> PolygonBindings { get; set; } = new List<PolygonBinding>();
         public List<EndPlaneLink> EndPlaneLinks { get; set; } = new List<EndPlaneLink>();
         public List<PlacementRule> PlacementRules { get; set; } = new List<PlacementRule>();
@@ -25,7 +26,7 @@ namespace KotNode.Core
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -59,6 +60,8 @@ namespace KotNode.Core
             KotNode.Core.EndPlaneLinks.Validate(this);
             Guard.Require(Schema>=9||!SupportFacePlacement.HasRules(this),"Размещение по опорной поверхности требует версии модели 9.");
             SupportFacePlacement.Validate(this);
+            Guard.Require(Schema>=13||!RebarPathFormulas.HasBindings(this),"Формулы оси стержня требуют версии модели 13 (Knot 0.3.10).");
+            RebarPathFormulas.Validate(this);
         }
 
         public List<AssemblySpecRow> Specification()
@@ -146,7 +149,7 @@ namespace KotNode.Core
         {
             Validate();
             KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,new[]{instanceId});
-            SupportFacePlacement.RemoveReferencesTo(this,new[]{instanceId});
+            RemovePlacementReferencesTo(new[]{instanceId});
             Instances.Remove(FindInstance(instanceId));
         }
 
@@ -159,10 +162,13 @@ namespace KotNode.Core
             Guard.Require(live.All(id=>Instances.Any(i=>i.Id==id)), "Неизвестный экземпляр на чертеже.");
             var removed=Instances.Where(i=>!live.Contains(i.Id)).ToList();
             KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,removed.Select(i=>i.Id));
-            SupportFacePlacement.RemoveReferencesTo(this,removed.Select(i=>i.Id));
+            RemovePlacementReferencesTo(removed.Select(i=>i.Id));
             var affected=new HashSet<Guid>(removed.Select(i=>i.PartId));
             Instances.RemoveAll(i=>!live.Contains(i.Id));
             Parts.RemoveAll(p=>affected.Contains(p.Id)&&!Instances.Any(i=>i.PartId==p.Id));
+            RebarBindings?.RemoveAll(b=>!Parts.Any(p=>p.Id==b.PartId));
+            Bindings?.RemoveAll(b=>!Parts.Any(p=>p.Id==b.PartId));
+            PolygonBindings?.RemoveAll(b=>!Parts.Any(p=>p.Id==b.PartId));
             return removed.Count;
         }
 
@@ -173,6 +179,15 @@ namespace KotNode.Core
             Guard.Require(part != null, "Деталь не найдена.");
             Guard.Require(!Instances.Any(i => i.PartId == partId), "Деталь используется в узле.");
             Parts.Remove(part);
+            RebarBindings?.RemoveAll(b=>b.PartId==partId);
+            Bindings?.RemoveAll(b=>b.PartId==partId);
+            PolygonBindings?.RemoveAll(b=>b.PartId==partId);
+        }
+
+        void RemovePlacementReferencesTo(IEnumerable<Guid> ids)
+        {
+            var removed=new HashSet<Guid>(ids);
+            PlacementRules?.RemoveAll(r=>r!=null&&(removed.Contains(r.TargetInstanceId)||removed.Contains(r.ReferenceInstanceId)));
         }
 
         private PartInstance FindInstance(Guid id)

@@ -59,6 +59,8 @@ namespace KotNode.AutoCAD
             mark.Parameters=draft.Parameters;
             mark.Bindings=draft.Bindings;
             mark.PolygonBindings=draft.PolygonBindings;
+            mark.RebarBindings=draft.RebarBindings;
+            if(RebarPathFormulas.HasBindings(mark))mark.Schema=Math.Max(mark.Schema,13);
             mark.PlacementRules=draft.PlacementRules;
             AssemblyViews.UpgradeReferences(db,tr,mark,refs);
             var report=ParametricEngine.Solve(mark);
@@ -155,6 +157,7 @@ namespace KotNode.AutoCAD
         readonly DataGridView bindingsGrid=MakeGrid();
         readonly DataGridView rulesGrid=MakeGrid();
         readonly DataGridView contoursGrid=MakeGrid();
+        readonly DataGridView rebarGrid=MakeGrid();
 
         static DataGridView MakeGrid()=>new DataGridView
         {
@@ -171,6 +174,7 @@ namespace KotNode.AutoCAD
             this.mark=mark;
             if(mark.Parameters==null)mark.Parameters=new List<MarkParameter>();
             if(mark.Bindings==null)mark.Bindings=new List<PartBinding>();
+            if(mark.RebarBindings==null)mark.RebarBindings=new List<RebarPathBinding>();
             if(mark.PolygonBindings==null)mark.PolygonBindings=new List<PolygonBinding>();
             if(mark.PlacementRules==null)mark.PlacementRules=new List<PlacementRule>();
             AutoScaleMode=AutoScaleMode.Dpi;
@@ -183,6 +187,7 @@ namespace KotNode.AutoCAD
             tabs.TabPages.Add(BuildBindingsTab());
             tabs.TabPages.Add(BuildRulesTab());
             tabs.TabPages.Add(BuildContoursTab());
+            tabs.TabPages.Add(BuildRebarTab());
 
             var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=44,AutoSize=false,WrapContents=false,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(6)};
             var ok=new Button{Text="Применить и перестроить",AutoSize=true,Height=28,FlatStyle=FlatStyle.System};
@@ -203,6 +208,7 @@ namespace KotNode.AutoCAD
             SetWidths(bindingsGrid,260,230,340);
             SetWidths(rulesGrid,170,220,200,200,80,260);
             SetWidths(contoursGrid,320,150,190);
+            SetWidths(rebarGrid,290,90,90,310);
             ResumeLayout(false);
             Diagnostics.Step("Параметры: форма создана");
         }
@@ -356,6 +362,45 @@ namespace KotNode.AutoCAD
             }
         }
 
+        TabPage BuildRebarTab()
+        {
+            var tab=new TabPage("Оси стержней"){Padding=new Padding(4)};
+            var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true};
+            var add=new Button{Text="+ Формулы оси",AutoSize=true};
+            var edit=new Button{Text="Изменить",AutoSize=true};
+            var remove=new Button{Text="Удалить привязку",AutoSize=true};
+            add.Click+=(s,e)=>EditSafely(()=>EditRebarPath(true));edit.Click+=(s,e)=>EditSafely(()=>EditRebarPath(false));
+            rebarGrid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0)EditSafely(()=>EditRebarPath(false));};
+            remove.Click+=(s,e)=>EditSafely(()=>{
+                if(rebarGrid.CurrentRow==null)return;ReadParamsFromGrid();
+                var id=(Guid)rebarGrid.CurrentRow.Tag;mark.RebarBindings.RemoveAll(b=>b.PartId==id);LoadGrids();
+            });
+            bar.Controls.Add(add);bar.Controls.Add(edit);bar.Controls.Add(remove);rebarGrid.ReadOnly=true;
+            rebarGrid.Columns.Add("Part","Стержень");rebarGrid.Columns.Add("Points","Точек");rebarGrid.Columns.Add("Bends","Гибов");rebarGrid.Columns.Add("Rule","Проверка оправки");
+            var help=new Label{Dock=DockStyle.Bottom,Height=48,Padding=new Padding(6),Text=
+                "Сначала NAREBAR: задайте нужное число точек. Формулы задают локальную ось и диаметры оправок.\n"+
+                "Отмена ничего не записывает. Удаление привязки оставляет последнюю применённую ось и радиусы."};
+            tab.Controls.Add(rebarGrid);tab.Controls.Add(bar);tab.Controls.Add(help);return tab;
+        }
+        void EditRebarPath(bool add)
+        {
+            ReadParamsFromGrid();Guid partId;
+            if(add)
+            {
+                var parts=mark.Parts.Where(p=>p.Kind==PartKind.Rebar&&!mark.RebarBindings.Any(b=>b.PartId==p.Id))
+                    .ToDictionary(p=>p.Id.ToString(),p=>"Поз. "+p.Position+" — "+p.Name);
+                if(parts.Count==0)throw new InvalidOperationException("Нет стержней без привязки. Создайте NAREBAR или измените существующую привязку.");
+                using(var choice=new Fields("Стержень для формул оси"))
+                {choice.Choice("Стержень","part",parts,parts.Keys.First());if(choice.ShowDialog(this)!=DialogResult.OK)return;partId=Guid.Parse(choice.Get("part"));}
+            }
+            else{if(rebarGrid.CurrentRow==null)return;partId=(Guid)rebarGrid.CurrentRow.Tag;}
+            using(var editor=new RebarPathDialog(mark,partId))
+            {
+                if(editor.ShowDialog(this)!=DialogResult.OK)return;
+                mark.RebarBindings.RemoveAll(b=>b.PartId==partId);mark.RebarBindings.Add(editor.Binding);LoadGrids();
+            }
+        }
+
         TabPage BuildRulesTab()
         {
             var tab=new TabPage("Положение, 3D-углы и массивы"){Padding=new Padding(4)};
@@ -438,7 +483,7 @@ namespace KotNode.AutoCAD
 
         void LoadGrids()
         {
-            paramsGrid.SuspendLayout();bindingsGrid.SuspendLayout();rulesGrid.SuspendLayout();contoursGrid.SuspendLayout();
+            paramsGrid.SuspendLayout();bindingsGrid.SuspendLayout();rulesGrid.SuspendLayout();contoursGrid.SuspendLayout();rebarGrid.SuspendLayout();
             try
             {
             Diagnostics.Step("Параметры: таблица параметров");
@@ -460,6 +505,15 @@ namespace KotNode.AutoCAD
                     binding.Outer?.Count??0,binding.RoundHoles?.Count??0);
                 contoursGrid.Rows[row].Tag=binding.PartId;
             }
+            rebarGrid.Rows.Clear();
+            foreach(var binding in mark.RebarBindings)
+            {
+                var part=mark.Parts.FirstOrDefault(p=>p.Id==binding.PartId);
+                int row=rebarGrid.Rows.Add(part==null?"Отсутствующий стержень":"Поз. "+part.Position+" — "+part.Name,
+                    binding.Points?.Count??0,binding.MandrelDiameters?.Count??0,
+                    binding.Profile==RebarBendProfile.Smooth?"СП 63: гладкий":"СП 63: периодический");
+                rebarGrid.Rows[row].Tag=binding.PartId;
+            }
             Diagnostics.Step("Параметры: таблица размещения");
             rulesGrid.Rows.Clear();
             foreach(var r in mark.PlacementRules)
@@ -477,7 +531,7 @@ namespace KotNode.AutoCAD
                     r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray?r.ExprCount:"—",supportName);
             }
             }
-            finally{contoursGrid.ResumeLayout(false);rulesGrid.ResumeLayout(false);bindingsGrid.ResumeLayout(false);paramsGrid.ResumeLayout(false);}
+            finally{rebarGrid.ResumeLayout(false);contoursGrid.ResumeLayout(false);rulesGrid.ResumeLayout(false);bindingsGrid.ResumeLayout(false);paramsGrid.ResumeLayout(false);}
         }
 
         void ReadParamsFromGrid()

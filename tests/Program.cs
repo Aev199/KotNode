@@ -58,6 +58,7 @@ class Program
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
   PolygonFormulaTests.Run();
+  RebarPathTests.Run();
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
   SupportFacePlacementTests.Run();
