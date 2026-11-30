@@ -191,7 +191,7 @@ namespace KotNode.AutoCAD
             AcceptButton=ok;CancelButton=cancel;
             SetWidths(paramsGrid,140,250,110,260,70);
             SetWidths(bindingsGrid,260,230,340);
-            SetWidths(rulesGrid,170,220,200,200,80);
+            SetWidths(rulesGrid,170,220,200,200,80,260);
             ResumeLayout(false);
             Diagnostics.Step("Параметры: форма создана");
         }
@@ -299,6 +299,7 @@ namespace KotNode.AutoCAD
             rulesGrid.Columns.Add("XYZ","Смещение (X, Y, Z)");
             rulesGrid.Columns.Add("Rot","3D-углы (Rx, Ry, Rz)");
             rulesGrid.Columns.Add("Count","Кол-во");
+            rulesGrid.Columns.Add("Support","Опора / поверхность");
             tab.Controls.Add(rulesGrid);tab.Controls.Add(bar);
             return tab;
         }
@@ -312,6 +313,7 @@ namespace KotNode.AutoCAD
                 {
                     {"OffsetFromPart","Смещение и 3D-углы (Rx, Ry, Rz)"},
                     {"OnPipeSurface","Привязка к поверхности трубы"},
+                    {"OnSupportFace","Размещение по плоскости листа / двутавра"},
                     {"CircularArray","Круговой массив"},
                     {"LinearArray","Линейный массив"}
                 };
@@ -324,19 +326,34 @@ namespace KotNode.AutoCAD
                 var refMap=new Dictionary<string,string>{{Guid.Empty.ToString(),"(Мировая СК — без опоры)"}};
                 foreach(var kv in instMap)refMap[kv.Key]=kv.Value;
                 f.Choice("Опорный экземпляр","ref",refMap,Guid.Empty.ToString());
-                f.TextField("Формула X / шаг X","x","0");
-                f.TextField("Формула Y / шаг Y","y","0");
-                f.TextField("Формула Z / шаг Z","z","0");
+                f.TextField("X / шаг X / касательная поверхности","x","0");
+                f.TextField("Y / шаг Y / касательная поверхности","y","0");
+                f.TextField("Z / шаг Z / нормаль поверхности","z","0");
                 f.TextField("Угол вокруг X (Rx), град","rx","0");
                 f.TextField("Угол вокруг Y (Ry), град","ry","0");
                 f.TextField("Угол вокруг Z (Rz), град","rz","0");
                 f.TextField("Количество (для массивов)","cnt","1");
-                if(f.ShowDialog()!=DialogResult.OK)return;
+                if(f.ShowDialog(this)!=DialogResult.OK)return;
                 var kind=(PlacementRuleKind)Enum.Parse(typeof(PlacementRuleKind),f.Get("kind"));
+                var supportFace=PlateFace.Top;
+                if(kind==PlacementRuleKind.OnSupportFace)
+                {
+                    var refId=Guid.Parse(f.Get("ref"));
+                    var refInstance=mark.Instances.FirstOrDefault(i=>i.Id==refId);
+                    if(refInstance==null||refId==Guid.Parse(f.Get("target")))throw new InvalidOperationException("Выберите другую опорную деталь вместо мировой СК.");
+                    var support=mark.Parts.Single(p=>p.Id==refInstance.PartId);
+                    var options=SupportFaceOptions.For(support);
+                    using(var surface=new Fields("Опорная поверхность — "+support.Name))
+                    {
+                        surface.Choice("Именованная плоскость (локальные оси)","face",options,options.Keys.First());
+                        if(surface.ShowDialog(this)!=DialogResult.OK)return;
+                        supportFace=(PlateFace)Enum.Parse(typeof(PlateFace),surface.Get("face"));
+                    }
+                }
                 ReadParamsFromGrid();
                 mark.PlacementRules.Add(new PlacementRule
                 {
-                    Kind=kind,
+                    Kind=kind,SupportFace=supportFace,
                     TargetInstanceId=Guid.Parse(f.Get("target")),
                     ReferenceInstanceId=Guid.Parse(f.Get("ref")),
                     ExprX=f.Get("x").Trim(),ExprY=f.Get("y").Trim(),ExprZ=f.Get("z").Trim(),
@@ -370,10 +387,14 @@ namespace KotNode.AutoCAD
                 var inst=mark.Instances.FirstOrDefault(i=>i.Id==r.TargetInstanceId);
                 var part=inst==null?null:mark.Parts.FirstOrDefault(p=>p.Id==inst.PartId);
                 string rz=string.IsNullOrWhiteSpace(r.ExprRotZDeg)||r.ExprRotZDeg=="0"?r.ExprAngleDeg:r.ExprRotZDeg;
+                var supportInstance=mark.Instances.FirstOrDefault(i=>i.Id==r.ReferenceInstanceId);
+                var supportPart=supportInstance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==supportInstance.PartId);
+                string supportName=supportPart==null?"Мировая СК":supportPart.Name;
+                if(r.Kind==PlacementRuleKind.OnSupportFace)supportName+=" / "+SupportFaceOptions.Label(r.SupportFace);
                 rulesGrid.Rows.Add(r.Kind.ToString(),part==null?"?":part.Name,
                     (r.ExprX??"0")+", "+(r.ExprY??"0")+", "+(r.ExprZ??"0"),
                     (r.ExprRotXDeg??"0")+", "+(r.ExprRotYDeg??"0")+", "+(rz??"0"),
-                    r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray?r.ExprCount:"—");
+                    r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray?r.ExprCount:"—",supportName);
             }
             }
             finally{rulesGrid.ResumeLayout(false);bindingsGrid.ResumeLayout(false);paramsGrid.ResumeLayout(false);}

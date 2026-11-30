@@ -1405,7 +1405,7 @@ namespace KotNode.AutoCAD
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
             if(!EditForm(part))return;
             m.ReplaceDefinition(part.Id,part);
-            if(m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)
+            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m))
             {
                 var report=ParametricEngine.Solve(m);
                 ParametricCommands.ApplySolvedMark(doc.Database,tr,m,refs,report);

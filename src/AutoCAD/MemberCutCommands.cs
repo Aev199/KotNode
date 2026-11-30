@@ -69,16 +69,7 @@ namespace KotNode.AutoCAD
                         var target=mark.Instances.Single(i=>i.Id==targetRef.Key);
                         var plate=mark.Parts.Single(p=>p.Id==target.PartId);
                         var supportedFaces=EndPlaneLinks.SupportedFaces(plate);
-                        var faces=new Dictionary<string,string>{{"Bottom","Bottom — низ, Z=0"},{"Top","Top — верх, Z=t"}};
-                        if(plate.Kind==PartKind.RectangularPlate)
-                        {faces.Add("XMin","XMin — X=0");faces.Add("XMax","XMax — X=L");faces.Add("YMin","YMin — Y=0");faces.Add("YMax","YMax — Y=W");}
-                        if(plate.Kind==PartKind.IBeam)
-                        {
-                            faces=new Dictionary<string,string>{
-                                {"BeamUpperOuter","Верхняя полка: снаружи (+Y)"},{"BeamLowerOuter","Нижняя полка: снаружи (-Y)"},
-                                {"BeamUpperInner","Верхняя полка: изнутри (-Y)"},{"BeamLowerInner","Нижняя полка: изнутри (+Y)"},
-                                {"BeamWebPositive","Стенка: сторона +X"},{"BeamWebNegative","Стенка: сторона -X"}};
-                        }
+                        var faces=SupportFaceOptions.For(plate);
                         using(var f=new Fields("Связь торца с опорной плоскостью"))
                         {
                             f.Choice("Плоскость (локальные оси опоры)","face",faces,linked!=null&&faces.ContainsKey(linked.Face.ToString())?linked.Face.ToString():supportedFaces[0].ToString());

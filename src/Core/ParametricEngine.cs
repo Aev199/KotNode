@@ -39,11 +39,12 @@ namespace KotNode.Core
         public List<VertexExpr> Outer { get; set; }=new List<VertexExpr>();
         public List<RoundHoleExpr> RoundHoles { get; set; }=new List<RoundHoleExpr>();
     }
-    public enum PlacementRuleKind { OffsetFromPart=0, OnPipeSurface=1, CircularArray=2, LinearArray=3 }
+    public enum PlacementRuleKind { OffsetFromPart=0, OnPipeSurface=1, CircularArray=2, LinearArray=3, OnSupportFace=4 }
     public sealed class PlacementRule
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public PlacementRuleKind Kind { get; set; }
+        public PlateFace SupportFace { get; set; }=PlateFace.Top;
         public Guid TargetInstanceId { get; set; }
         public Guid ReferenceInstanceId { get; set; }
         public string ExprX { get; set; }="0";
@@ -467,6 +468,17 @@ namespace KotNode.Core
                         target.Placement=rel.InParent(refFrame);
                         report.UpdatedInstances++;
                     }
+                    else if(rule.Kind==PlacementRuleKind.OnSupportFace)
+                    {
+                        Guard.Require(refInst!=null&&refInst.Id!=target.Id,"Для размещения по поверхности выберите другую опорную деталь.");
+                        var support=draft.Parts.Single(p=>p.Id==refInst.PartId);
+                        var face=EndPlaneLinks.FacePlane(support,rule.SupportFace).InParent(refFrame);
+                        var rel=RelativeEuler(EvalOrZero(rule.ExprX,report.Values),EvalOrZero(rule.ExprY,report.Values),EvalOrZero(rule.ExprZ,report.Values),
+                            EvalOrZero(rule.ExprRotXDeg,report.Values),EvalOrZero(rule.ExprRotYDeg,report.Values),
+                            EvalOrZero(rule.ExprRotZDeg,report.Values)+EvalOrZero(rule.ExprAngleDeg,report.Values));
+                        target.Placement=rel.InParent(face);
+                        report.UpdatedInstances++;
+                    }
                     else if(rule.Kind==PlacementRuleKind.OnPipeSurface)
                     {
                         Guard.Require(refInst!=null,"Для OnPipeSurface укажите экземпляр трубы.");
@@ -549,6 +561,7 @@ namespace KotNode.Core
             if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=Math.Max(draft.Schema,6);
             if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
             if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
+            if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

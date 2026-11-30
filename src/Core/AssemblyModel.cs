@@ -25,7 +25,7 @@ namespace KotNode.Core
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -54,6 +54,8 @@ namespace KotNode.Core
             Guard.Require(Schema>=7||EndPlaneLinks==null||EndPlaneLinks.Count==0,"Связи торцов требуют версии модели 7.");
             Guard.Require(Schema>=8||!KotNode.Core.EndPlaneLinks.HasBeamSupport(this),"Связи с двутавром требуют версии модели 8.");
             KotNode.Core.EndPlaneLinks.Validate(this);
+            Guard.Require(Schema>=9||!SupportFacePlacement.HasRules(this),"Размещение по опорной поверхности требует версии модели 9.");
+            SupportFacePlacement.Validate(this);
         }
 
         public List<AssemblySpecRow> Specification()
@@ -135,6 +137,7 @@ namespace KotNode.Core
         {
             Validate();
             KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,new[]{instanceId});
+            SupportFacePlacement.RemoveReferencesTo(this,new[]{instanceId});
             Instances.Remove(FindInstance(instanceId));
         }
 
@@ -147,6 +150,7 @@ namespace KotNode.Core
             Guard.Require(live.All(id=>Instances.Any(i=>i.Id==id)), "Неизвестный экземпляр на чертеже.");
             var removed=Instances.Where(i=>!live.Contains(i.Id)).ToList();
             KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,removed.Select(i=>i.Id));
+            SupportFacePlacement.RemoveReferencesTo(this,removed.Select(i=>i.Id));
             var affected=new HashSet<Guid>(removed.Select(i=>i.PartId));
             Instances.RemoveAll(i=>!live.Contains(i.Id));
             Parts.RemoveAll(p=>affected.Contains(p.Id)&&!Instances.Any(i=>i.PartId==p.Id));
