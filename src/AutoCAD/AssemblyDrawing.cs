@@ -221,7 +221,7 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            var solid=Extrude(Ring(p.Outer),p.Thickness);
+            var solid=Extrude(Ring(p.Contour().Points),p.Thickness);
             try
             {
                 foreach(var hole in p.Holes)

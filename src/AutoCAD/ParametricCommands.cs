@@ -274,6 +274,8 @@ namespace KotNode.AutoCAD
                     {"EndCuts.Start.AngleXDeg","Начало: угол торца в XZ"},{"EndCuts.Start.AngleYDeg","Начало: угол торца в YZ"},{"EndCuts.Start.OffsetMm","Начало: отступ подрезки"},
                     {"EndCuts.End.AngleXDeg","Конец: угол торца в XZ"},{"EndCuts.End.AngleYDeg","Конец: угол торца в YZ"},{"EndCuts.End.OffsetMm","Конец: отступ подрезки"}
                 };
+                foreach(var vertex in mark.Parts.Where(p=>p.Kind==PartKind.PolygonPlate).SelectMany(p=>p.PolygonPlate.Corners??new List<PlateCorner>()).Select(c=>c.VertexIndex).Distinct().OrderBy(i=>i))
+                    props.Add(PlateCorners.BindingProperty(vertex),"Контурный лист: размер обработки вершины "+(vertex+1));
                 f.Choice("Свойство","prop",props,"Plate.Length");
                 f.TextField("Формула","formula","L");
                 f.ValidateFields=()=>{if(string.IsNullOrWhiteSpace(f.Get("formula")))throw new InvalidOperationException("Введите формулу.");};

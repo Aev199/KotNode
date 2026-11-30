@@ -39,6 +39,8 @@ namespace KotNode.Core
                     var plate=p.PolygonPlate;
                     double w=plate.StockLengthMm(),h=plate.StockWidthMm();
                     if(p.UsesPlateBlank)return "Лист "+F(plate.Thickness)+"×"+F(Math.Min(w,h))+"×"+F(Math.Max(w,h))+" (заготовка)";
+                    var contour=plate.Contour().Points;
+                    w=contour.Max(q=>q.X)-contour.Min(q=>q.X);h=contour.Max(q=>q.Y)-contour.Min(q=>q.Y);
                     return "Лист "+F(plate.Thickness)+"×"+F(w)+"×"+F(h)+" (контур)";
                 }
                 case PartKind.CurvedPlate:

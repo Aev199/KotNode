@@ -60,6 +60,7 @@ class Program
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
   SupportFacePlacementTests.Run();
+  PlateCornerTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
   ParametricProjectionTests.Run();

@@ -35,6 +35,7 @@ namespace KotNode.AutoCAD
             new ToolAction("NAARRAY","Детали","Создать линейный массив",true),
             new ToolAction("NADETACH","Детали","Отделить экземпляр в новую позицию",true),
             new ToolAction("NADELETE","Детали","Удалить деталь",true),
+            new ToolAction("NAPLATECORNER","Детали","Фаска или угловой вырез контурного листа",true),
             new ToolAction("NATRIM","Детали","Подрезать торец трубы или двутавра",true),
             new ToolAction("NASYNC","Детали","Синхронизировать положения после MOVE/ROTATE",true),
             new ToolAction("NAREPAIR","Детали","Восстановить отсутствующие детали",true),

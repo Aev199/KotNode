@@ -290,6 +290,14 @@ namespace KotNode.Core
                 else cut.OffsetMm=val;
                 return;
             }
+            if(prop!=null&&prop.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
+            {
+                Guard.Require(part.Kind==PartKind.PolygonPlate,"Обработка угла доступна только для контурного листа.");
+                int vertex;
+                Guard.Require(int.TryParse(prop.Substring("PolygonPlate.CornerSize.".Length),out vertex),"Неверная вершина обработки угла.");
+                var corner=(part.PolygonPlate.Corners??new List<PlateCorner>()).SingleOrDefault(c=>c.VertexIndex==vertex);
+                Guard.Require(corner!=null,"Сначала задайте обработку этой вершины командой NAPLATECORNER.");corner.Size=val;return;
+            }
             switch(prop)
             {
                 case "Pipe.OuterDiameter": Guard.Require(part.Kind==PartKind.Pipe,"Привязка Pipe.* только для трубы.");part.Pipe.OuterDiameter=val;break;
@@ -408,6 +416,8 @@ namespace KotNode.Core
 
             if(draft.Bindings!=null)
             {
+                Guard.Require(!draft.Bindings.Where(b=>b.Property!=null&&b.Property.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
+                    .GroupBy(b=>b.PartId+":"+b.Property).Any(g=>g.Count()>1),"Несколько формул управляют размером одного угла листа.");
                 foreach(var b in draft.Bindings)
                 {
                     var part=draft.Parts.FirstOrDefault(p=>p.Id==b.PartId);
@@ -562,6 +572,7 @@ namespace KotNode.Core
             if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
             if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
             if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
+            if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

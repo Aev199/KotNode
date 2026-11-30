@@ -84,6 +84,7 @@ namespace KotNode.AutoCAD
                             PolygonPlate=new PolygonPlateShape
                             {
                                 Thickness=12,
+                                Corners=new List<PlateCorner>{new PlateCorner{VertexIndex=1,Size=10},new PlateCorner{VertexIndex=2,Kind=PlateCornerKind.RectangularRelief,Size=15}},
                                 Outer=new List<Point2>{new Point2(0,0),new Point2(200,0),new Point2(200,120),new Point2(80,120),new Point2(80,60),new Point2(0,60)},
                                 Holes=new List<List<Point2>>{new List<Point2>{new Point2(110,20),new Point2(160,20),new Point2(160,50),new Point2(110,50)}},
                                 RoundHoles=new List<RoundHole>{new RoundHole{Center=new Point2(40,30),Radius=12}}
