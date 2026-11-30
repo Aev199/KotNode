@@ -298,6 +298,8 @@ namespace KotNode.Core
                 case "Plate.Width": Guard.Require(part.Kind==PartKind.RectangularPlate,"Привязка Plate.* только для прямоугольного листа.");part.Plate.Width=val;break;
                 case "Plate.Thickness": Guard.Require(part.Kind==PartKind.RectangularPlate,"Привязка Plate.* только для прямоугольного листа.");part.Plate.Thickness=val;break;
                 case "PolygonPlate.Thickness": Guard.Require(part.Kind==PartKind.PolygonPlate,"Привязка PolygonPlate.* только для контурного листа.");part.PolygonPlate.Thickness=val;break;
+                case "PolygonPlate.BlankLength": Guard.Require(part.Kind==PartKind.PolygonPlate,"Заготовка доступна только для контурного листа.");part.PolygonPlate.BlankLength=val;break;
+                case "PolygonPlate.BlankWidth": Guard.Require(part.Kind==PartKind.PolygonPlate,"Заготовка доступна только для контурного листа.");part.PolygonPlate.BlankWidth=val;break;
                 case "CurvedPlate.InnerRadius": Guard.Require(part.Kind==PartKind.CurvedPlate,"Привязка CurvedPlate.* только для криволинейного листа.");part.CurvedPlate.InnerRadius=val;break;
                 case "CurvedPlate.Thickness": Guard.Require(part.Kind==PartKind.CurvedPlate,"Привязка CurvedPlate.* только для криволинейного листа.");part.CurvedPlate.Thickness=val;break;
                 case "CurvedPlate.Length": Guard.Require(part.Kind==PartKind.CurvedPlate,"Привязка CurvedPlate.* только для криволинейного листа.");part.CurvedPlate.Length=val;break;
@@ -542,6 +544,7 @@ namespace KotNode.Core
 
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);
             if(draft.Parts.Any(MemberEndCuts.HasCuts))draft.Schema=Math.Max(draft.Schema,3);
+            if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=6;
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

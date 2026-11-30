@@ -116,7 +116,16 @@ namespace KotNode.AutoCAD
                     f.Number("Толщина, мм","t",part.Plate.Thickness);
                 }
                 else if(part.Kind==PartKind.PolygonPlate)
+                {
                     f.Number("Толщина, мм","t",part.PolygonPlate.Thickness);
+                    var plate=part.PolygonPlate;
+                    f.Choice("Масса листа","massBasis",new Dictionary<string,string>{
+                        {"0","По готовому контуру"},{"1","По габариту контура (заготовка)"},{"2","По заданной заготовке"}},((int)plate.MassBasis).ToString());
+                    f.Number("Заготовка вдоль X, мм","blankL",plate.BlankLength>0?plate.BlankLength:plate.Outer.Max(p=>p.X)-plate.Outer.Min(p=>p.X));
+                    f.Number("Заготовка вдоль Y, мм","blankW",plate.BlankWidth>0?plate.BlankWidth:plate.Outer.Max(p=>p.Y)-plate.Outer.Min(p=>p.Y));
+                    Action updateBlank=()=>{bool enabled=f.Get("massBasis")=="2";f.EnabledField("blankL",enabled);f.EnabledField("blankW",enabled);};
+                    f.Changed("massBasis",updateBlank);updateBlank();
+                }
                 else if(part.Kind==PartKind.CurvedPlate)
                 {
                     f.Number("Внутренний радиус, мм","r",part.CurvedPlate.InnerRadius);
@@ -150,7 +159,12 @@ namespace KotNode.AutoCAD
                     part.Material=f.Get("material").Trim();part.IncludeInSpec=f.Checked("spec");
                     if(part.Kind==PartKind.Pipe){part.Pipe.OuterDiameter=f.Value("d");part.Pipe.Thickness=f.Value("t");part.Pipe.Length=f.Value("l");}
                     else if(part.Kind==PartKind.RectangularPlate) {part.Plate.Length=f.Value("l");part.Plate.Width=f.Value("w");part.Plate.Thickness=f.Value("t");}
-                    else if(part.Kind==PartKind.PolygonPlate)part.PolygonPlate.Thickness=f.Value("t");
+                    else if(part.Kind==PartKind.PolygonPlate)
+                    {
+                        var plate=part.PolygonPlate;plate.Thickness=f.Value("t");
+                        plate.MassBasis=(PlateMassBasis)int.Parse(f.Get("massBasis"));
+                        if(plate.MassBasis==PlateMassBasis.ExplicitRectangle){plate.BlankLength=f.Value("blankL");plate.BlankWidth=f.Value("blankW");}
+                    }
                     else if(part.Kind==PartKind.CurvedPlate)
                     {var p=part.CurvedPlate;p.InnerRadius=f.Value("r");p.Thickness=f.Value("t");p.Length=f.Value("l");p.AngleRadians=f.Value("a")*Math.PI/180;}
                     else if(part.Kind==PartKind.IBeam)

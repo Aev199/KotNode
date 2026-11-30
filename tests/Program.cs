@@ -56,6 +56,7 @@ class Program
   StabilizationTests.Run();
   WeldEditingTests.Run();
   MemberEndCutTests.Run();
+  PlateBlankTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
   ParametricProjectionTests.Run();

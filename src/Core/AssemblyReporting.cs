@@ -36,9 +36,10 @@ namespace KotNode.Core
                     return "Лист "+F(p.Plate.Thickness)+"×"+F(p.Plate.Width)+"×"+F(p.Plate.Length);
                 case PartKind.PolygonPlate:
                 {
-                    double w=p.PolygonPlate.Outer.Max(q=>q.X)-p.PolygonPlate.Outer.Min(q=>q.X);
-                    double h=p.PolygonPlate.Outer.Max(q=>q.Y)-p.PolygonPlate.Outer.Min(q=>q.Y);
-                    return "Лист "+F(p.PolygonPlate.Thickness)+"×"+F(w)+"×"+F(h)+" (контур)";
+                    var plate=p.PolygonPlate;
+                    double w=plate.StockLengthMm(),h=plate.StockWidthMm();
+                    if(p.UsesPlateBlank)return "Лист "+F(plate.Thickness)+"×"+F(Math.Min(w,h))+"×"+F(Math.Max(w,h))+" (заготовка)";
+                    return "Лист "+F(plate.Thickness)+"×"+F(w)+"×"+F(h)+" (контур)";
                 }
                 case PartKind.CurvedPlate:
                 {
@@ -99,7 +100,7 @@ namespace KotNode.Core
             if(nodeCount>1)
                 rows.Add(new[]{"","","Итого на "+nodeCount+" марок:","","",M(totalAll),""});
             int excluded=mark.Parts.Count(p=>!p.IncludeInSpec&&mark.Instances.Any(i=>i.PartId==p.Id));
-            string note="Трубы и двутавры — по длине заготовки без вычета подрезки. Масса без припусков и металла швов."+(excluded>0?" Справочных позиций исключено: "+excluded+".":"");
+            string note="Трубы и двутавры — по длине заготовки без вычета подрезки. Контурные листы — по выбранному способу учёта (контур/заготовка). Металл швов не учтён."+(excluded>0?" Справочных позиций исключено: "+excluded+".":"");
             int noteRow=rows.Count;
             rows.Add(new[]{note});
             return new TablePlan
@@ -146,7 +147,7 @@ namespace KotNode.Core
                 rows.Add(new[]{s.Profile,s.Material,s.DetailCount.ToString(CultureInfo.InvariantCulture),M(s.MassKg),T(s.MassKg)});
             rows.Add(new[]{"Итого","",summary.Sum(s=>s.DetailCount).ToString(CultureInfo.InvariantCulture),M(total),T(total)});
             int noteRow=rows.Count;
-            rows.Add(new[]{"Учтены детали с флагом спецификации. Трубы/двутавры — по заготовке без вычета подрезки; без припусков и металла швов."});
+            rows.Add(new[]{"Учтены детали с флагом спецификации. Трубы/двутавры — по заготовке без вычета подрезки. Контурные листы — по выбранному способу учёта. Металл швов не учтён."});
             return new TablePlan
             {
                 Title=rows[0][0],

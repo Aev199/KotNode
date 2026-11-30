@@ -23,7 +23,8 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            // Schema 5 is reserved for the multi-node legacy-reader sentinel.
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -37,6 +38,7 @@ namespace KotNode.Core
                 Guard.Require(p != null, "Пустая деталь.");
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
+                Guard.Require(Schema>=6||!p.UsesPlateBlank,"Учёт листовой заготовки требует версии модели 6.");
                 Guard.Require(ids.Add(p.Id), "Дубли идентификаторов деталей.");
                 if (p.IncludeInSpec) Guard.Require(positions.Add(p.Position.Trim()), "Дубли позиций спецификации.");
             }
@@ -76,7 +78,9 @@ namespace KotNode.Core
             var draft = Json.Copy(this);
             draft.Parts.Add(part);
             draft.Instances.Add(instance);
+            if(part.UsesPlateBlank)draft.Schema=6;
             draft.Validate();
+            Schema=draft.Schema;
             Parts.Add(part);
             Instances.Add(instance);
             return instance;
@@ -100,7 +104,9 @@ namespace KotNode.Core
             var copy = Json.Copy(replacement);
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
+            if(copy.UsesPlateBlank)draft.Schema=6;
             draft.Validate();
+            Schema=draft.Schema;
             Parts[index] = copy;
         }
 
@@ -218,6 +224,7 @@ namespace KotNode.Core
         public IBeamShape IBeam { get; set; }
         public RebarShape Rebar { get; set; }
         public MemberEndTreatment EndCuts { get; set; }
+        public bool UsesPlateBlank => Kind==PartKind.PolygonPlate && PolygonPlate!=null && PolygonPlate.MassBasis!=PlateMassBasis.NetContour;
 
         public void Validate()
         {
@@ -249,7 +256,7 @@ namespace KotNode.Core
                 case PartKind.Pipe: volume = Math.PI * Pipe.Thickness * (Pipe.OuterDiameter - Pipe.Thickness) * Pipe.Length; break;
                 case PartKind.RectangularPlate: volume = Plate.Length * Plate.Width * Plate.Thickness; break;
                 case PartKind.CurvedPlate: volume = CurvedPlate.AngleRadians * CurvedPlate.Thickness * (CurvedPlate.InnerRadius + CurvedPlate.Thickness / 2) * CurvedPlate.Length; break;
-                case PartKind.PolygonPlate: volume = PolygonPlate.NetAreaMm2() * PolygonPlate.Thickness; break;
+                case PartKind.PolygonPlate: volume = PolygonPlate.AccountingAreaMm2() * PolygonPlate.Thickness; break;
                 case PartKind.IBeam:
                     if(IBeam.CatalogMassKgPerM.HasValue) { double nominal=IBeam.CatalogMassKgPerM.Value*IBeam.Length/1000; Guard.Require(Guard.Positive(nominal), "Неверная масса двутавра."); return nominal; }
                     volume = IBeam.AreaMm2() * IBeam.Length; break;
@@ -297,14 +304,37 @@ namespace KotNode.Core
 
     // Straight-edged contours in local XY, extruded from Z=0 to Z=Thickness.
     // Rings are implicitly closed; winding is immaterial. Holes must be strictly internal.
+    public enum PlateMassBasis { NetContour=0, BoundingRectangle=1, ExplicitRectangle=2 }
+
     public sealed class PolygonPlateShape
     {
         public double Thickness { get; set; }
         public List<Point2> Outer { get; set; } = new List<Point2>();
         public List<List<Point2>> Holes { get; set; } = new List<List<Point2>>();
         public List<RoundHole> RoundHoles { get; set; } = new List<RoundHole>();
+        // Accounting only: the physical contour and holes are never changed.
+        public PlateMassBasis MassBasis { get; set; }
+        public double BlankLength { get; set; } // local X, mm
+        public double BlankWidth { get; set; } // local Y, mm
 
-        public void Validate() { NetAreaMm2(); }
+        public double StockLengthMm() => MassBasis==PlateMassBasis.ExplicitRectangle?BlankLength:Outer.Max(p=>p.X)-Outer.Min(p=>p.X);
+        public double StockWidthMm() => MassBasis==PlateMassBasis.ExplicitRectangle?BlankWidth:Outer.Max(p=>p.Y)-Outer.Min(p=>p.Y);
+
+        public void Validate()
+        {
+            NetAreaMm2();
+            Guard.Require(Enum.IsDefined(typeof(PlateMassBasis),MassBasis),"Неизвестный способ учёта листа.");
+            if(MassBasis==PlateMassBasis.ExplicitRectangle)
+            {
+                Guard.Require(Guard.Positive(BlankLength)&&Guard.Positive(BlankWidth),"Размеры заготовки должны быть положительными.");
+                Guard.Require(BlankLength>=Outer.Max(p=>p.X)-Outer.Min(p=>p.X)-PolygonChecks.Eps &&
+                    BlankWidth>=Outer.Max(p=>p.Y)-Outer.Min(p=>p.Y)-PolygonChecks.Eps,
+                    "Заготовка меньше контура листа по локальным осям X/Y.");
+            }
+            Guard.Require(Guard.Positive(AccountingAreaMm2()),"Неверная площадь заготовки.");
+        }
+
+        public double AccountingAreaMm2() => MassBasis==PlateMassBasis.NetContour?NetAreaMm2():StockLengthMm()*StockWidthMm();
 
         public double NetAreaMm2()
         {

@@ -266,6 +266,8 @@ namespace KotNode.AutoCAD
                     {"Pipe.OuterDiameter","Труба: диаметр D"},{"Pipe.Thickness","Труба: толщина t"},{"Pipe.Length","Труба: длина L"},
                     {"Plate.Length","Лист: длина L"},{"Plate.Width","Лист: ширина W"},{"Plate.Thickness","Лист: толщина t"},
                     {"PolygonPlate.Thickness","Контурный лист: толщина t"},
+                    {"PolygonPlate.BlankLength","Заготовка контурного листа: размер по X"},
+                    {"PolygonPlate.BlankWidth","Заготовка контурного листа: размер по Y"},
                     {"CurvedPlate.InnerRadius","Кривой лист: радиус Rвн"},{"CurvedPlate.Thickness","Кривой лист: толщина t"},
                     {"CurvedPlate.Length","Кривой лист: длина L"},{"CurvedPlate.AngleDeg","Кривой лист: угол, град"},
                     {"IBeam.Length","Двутавр: длина L"},{"Rebar.Diameter","Арматура: диаметр d"},
