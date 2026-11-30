@@ -25,7 +25,7 @@ namespace KotNode.Core
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -39,6 +39,7 @@ namespace KotNode.Core
                 Guard.Require(p != null, "Пустая деталь.");
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
+                Guard.Require(Schema>=12||!BeamFlangeNotches.HasCuts(p),"Местные вырезы двутавров требуют версии модели 12.");
                 Guard.Require(Schema>=11||!PlateCorners.HasFillets(p),"Скругления листа требуют версии модели 11.");
                 Guard.Require(Schema>=10||!PlateCorners.HasCuts(p),"Обработка углов листа требует версии модели 10.");
                 Guard.Require(Schema>=6||!p.UsesPlateBlank,"Учёт листовой заготовки требует версии модели 6.");
@@ -89,6 +90,7 @@ namespace KotNode.Core
             if(part.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(part))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(part))draft.Schema=Math.Max(draft.Schema,11);
+            if(BeamFlangeNotches.HasCuts(part))draft.Schema=Math.Max(draft.Schema,12);
             draft.Validate();
             Schema=draft.Schema;
             Parts.Add(part);
@@ -117,6 +119,7 @@ namespace KotNode.Core
             if(copy.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(copy))draft.Schema=Math.Max(draft.Schema,11);
+            if(BeamFlangeNotches.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,12);
             draft.Validate();
             Schema=draft.Schema;
             Parts[index] = copy;
@@ -242,6 +245,7 @@ namespace KotNode.Core
         public IBeamShape IBeam { get; set; }
         public RebarShape Rebar { get; set; }
         public MemberEndTreatment EndCuts { get; set; }
+        public List<BeamFlangeNotch> FlangeNotches { get; set; }=new List<BeamFlangeNotch>();
         public bool UsesPlateBlank => Kind==PartKind.PolygonPlate && PolygonPlate!=null && PolygonPlate.MassBasis!=PlateMassBasis.NetContour;
 
         public void Validate()
@@ -264,6 +268,7 @@ namespace KotNode.Core
                 default: throw new InvalidDataException("Неизвестный тип детали.");
             }
             MemberEndCuts.Validate(this);
+            BeamFlangeNotches.Validate(this);
         }
         public double UnitMassKg()
         {

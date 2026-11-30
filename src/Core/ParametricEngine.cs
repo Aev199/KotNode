@@ -290,6 +290,17 @@ namespace KotNode.Core
                 else cut.OffsetMm=val;
                 return;
             }
+            if(prop!=null&&prop.StartsWith("IBeam.FlangeNotches.",StringComparison.Ordinal))
+            {
+                var bits=prop.Split('.');Guid id;
+                Guard.Require(part.Kind==PartKind.IBeam&&bits.Length==4&&Guid.TryParse(bits[2],out id),"Неверная привязка местного выреза.");
+                // Parse again: the guard does not establish C# definite assignment.
+                id=Guid.Parse(bits[2]);
+                var cut=(part.FlangeNotches??new List<BeamFlangeNotch>()).SingleOrDefault(c=>c.Id==id);
+                Guard.Require(cut!=null,"Вырез для формулы не найден.");
+                if(bits[3]=="Length")cut.Length=val;else if(bits[3]=="Width")cut.Width=val;else if(bits[3]=="Offset")cut.Offset=val;
+                else throw new InvalidDataException("Неизвестный размер местного выреза.");return;
+            }
             if(prop!=null&&prop.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
             {
                 Guard.Require(part.Kind==PartKind.PolygonPlate,"Обработка угла доступна только для контурного листа.");
@@ -416,8 +427,8 @@ namespace KotNode.Core
 
             if(draft.Bindings!=null)
             {
-                Guard.Require(!draft.Bindings.Where(b=>b.Property!=null&&b.Property.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
-                    .GroupBy(b=>b.PartId+":"+b.Property).Any(g=>g.Count()>1),"Несколько формул управляют размером одного угла листа.");
+                Guard.Require(!draft.Bindings.Where(b=>b.Property!=null&&(b.Property.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal)||b.Property.StartsWith("IBeam.FlangeNotches.",StringComparison.Ordinal)))
+                    .GroupBy(b=>b.PartId+":"+b.Property).Any(g=>g.Count()>1),"Несколько формул управляют одним размером обработки детали.");
                 foreach(var b in draft.Bindings)
                 {
                     var part=draft.Parts.FirstOrDefault(p=>p.Id==b.PartId);
@@ -574,6 +585,7 @@ namespace KotNode.Core
             if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
+            if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

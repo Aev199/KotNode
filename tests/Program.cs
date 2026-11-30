@@ -63,6 +63,7 @@ class Program
   PlateCornerTests.Run();
   PlateFilletTests.Run();
   ContourEdgeTests.Run();
+  BeamFlangeNotchTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
   ParametricProjectionTests.Run();

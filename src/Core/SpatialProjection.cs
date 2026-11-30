@@ -81,11 +81,18 @@ namespace KotNode.Core
             int n=Steps(r,angle,Sagitta/factor);
             return Enumerable.Range(0,full?n:n+1).Select(i=>P(x+r*Math.Cos(angle*i/n),y+r*Math.Sin(angle*i/n))).ToList();
         }
-        static void BuildIBeamProfile(Profile q,IBeamShape b,double factor)
+        static void BuildIBeamProfile(Profile q,IBeamShape b,double factor,List<BeamFlangeNotch> notches=null)
         {
             double w=b.Width/2,h2=b.Height/2,t=b.WebThickness/2,f=b.FlangeThickness,r=b.RootRadius;
             q.Length=b.Length;
             var basePts=Points(-w,-h2,w,-h2,w,-h2+f,t,-h2+f,t,h2-f,w,h2-f,w,h2,-w,h2,-w,h2-f,-t,h2-f,-t,-h2+f,-w,-h2+f);
+            foreach(var notch in notches??new List<BeamFlangeNotch>())
+            {
+                int first=BeamFlangeNotches.Upper(notch.Wing)?(BeamFlangeNotches.Positive(notch.Wing)?5:7):(BeamFlangeNotches.Positive(notch.Wing)?1:11);
+                int second=(first+1)%12;
+                double x=BeamFlangeNotches.Positive(notch.Wing)?w-notch.Width:-w+notch.Width;
+                basePts[first].X=x;basePts[second].X=x;
+            }
             if(r<=E)
             {
                 q.Add(basePts);
@@ -142,6 +149,82 @@ namespace KotNode.Core
                 edgeKeys.RemoveAt(edgeKeys.Count-1);edgeFrom.RemoveAt(edgeFrom.Count-1);edgeTo.RemoveAt(edgeTo.Count-1);
             }
             q.Add(ring,sharp,edgeKeys,edgeFrom,edgeTo,vertexKeys);
+        }
+        static void AddNotchedBeam(PartInstance inst,PartDefinition part,RigidPlacement frame,bool section,List<Face> faces,List<Segment> candidates,ParametricProjection.Result result)
+        {
+            var zones=BeamFlangeNotches.Zones(part);var beam=part.IBeam;var own=new List<Face>();
+            var original=new Profile();BuildIBeamProfile(original,beam,MemberEndCuts.TessellationFactor(part));
+            var referenceCenter=RingCenter(original.Rings[0]);
+            Func<Vector3,double,Vector3> world=(v,z)=>View(inst.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
+            foreach(var zone in zones)
+            {
+                var profile=new Profile();BuildIBeamProfile(profile,beam,MemberEndCuts.TessellationFactor(part),zone.Active);
+                if(profile.EdgeKeys[0]==null)
+                {
+                    int count=profile.Rings[0].Count;
+                    profile.EdgeKeys[0]=Enumerable.Range(0,count).Select(i=>"edge:"+i).ToList();
+                    profile.VertexKeys[0]=Enumerable.Range(0,count).Select(i=>"vertex:"+i).ToList();
+                    profile.EdgeFrom[0]=Enumerable.Repeat(0.0,count).ToList();profile.EdgeTo[0]=Enumerable.Repeat(1.0,count).ToList();
+                }
+                foreach(var notch in zone.Active)
+                {
+                    int edge=BeamFlangeNotches.Upper(notch.Wing)?(BeamFlangeNotches.Positive(notch.Wing)?5:7):(BeamFlangeNotches.Positive(notch.Wing)?1:11);
+                    string role="notch:"+notch.Id.ToString("N");
+                    for(int j=0;j<profile.EdgeKeys[0].Count;j++)
+                    {
+                        if(profile.EdgeKeys[0][j]=="edge:"+edge)profile.EdgeKeys[0][j]=role+":side";
+                        if(profile.VertexKeys[0][j]=="vertex:"+edge)profile.VertexKeys[0][j]=role+":tip:0";
+                        if(profile.VertexKeys[0][j]=="vertex:"+((edge+1)%12))profile.VertexKeys[0][j]=role+":tip:1";
+                    }
+                }
+                var ring=profile.Rings[0];int n=ring.Count;
+                Func<Vector3,double> bottomZ=v=>zone.Start==0?MemberEndCuts.Z(part,true,v.X,v.Y):zone.Start;
+                Func<Vector3,double> topZ=v=>zone.End==beam.Length?MemberEndCuts.Z(part,false,v.X,v.Y):zone.End;
+                var bottom=ring.Select(v=>world(v,bottomZ(v))).ToList();var top=ring.Select(v=>world(v,topZ(v))).ToList();
+                if(zone.Start==0)own.Add(new Face(bottom){CutKey=Source(part,"cut:bottom")});
+                if(zone.End==beam.Length)own.Add(new Face(top){CutKey=Source(part,"cut:top")});
+                var sides=new Face[n];
+                // Unchanged root fillets keep silhouette identities even when a cut shifts the profile centroid.
+                var bc=world(referenceCenter,bottomZ(referenceCenter));var tc=world(referenceCenter,topZ(referenceCenter));
+                for(int j=0;j<n;j++)
+                {
+                    int next=(j+1)%n;Rim(part,profile,0,j,out var rim,out var from,out var to);
+                    var face=new Face(new List<Vector3>{bottom[j],bottom[next],top[next],top[j]}){CutKey=Source(part,"cut:side:"+rim),CutFrom=from,CutTo=to};
+                    own.Add(face);sides[j]=face;
+                    // Internal zone rims are not physical edges of the beam.
+                    if(zone.Start==0)AddEdge(candidates,bottom[j],bottom[next],inst.Id,section,Source(part,"bottom:"+rim),from,to);
+                    if(zone.End==beam.Length)AddEdge(candidates,top[j],top[next],inst.Id,section,Source(part,"top:"+rim),from,to);
+                }
+                for(int j=0;j<n;j++)
+                {
+                    var a=sides[(j+n-1)%n].Normal;var b=sides[j].Normal;
+                    double az=a.Z/Math.Sqrt(a.Dot(a)),bz=b.Z/Math.Sqrt(b.Dot(b));
+                    if(profile.Sharp[0].Contains(j)||(az>E&&bz<=E)||(bz>E&&az<=E)||(az< -E&&bz>=-E)||(bz< -E&&az>=-E))
+                    {
+                        double start=MemberEndCuts.Z(part,true,ring[j].X,ring[j].Y),end=MemberEndCuts.Z(part,false,ring[j].X,ring[j].Y);
+                        AddEdge(candidates,bottom[j],top[j],inst.Id,section,Source(part,AxialKey(part,profile,0,j,bottom[j],top[j],bc,tc)),(bottomZ(ring[j])-start)/(end-start),(topZ(ring[j])-start)/(end-start));
+                    }
+                }
+            }
+            foreach(var notch in part.FlangeNotches)
+            {
+                var rectangle=BeamFlangeNotches.Rectangle(beam,notch);
+                foreach(bool start in new[]{true,false})
+                {
+                    double z=start?BeamFlangeNotches.Start(beam,notch):BeamFlangeNotches.End(beam,notch);
+                    double boundary=zones.SelectMany(zone=>new[]{zone.Start,zone.End}).OrderBy(v=>Math.Abs(v-z)).First();
+                    if(Math.Abs(boundary-z)<=E)z=boundary;
+                    if(z==0||z==beam.Length)continue;
+                    string role="notch:"+notch.Id.ToString("N")+":shoulder:"+(start?"start":"end");
+                    var points=rectangle.Select(p=>world(P(p.X,p.Y),z)).ToList();
+                    own.Add(new Face(points){CutKey=Source(part,"cut:"+role)});
+                    for(int j=0;j<points.Count;j++)AddEdge(candidates,points[j],points[(j+1)%points.Count],inst.Id,section,Source(part,role+":edge:"+j));
+                }
+            }
+            faces.AddRange(own);
+            var all=own.SelectMany(f=>f.Rings.SelectMany(r=>r)).ToList();
+            if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
+                Sections(own.Where(f=>f.Rings.SelectMany(r=>r).Any(v=>v.Z< -E)).SelectMany(f=>CutFace(f,inst.Id)).ToList(),inst.Id,part,result,faces,candidates);
         }
         static Profile Shape(PartDefinition p)
         {
@@ -560,6 +643,8 @@ namespace KotNode.Core
                     AddRebar(i,p,frame,section,faces,candidates,result);
                     continue;
                 }
+                if(BeamFlangeNotches.HasCuts(p))
+                {AddNotchedBeam(i,p,frame,section,faces,candidates,result);continue;}
                 var profile=Shape(p);
                 Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
                 var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();

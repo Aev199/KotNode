@@ -276,6 +276,9 @@ namespace KotNode.AutoCAD
                 };
                 foreach(var vertex in mark.Parts.Where(p=>p.Kind==PartKind.PolygonPlate).SelectMany(p=>p.PolygonPlate.Corners??new List<PlateCorner>()).Select(c=>c.VertexIndex).Distinct().OrderBy(i=>i))
                     props.Add(PlateCorners.BindingProperty(vertex),"Контурный лист: размер обработки вершины "+(vertex+1));
+                foreach(var cut in mark.Parts.SelectMany(p=>p.FlangeNotches??new List<BeamFlangeNotch>()).GroupBy(c=>c.Id).Select(g=>g.First()))
+                    foreach(string property in new[]{"Length","Width","Offset"})
+                        props.Add(BeamFlangeNotches.BindingPrefix(cut.Id)+property,"Вырез "+cut.Id.ToString("N").Substring(0,6)+": "+property);
                 f.Choice("Свойство","prop",props,"Plate.Length");
                 f.TextField("Формула","formula","L");
                 f.ValidateFields=()=>{if(string.IsNullOrWhiteSpace(f.Get("formula")))throw new InvalidOperationException("Введите формулу.");};

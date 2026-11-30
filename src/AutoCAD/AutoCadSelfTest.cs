@@ -95,7 +95,7 @@ namespace KotNode.AutoCAD
                         var curved=new PartDefinition{Name="Накладка",Position="3",Material="С255",IncludeInSpec=true,Kind=PartKind.CurvedPlate,CurvedPlate=new CurvedPlateShape{InnerRadius=100,Thickness=10,Length=200,AngleRadians=Math.PI/3}};
                         var curvedInst=mark.AddPart(curved,new RigidPlacement{Origin=new Vector3(0,0,100)});
 
-                        var beam=new PartDefinition{Name="Двутавр 30Б2",Position="",Material="С255",IncludeInSpec=false,Kind=PartKind.IBeam,IBeam=BeamCatalog.Create("30Б2",500)};
+                        var beam=new PartDefinition{Name="Двутавр 30Б2",Position="",Material="С255",IncludeInSpec=false,Kind=PartKind.IBeam,IBeam=BeamCatalog.Create("30Б2",500),FlangeNotches=new List<BeamFlangeNotch>{new BeamFlangeNotch{Length=80,Width=10,Offset=100}}};
                         mark.AddPart(beam,new RigidPlacement{Origin=new Vector3(0,400,0)});
 
                         var rebar=new PartDefinition{Name="Стержень Ø16",Position="4",Material="А500С",IncludeInSpec=true,Kind=PartKind.Rebar,Rebar=new RebarShape{
@@ -117,6 +117,14 @@ namespace KotNode.AutoCAD
                                 double native=btr.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead) as Solid3d).Where(s=>s!=null).Sum(s=>s.MassProperties.Volume);
                                 double analytic=def.PolygonPlate.NetAreaMm2()*def.PolygonPlate.Thickness;
                                 Assert(Math.Abs(native-analytic)<Math.Max(1e-5,analytic*1e-8),"ACIS rounded-plate volume matches analytic area",log);
+                            }
+                            if(def.Kind==PartKind.IBeam&&BeamFlangeNotches.HasCuts(def))
+                            {
+                                var b=def.IBeam;
+                                double geometric=2*b.Width*b.FlangeThickness+(b.Height-2*b.FlangeThickness)*b.WebThickness+(4-Math.PI)*b.RootRadius*b.RootRadius;
+                                double expected=geometric*b.Length-def.FlangeNotches.Sum(c=>c.Width*b.FlangeThickness*(BeamFlangeNotches.End(b,c)-BeamFlangeNotches.Start(b,c)));
+                                double native=btr.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead) as Solid3d).Where(s=>s!=null).Sum(s=>s.MassProperties.Volume);
+                                Assert(Math.Abs(native-expected)<Math.Max(1e-4,expected*1e-8),"ACIS flange-notch volume matches nominal geometry minus local box",log);
                             }
                             refs[inst.Id]=AssemblyDrawing.Insert(scratch,tr,mark,inst,geom);
                         }

@@ -321,7 +321,34 @@ namespace KotNode.AutoCAD
             }
             if(part.Kind==PartKind.PolygonPlate)return Polygon(part.PolygonPlate);
             if(part.Kind==PartKind.CurvedPlate)return Curved(part.CurvedPlate);
-            if(part.Kind==PartKind.IBeam)return Beam(part.IBeam);
+            if(part.Kind==PartKind.IBeam)
+            {
+                var solid=Beam(part.IBeam);
+                try
+                {
+                    foreach(var notch in part.FlangeNotches??new List<BeamFlangeNotch>())
+                    {
+                        var rectangle=BeamFlangeNotches.Rectangle(part.IBeam,notch);
+                        // Extend only into air to avoid coincident exterior ACIS faces.
+                        const double margin=.01;
+                        foreach(var point in rectangle)
+                        {
+                            if(BeamFlangeNotches.Positive(notch.Wing)&&point.X==part.IBeam.Width/2)point.X+=margin;
+                            if(!BeamFlangeNotches.Positive(notch.Wing)&&point.X== -part.IBeam.Width/2)point.X-=margin;
+                            point.Y+=point.Y>(BeamFlangeNotches.Upper(notch.Wing)?part.IBeam.Height/2-part.IBeam.FlangeThickness/2:-part.IBeam.Height/2+part.IBeam.FlangeThickness/2)?margin:-margin;
+                        }
+                        double a=BeamFlangeNotches.Start(part.IBeam,notch),b=BeamFlangeNotches.End(part.IBeam,notch);
+                        if(a==0)a-=margin;if(b==part.IBeam.Length)b+=margin;
+                        using(var cut=Extrude(Ring(rectangle),b-a))
+                        {
+                            cut.TransformBy(Matrix3d.Displacement(new Vector3d(0,0,a)));
+                            solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
+                        }
+                    }
+                    return solid;
+                }
+                catch{solid.Dispose();throw;}
+            }
             throw new NotSupportedException("Этот тип детали пока не строится в AutoCAD.");
         }
         static Matrix3d Frame(Point3d origin,Vector3d x,Vector3d y,Vector3d z)
