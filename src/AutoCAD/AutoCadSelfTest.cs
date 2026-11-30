@@ -56,7 +56,6 @@ namespace KotNode.AutoCAD
         public void RunE2E()
         {
             string reportPath=Path.Combine(Path.GetTempPath(),"kotnode_e2e_report.txt");
-            string dwgPath=Path.Combine(Path.GetTempPath(),"kotnode_e2e_verified.dwg");
             var log=new List<string>();
             var doc=AcApp.DocumentManager.MdiActiveDocument;
             try
@@ -520,9 +519,13 @@ namespace KotNode.AutoCAD
                     tr.Commit();
                 }
 
-                if(File.Exists(dwgPath))File.Delete(dwgPath);
+                // Each run owns a new directory: a previous result may still be open in AutoCAD.
+                string outputDirectory=Path.Combine(Path.GetTempPath(),"Knot-E2E",Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(outputDirectory);
+                string dwgPath=Path.Combine(outputDirectory,"kotnode_e2e_verified.dwg");
                 db.SaveAs(dwgPath,DwgVersion.Current);
                 Assert(File.Exists(dwgPath)&&new FileInfo(dwgPath).Length>10000,"Saved verified DWG: "+dwgPath,log);
+                doc.Editor.WriteMessage("\nПроверенный DWG для NAE2ERELOAD: "+dwgPath+"\n");
                 log.Add("ALL_E2E_PASSED");
             }
             catch(System.Exception ex)

@@ -16,7 +16,8 @@
 - [ ] Проверить итог PASS/FAIL в командной строке и отчёт
   `%TEMP%\kotnode_e2e_report.txt`.
 - [ ] Если тест завершился успешно, открыть созданный
-  `%TEMP%\kotnode_e2e_verified.dwg` и выполнить NAE2ERELOAD.
+  DWG по пути из строки `Saved verified DWG` в отчёте
+  (с 0.3.8.3 — `%TEMP%\Knot-E2E\<идентификатор прогона>\kotnode_e2e_verified.dwg`) и выполнить NAE2ERELOAD.
 - [ ] Проверить `%TEMP%\kotnode_e2e_reload_report.txt`.
 
 При первом FAIL сохраните отчёт и текст командной строки. Не тратьте время

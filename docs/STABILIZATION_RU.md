@@ -46,5 +46,5 @@
 
 1. Перезапустить AutoCAD и загрузить DLL 0.2.2. Команда NPVERSION должна показать генератор видов 20.
 2. В новом пустом DWG запустить NAE2ETEST. В `%TEMP%/kotnode_e2e_report.txt` проверить `ALL_E2E_PASSED`.
-3. Открыть `%TEMP%/kotnode_e2e_verified.dwg`, выполнить NAE2ERELOAD. В `%TEMP%/kotnode_e2e_reload_report.txt` проверить `ALL_RELOAD_PASSED`.
+3. Открыть DWG по пути `Saved verified DWG` в отчёте NAE2ETEST (с 0.3.8.3 каждый прогон сохраняется в отдельную подпапку `%TEMP%/Knot-E2E`), выполнить NAE2ERELOAD. В `%TEMP%/kotnode_e2e_reload_report.txt` проверить `ALL_RELOAD_PASSED`.
 4. На копии реального узла: правки линий/швы/размеры → ручная графика во внешней оболочке → NAFAMILYSAVE → вставка в новый DWG → изменение диаметров, углов и количества деталей → обновление → повторное открытие DWG. Проверить графику, номера позиций и толщины ВРС.
