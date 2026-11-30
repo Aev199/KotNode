@@ -44,8 +44,8 @@ namespace KotNode.AutoCAD
                     using(var f=new Fields("Обработка угла листа"))
                     {
                         f.Number("Номер исходной вершины (1…"+shape.Outer.Count+")","vertex",vertex+1);
-                        f.Choice("Обработка","kind",new Dictionary<string,string>{{"Sharp","Без обработки"},{"Chamfer","Фаска: равные отступы"},{"RectangularRelief","Прямоугольный угловой вырез"}},existing==null?"Chamfer":existing.Kind.ToString());
-                        f.TextField("Отступ по каждому ребру, мм / формула","size",binding?.Formula??(existing?.Size??25).ToString("0.###",CultureInfo.InvariantCulture));
+                        f.Choice("Обработка","kind",new Dictionary<string,string>{{"Sharp","Без обработки"},{"Chamfer","Фаска: равные отступы"},{"Fillet","Скругление: радиус"},{"RectangularRelief","Прямоугольный угловой вырез"}},existing==null?"Chamfer":existing.Kind.ToString());
+                        f.TextField("Отступ / радиус скругления, мм / формула","size",binding?.Formula??(existing?.Size??25).ToString("0.###",CultureInfo.InvariantCulture));
                         var originalCorners=KotNode.Core.Json.Copy(shape.Corners??new List<PlateCorner>());
                         int edited=vertex;
                         f.ValidateFields=()=>{

@@ -25,7 +25,7 @@ namespace KotNode.Core
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -39,6 +39,7 @@ namespace KotNode.Core
                 Guard.Require(p != null, "Пустая деталь.");
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
+                Guard.Require(Schema>=11||!PlateCorners.HasFillets(p),"Скругления листа требуют версии модели 11.");
                 Guard.Require(Schema>=10||!PlateCorners.HasCuts(p),"Обработка углов листа требует версии модели 10.");
                 Guard.Require(Schema>=6||!p.UsesPlateBlank,"Учёт листовой заготовки требует версии модели 6.");
                 Guard.Require(ids.Add(p.Id), "Дубли идентификаторов деталей.");
@@ -87,6 +88,7 @@ namespace KotNode.Core
             draft.Instances.Add(instance);
             if(part.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(part))draft.Schema=Math.Max(draft.Schema,10);
+            if(PlateCorners.HasFillets(part))draft.Schema=Math.Max(draft.Schema,11);
             draft.Validate();
             Schema=draft.Schema;
             Parts.Add(part);
@@ -114,6 +116,7 @@ namespace KotNode.Core
             draft.Parts[index] = copy;
             if(copy.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,10);
+            if(PlateCorners.HasFillets(copy))draft.Schema=Math.Max(draft.Schema,11);
             draft.Validate();
             Schema=draft.Schema;
             Parts[index] = copy;
@@ -344,9 +347,9 @@ namespace KotNode.Core
             if(MassBasis==PlateMassBasis.ExplicitRectangle)
             {
                 Guard.Require(Guard.Positive(BlankLength)&&Guard.Positive(BlankWidth),"Размеры заготовки должны быть положительными.");
-                var contour=Contour().Points;
-                Guard.Require(BlankLength>=contour.Max(p=>p.X)-contour.Min(p=>p.X)-PolygonChecks.Eps &&
-                    BlankWidth>=contour.Max(p=>p.Y)-contour.Min(p=>p.Y)-PolygonChecks.Eps,
+                var contour=Contour();
+                Guard.Require(BlankLength>=contour.MaxX-contour.MinX-PolygonChecks.Eps &&
+                    BlankWidth>=contour.MaxY-contour.MinY-PolygonChecks.Eps,
                     "Заготовка меньше контура листа по локальным осям X/Y.");
             }
             Guard.Require(Guard.Positive(AccountingAreaMm2()),"Неверная площадь заготовки.");
@@ -363,7 +366,7 @@ namespace KotNode.Core
             {
                 var hole = Holes[i];
                 area -= PolygonChecks.ValidateRing(hole);
-                Guard.Require(PolygonChecks.Inside(hole[0], outer) && !PolygonChecks.RingsTouch(hole, outer), "Отверстие выходит за контур листа.");
+                Guard.Require((!contour.HasArcs||(contour.Contains(hole[0])&&!contour.Touches(hole)))&&PolygonChecks.Inside(hole[0], outer) && !PolygonChecks.RingsTouch(hole, outer), "Отверстие выходит за контур листа.");
                 for (int j = 0; j < i; j++)
                     Guard.Require(!PolygonChecks.RingsTouch(hole, Holes[j]) && !PolygonChecks.Inside(hole[0], Holes[j]) && !PolygonChecks.Inside(Holes[j][0], hole), "Отверстия пересекаются или вложены.");
             }
@@ -371,7 +374,7 @@ namespace KotNode.Core
             {
                 var h = RoundHoles[i];
                 Guard.Require(h != null && PolygonChecks.ValidPoint(h.Center) && Guard.Positive(h.Radius), "Неверное круглое отверстие.");
-                Guard.Require(PolygonChecks.Inside(h.Center, outer) && PolygonChecks.DistanceToRing(h.Center, outer) > h.Radius + PolygonChecks.Eps, "Круглое отверстие выходит за контур.");
+                Guard.Require((!contour.HasArcs||(contour.Contains(h.Center)&&contour.DistanceToBoundary(h.Center)>h.Radius+PolygonChecks.Eps))&&PolygonChecks.Inside(h.Center, outer) && PolygonChecks.DistanceToRing(h.Center, outer) > h.Radius + PolygonChecks.Eps, "Круглое отверстие выходит за контур.");
                 foreach (var ring in Holes)
                     Guard.Require(!PolygonChecks.Inside(h.Center, ring) && PolygonChecks.DistanceToRing(h.Center, ring) > h.Radius + PolygonChecks.Eps, "Отверстия пересекаются.");
                 for (int j = 0; j < i; j++)

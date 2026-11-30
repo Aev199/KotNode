@@ -164,8 +164,8 @@ namespace KotNode.Core
                 case PartKind.PolygonPlate:
                     q.Length=p.PolygonPlate.Thickness;
                     var contour=p.PolygonPlate.Contour();
-                    q.Add(contour.Points.Select(a=>P(a.X,a.Y)).ToList(),null,contour.EdgeKeys,
-                        Enumerable.Repeat(0.0,contour.Points.Count).ToList(),Enumerable.Repeat(1.0,contour.Points.Count).ToList(),contour.VertexKeys);
+                    q.Add(contour.Points.Select(a=>P(a.X,a.Y)).ToList(),contour.SharpVertices,contour.EdgeKeys,
+                        contour.EdgeFrom,contour.EdgeTo,contour.VertexKeys);
                     foreach(var h in p.PolygonPlate.Holes)q.Add(h.Select(a=>P(a.X,a.Y)).ToList());
                     foreach(var h in p.PolygonPlate.RoundHoles)q.Add(Arc(h.Radius,Tau,true,h.Center.X,h.Center.Y),new int[0]);
                     break;

@@ -84,7 +84,7 @@ namespace KotNode.AutoCAD
                             PolygonPlate=new PolygonPlateShape
                             {
                                 Thickness=12,
-                                Corners=new List<PlateCorner>{new PlateCorner{VertexIndex=1,Size=10},new PlateCorner{VertexIndex=2,Kind=PlateCornerKind.RectangularRelief,Size=15}},
+                                Corners=new List<PlateCorner>{new PlateCorner{VertexIndex=1,Size=10},new PlateCorner{VertexIndex=2,Kind=PlateCornerKind.RectangularRelief,Size=15},new PlateCorner{VertexIndex=4,Kind=PlateCornerKind.Fillet,Size=10}},
                                 Outer=new List<Point2>{new Point2(0,0),new Point2(200,0),new Point2(200,120),new Point2(80,120),new Point2(80,60),new Point2(0,60)},
                                 Holes=new List<List<Point2>>{new List<Point2>{new Point2(110,20),new Point2(160,20),new Point2(160,50),new Point2(110,50)}},
                                 RoundHoles=new List<RoundHole>{new RoundHole{Center=new Point2(40,30),Radius=12}}
@@ -112,6 +112,12 @@ namespace KotNode.AutoCAD
                             var btr=(BlockTableRecord)tr.GetObject(geom,OpenMode.ForRead);
                             int solids=btr.Cast<ObjectId>().Count(id=>!id.IsErased&&tr.GetObject(id,OpenMode.ForRead) is Solid3d);
                             Assert(solids>=1,"ACIS Solid3d created for "+def.Kind+" ("+solids+" solid(s))",log);
+                            if(def.Kind==PartKind.PolygonPlate)
+                            {
+                                double native=btr.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead) as Solid3d).Where(s=>s!=null).Sum(s=>s.MassProperties.Volume);
+                                double analytic=def.PolygonPlate.NetAreaMm2()*def.PolygonPlate.Thickness;
+                                Assert(Math.Abs(native-analytic)<Math.Max(1e-5,analytic*1e-8),"ACIS rounded-plate volume matches analytic area",log);
+                            }
                             refs[inst.Id]=AssemblyDrawing.Insert(scratch,tr,mark,inst,geom);
                         }
                         AssemblyDrawing.Save(scratch,tr,mark);

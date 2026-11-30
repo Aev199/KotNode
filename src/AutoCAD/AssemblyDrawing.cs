@@ -219,9 +219,21 @@ namespace KotNode.AutoCAD
             }
             p.Closed=true;return p;
         }
+        static Polyline ContourRing(PlateContour contour)
+        {
+            var ring=new Polyline();int count=contour.ControlPoints.Count;
+            for(int i=0;i<count;i++)
+            {
+                int index=contour.SignedAreaMm2>=0?i:count-1-i;
+                var point=contour.ControlPoints[index];
+                double bulge=contour.SignedAreaMm2>=0?contour.Bulges[index]:-contour.Bulges[(index+count-1)%count];
+                ring.AddVertexAt(i,new Point2d(point.X,point.Y),bulge,0,0);
+            }
+            ring.Closed=true;return ring;
+        }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            var solid=Extrude(Ring(p.Contour().Points),p.Thickness);
+            var solid=Extrude(ContourRing(p.Contour()),p.Thickness);
             try
             {
                 foreach(var hole in p.Holes)

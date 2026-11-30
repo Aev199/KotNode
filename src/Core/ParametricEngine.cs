@@ -573,6 +573,7 @@ namespace KotNode.Core
             if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
             if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
+            if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

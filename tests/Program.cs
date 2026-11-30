@@ -61,6 +61,8 @@ class Program
   BeamSupportLinkTests.Run();
   SupportFacePlacementTests.Run();
   PlateCornerTests.Run();
+  PlateFilletTests.Run();
+  ContourEdgeTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
   ParametricProjectionTests.Run();
