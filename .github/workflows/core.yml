@@ -1,0 +1,51 @@
+name: Knot AutoCAD 2021 regression and plugin
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Check UI command button coverage
+        run: python scripts/check_tool_catalog.py
+      - name: Build managed AutoCAD 2021 plugin and run core tests
+        shell: pwsh
+        run: ./build.ps1
+      - name: Smoke test palette buttons and popup on Windows
+        shell: pwsh
+        run: |
+          dotnet build tests/ui/KotNode.PaletteSmoke.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./tests/ui/bin/Release/net48/KotNode.PaletteSmoke.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify plugin package
+        shell: pwsh
+        run: |
+          $required = 'KotNode.AutoCAD.dll','KotNode.Core.dll'
+          foreach ($name in $required) {
+            $file = Get-Item (Join-Path plugin $name) -ErrorAction Stop
+            if ($file.Length -lt 1024) { throw "Invalid binary: $name" }
+            Write-Host "$name : $($file.Length) bytes"
+          }
+          if (Test-Path plugin/KotNode.HlrBridge.dll) { throw 'Disabled experimental HLR bridge must not enter Flatshot package.' }
+          Get-ChildItem plugin -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content plugin/SHA256SUMS.txt
+      - name: Publish plugin prerelease
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/rebrand/knot' || github.ref == 'refs/heads/feat/rd-families') && contains(github.event.head_commit.message, '[windows]'))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path plugin/* -DestinationPath Knot-AutoCAD2021.zip -Force
+          $version = (Get-Item plugin/KotNode.AutoCAD.dll).VersionInfo.FileVersion
+          gh release create "ci-knot-${{ github.run_id }}-${{ github.run_attempt }}" Knot-AutoCAD2021.zip --target "${{ github.sha }}" --title "Knot $version - AutoCAD 2021" --notes "AutoCAD 2021 plugin; NETLOAD KotNode.AutoCAD.dll. Start with TEST_AUTOCAD_RU.md in the archive." --prerelease
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

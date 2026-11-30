@@ -47,8 +47,33 @@ class Program
    Check(Report.Csv(p,"Ярус 1").Split(new[]{"\r\n","\n"},StringSplitOptions.None)[1].Split(';')[5]=="96","CSV scoped source quantities");
   } finally { Directory.Delete(dir,true); }
   Console.WriteLine(checks+" core checks passed");
+  var stampA=ViewGeometryStamp.Compute(new[]{"edge1","edge2"});
+  Check(stampA==ViewGeometryStamp.Compute(new[]{"edge2","edge1"}),"view inventory stamp order independent");
+  Check(stampA!=ViewGeometryStamp.Compute(new[]{"edge1"}),"view inventory deletion detected");
+  Check(stampA!=ViewGeometryStamp.Compute(new[]{"edge1","edge2","edge2"}),"view inventory duplicate detected");
+  Check(ViewGeometryStamp.Record("ab","c")!=ViewGeometryStamp.Record("a","bc"),"view stamp field delimiters unambiguous");
+  Check(ViewGeometryStamp.Record((string)null)!=ViewGeometryStamp.Record(""),"view stamp null distinct");
+  StabilizationTests.Run();
+  WeldEditingTests.Run();
+  MemberEndCutTests.Run();
+  PlateBlankTests.Run();
+  PolygonFormulaTests.Run();
+  RebarPathTests.Run();
+  EndPlaneLinkTests.Run();
+  BeamSupportLinkTests.Run();
+  SupportFacePlacementTests.Run();
+  PlateCornerTests.Run();
+  PlateFilletTests.Run();
+  ContourEdgeTests.Run();
+  BeamFlangeNotchTests.Run();
+  DrawingNodesTests.Run();
+  WeldLinkingTests.Run();
+  ParametricProjectionTests.Run();
+  SectionHatchBoundaryTests.Run();
   TableMergeTests.Run();
+  AssemblyModelTests.Run();
   DraftingTests.Run(Path.Combine(AppContext.BaseDirectory,"fixtures","lisp07.json"));
+  if(args.Length==2 && args[0]=="--projection-scene")ParametricProjectionTests.Export(args[1]);
   if(args.Length==2 && args[0]=="--scene")File.WriteAllText(args[1],Json.Write(new[]{Drafting.Build(m,"main",20),Drafting.Build(m,"section",20)}));
   if(args.Length==2 && args[0]=="--demo") { p.Code="DEMO-01";p.Name="Ограждение котлована — пример";new ProjectStore(args[1]).Save(p);Console.WriteLine("Demo plate mass: "+g.PlateMass.ToString("0.000000")); }
 
