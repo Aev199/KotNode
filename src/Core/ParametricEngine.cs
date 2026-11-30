@@ -547,7 +547,8 @@ namespace KotNode.Core
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);
             if(draft.Parts.Any(MemberEndCuts.HasCuts))draft.Schema=Math.Max(draft.Schema,3);
             if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=Math.Max(draft.Schema,6);
-            if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=7;
+            if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
+            if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

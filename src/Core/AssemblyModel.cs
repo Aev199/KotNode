@@ -25,7 +25,7 @@ namespace KotNode.Core
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -52,6 +52,7 @@ namespace KotNode.Core
                 i.Placement.Validate();
             }
             Guard.Require(Schema>=7||EndPlaneLinks==null||EndPlaneLinks.Count==0,"Связи торцов требуют версии модели 7.");
+            Guard.Require(Schema>=8||!KotNode.Core.EndPlaneLinks.HasBeamSupport(this),"Связи с двутавром требуют версии модели 8.");
             KotNode.Core.EndPlaneLinks.Validate(this);
         }
 

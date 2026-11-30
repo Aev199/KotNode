@@ -62,19 +62,26 @@ namespace KotNode.AutoCAD
                     if(mode==null)return;
                     if(mode=="Face")
                     {
-                        var targetPick=doc.Editor.GetEntity("\nВыберите опорную 3D-пластину этого узла: ");
+                        var targetPick=doc.Editor.GetEntity("\nВыберите опорную 3D-деталь (лист или двутавр) этого узла: ");
                         if(targetPick.Status!=PromptStatus.OK)return;
                         var targetRef=refs.FirstOrDefault(x=>x.Value.ObjectId==targetPick.ObjectId);
-                        if(targetRef.Value==null)throw new InvalidOperationException("Выберите исходную пластину активного узла.");
+                        if(targetRef.Value==null)throw new InvalidOperationException("Выберите исходную опорную деталь активного узла.");
                         var target=mark.Instances.Single(i=>i.Id==targetRef.Key);
                         var plate=mark.Parts.Single(p=>p.Id==target.PartId);
-                        if(plate.Kind!=PartKind.RectangularPlate&&plate.Kind!=PartKind.PolygonPlate)throw new InvalidOperationException("Опорой должен быть плоский лист.");
+                        var supportedFaces=EndPlaneLinks.SupportedFaces(plate);
                         var faces=new Dictionary<string,string>{{"Bottom","Bottom — низ, Z=0"},{"Top","Top — верх, Z=t"}};
                         if(plate.Kind==PartKind.RectangularPlate)
                         {faces.Add("XMin","XMin — X=0");faces.Add("XMax","XMax — X=L");faces.Add("YMin","YMin — Y=0");faces.Add("YMax","YMax — Y=W");}
-                        using(var f=new Fields("Связь торца с плоскостью пластины"))
+                        if(plate.Kind==PartKind.IBeam)
                         {
-                            f.Choice("Плоскость (локальные оси листа)","face",faces,linked!=null&&faces.ContainsKey(linked.Face.ToString())?linked.Face.ToString():"Bottom");
+                            faces=new Dictionary<string,string>{
+                                {"BeamUpperOuter","Верхняя полка: снаружи (+Y)"},{"BeamLowerOuter","Нижняя полка: снаружи (-Y)"},
+                                {"BeamUpperInner","Верхняя полка: изнутри (-Y)"},{"BeamLowerInner","Нижняя полка: изнутри (+Y)"},
+                                {"BeamWebPositive","Стенка: сторона +X"},{"BeamWebNegative","Стенка: сторона -X"}};
+                        }
+                        using(var f=new Fields("Связь торца с опорной плоскостью"))
+                        {
+                            f.Choice("Плоскость (локальные оси опоры)","face",faces,linked!=null&&faces.ContainsKey(linked.Face.ToString())?linked.Face.ToString():supportedFaces[0].ToString());
                             f.TextField("Отступ по внешней нормали, мм / формула","offset",linked?.OffsetFormula??"0");
                             f.ValidateFields=()=>{FormulaEngine.Evaluate(f.Get("offset"),ParametricEngine.EvaluateParameters(mark.Parameters));};
                             if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,f,false)!=DialogResult.OK)return;

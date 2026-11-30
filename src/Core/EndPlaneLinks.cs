@@ -4,24 +4,61 @@ using System.Linq;
 
 namespace KotNode.Core
 {
-    // Semantic plate faces, independent of tessellation and CAD subentity indices.
-    public enum PlateFace { Bottom=0, Top=1, XMin=2, XMax=3, YMin=4, YMax=5 }
+    // Semantic support planes, independent of tessellation and CAD subentity indices.
+    // Original type/property names are retained for family JSON compatibility.
+    public enum PlateFace
+    {
+        Bottom=0, Top=1, XMin=2, XMax=3, YMin=4, YMax=5,
+        BeamUpperOuter=100, BeamLowerOuter=101, BeamUpperInner=102,
+        BeamLowerInner=103, BeamWebPositive=104, BeamWebNegative=105
+    }
     public sealed class EndPlaneLink
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public Guid MemberInstanceId { get; set; }
         public bool Start { get; set; }
+        // Support instance: a plate or I-beam (legacy JSON name).
         public Guid PlateInstanceId { get; set; }
         public PlateFace Face { get; set; }=PlateFace.Top;
         public string OffsetFormula { get; set; }="0";
     }
     public static class EndPlaneLinks
     {
+        public static PlateFace[] SupportedFaces(PartDefinition support)
+        {
+            Guard.Require(support!=null,"Не задана опорная деталь.");
+            switch(support.Kind)
+            {
+                case PartKind.RectangularPlate:return new[]{PlateFace.Bottom,PlateFace.Top,PlateFace.XMin,PlateFace.XMax,PlateFace.YMin,PlateFace.YMax};
+                case PartKind.PolygonPlate:return new[]{PlateFace.Bottom,PlateFace.Top};
+                case PartKind.IBeam:return new[]{PlateFace.BeamUpperOuter,PlateFace.BeamLowerOuter,PlateFace.BeamUpperInner,PlateFace.BeamLowerInner,PlateFace.BeamWebPositive,PlateFace.BeamWebNegative};
+                default:throw new System.IO.InvalidDataException("Опорой должен быть плоский лист или двутавр.");
+            }
+        }
+        public static bool HasBeamSupport(AssemblyMark mark)
+            =>(mark.EndPlaneLinks??new List<EndPlaneLink>()).Any(l=>l!=null&&SupportedBeamFace(l.Face));
+        static bool SupportedBeamFace(PlateFace face)=>face>=PlateFace.BeamUpperOuter&&face<=PlateFace.BeamWebNegative;
         public static RigidPlacement FacePlane(PartDefinition plate,PlateFace face)
         {
             Guard.Require(Enum.IsDefined(typeof(PlateFace),face),"Неизвестная грань пластины.");
-            Guard.Require(plate.Kind==PartKind.RectangularPlate||plate.Kind==PartKind.PolygonPlate,"Опорная деталь должна быть плоским листом.");
-            Guard.Require(plate.Kind==PartKind.RectangularPlate||face==PlateFace.Bottom||face==PlateFace.Top,"Для контурного листа доступны только плоскости толщины: Bottom/Top.");
+            Guard.Require(SupportedFaces(plate).Contains(face),"Выбранная плоскость недоступна для типа опорной детали.");
+            if(plate.Kind==PartKind.IBeam)
+            {
+                var beam=plate.IBeam;
+                Guard.Require(beam!=null,"Не задано сечение опорного двутавра.");beam.Validate();
+                // Z is the beam axis; X spans flange width, Y spans section height.
+                double y;bool positive;
+                switch(face)
+                {
+                    case PlateFace.BeamWebPositive:return new RigidPlacement{Origin=new Vector3(beam.WebThickness/2,0,0),AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)};
+                    case PlateFace.BeamWebNegative:return new RigidPlacement{Origin=new Vector3(-beam.WebThickness/2,0,0),AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,-1)};
+                    case PlateFace.BeamUpperOuter:y=beam.Height/2;positive=true;break;
+                    case PlateFace.BeamLowerOuter:y=-beam.Height/2;positive=false;break;
+                    case PlateFace.BeamUpperInner:y=beam.Height/2-beam.FlangeThickness;positive=false;break;
+                    default:y=-beam.Height/2+beam.FlangeThickness;positive=true;break;
+                }
+                return new RigidPlacement{Origin=new Vector3(0,y,0),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,positive?-1:1)};
+            }
             double t=plate.Kind==PartKind.RectangularPlate?plate.Plate.Thickness:plate.PolygonPlate.Thickness;
             switch(face)
             {

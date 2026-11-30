@@ -65,7 +65,7 @@ static class EndPlaneLinkTests
         Check(m.EndPlaneLinks.Count==0&&Near(MemberEndCuts.Intercept(m.Parts[0],false),cut),"erased support unlinks and freezes last cut without orphan deadlock");
         var rectangular=new PartDefinition{Name="Лист",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=500,Width=400,Thickness=20}};
         Check(Near(EndPlaneLinks.FacePlane(rectangular,PlateFace.XMax).Origin.X,500)&&Near(EndPlaneLinks.FacePlane(rectangular,PlateFace.YMax).Origin.Y,400),"side planes follow plate dimensions");
-        foreach(PlateFace face in Enum.GetValues(typeof(PlateFace)))EndPlaneLinks.FacePlane(rectangular,face).Validate();Check(true,"all six face frames are orthonormal");
+        foreach(PlateFace face in EndPlaneLinks.SupportedFaces(rectangular))EndPlaneLinks.FacePlane(rectangular,face).Validate();Check(true,"all six face frames are orthonormal");
         m=Example();m.EndPlaneLinks[0].Face=PlateFace.XMax;
         m.Instances[1].Placement=new RigidPlacement{Origin=new Vector3(0,0,400),AxisX=new Vector3(0,0,1),AxisY=new Vector3(0,1,0)};
         m.Parts[1].Plate.Length=550;ParametricEngine.Solve(m);
