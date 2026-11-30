@@ -441,8 +441,12 @@ namespace KotNode.Core
 
             if(draft.PolygonBindings!=null)
             {
+                var controlledParts=new HashSet<Guid>();
                 foreach(var pb in draft.PolygonBindings)
                 {
+                    Guard.Require(pb!=null,"Пустая привязка контура.");
+                    Guard.Require(controlledParts.Add(pb.PartId),"Несколько привязок управляют контуром одной детали.");
+                    Guard.Require(pb.Outer==null||pb.Outer.Count==0||pb.Outer.Count>=3,"Контур по формулам должен содержать не менее трёх вершин.");
                     var part=draft.Parts.FirstOrDefault(p=>p.Id==pb.PartId);
                     Guard.Require(part!=null,"Привязка ссылается на отсутствующую деталь.");
                     Guard.Require(part.Kind==PartKind.PolygonPlate,"Привязка контура PolygonBinding допустима только для контурного листа.");

@@ -54,6 +54,18 @@ namespace KotNode.AutoCAD
             AssemblyDrawing.Save(db,tr,mark);
         }
 
+        internal static SolveReport ApplyParameterDraft(Database db,Transaction tr,AssemblyMark mark,AssemblyMark draft,Dictionary<Guid,BlockReference> refs)
+        {
+            mark.Parameters=draft.Parameters;
+            mark.Bindings=draft.Bindings;
+            mark.PolygonBindings=draft.PolygonBindings;
+            mark.PlacementRules=draft.PlacementRules;
+            AssemblyViews.UpgradeReferences(db,tr,mark,refs);
+            var report=ParametricEngine.Solve(mark);
+            ApplySolvedMark(db,tr,mark,refs,report);
+            return report;
+        }
+
         [CommandMethod("NASOLVE",CommandFlags.Modal)]
         public void SolveNow()
         {
@@ -119,12 +131,7 @@ namespace KotNode.AutoCAD
                     var m=AssemblyDrawing.Load(doc.Database,tr);
                     if(m==null)throw new InvalidOperationException("Марка не найдена.");
                     var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
-                    m.Parameters=draft.Parameters;
-                    m.Bindings=draft.Bindings;
-                    m.PlacementRules=draft.PlacementRules;
-                    AssemblyViews.UpgradeReferences(doc.Database,tr,m,refs);
-                    report=ParametricEngine.Solve(m);
-                    ApplySolvedMark(doc.Database,tr,m,refs,report);
+                    report=ApplyParameterDraft(doc.Database,tr,m,draft,refs);
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
@@ -147,6 +154,7 @@ namespace KotNode.AutoCAD
         readonly DataGridView paramsGrid=MakeGrid();
         readonly DataGridView bindingsGrid=MakeGrid();
         readonly DataGridView rulesGrid=MakeGrid();
+        readonly DataGridView contoursGrid=MakeGrid();
 
         static DataGridView MakeGrid()=>new DataGridView
         {
@@ -163,6 +171,7 @@ namespace KotNode.AutoCAD
             this.mark=mark;
             if(mark.Parameters==null)mark.Parameters=new List<MarkParameter>();
             if(mark.Bindings==null)mark.Bindings=new List<PartBinding>();
+            if(mark.PolygonBindings==null)mark.PolygonBindings=new List<PolygonBinding>();
             if(mark.PlacementRules==null)mark.PlacementRules=new List<PlacementRule>();
             AutoScaleMode=AutoScaleMode.Dpi;
             Text="Параметры и формулы семейства — "+mark.Code;
@@ -173,6 +182,7 @@ namespace KotNode.AutoCAD
             tabs.TabPages.Add(BuildParamsTab());
             tabs.TabPages.Add(BuildBindingsTab());
             tabs.TabPages.Add(BuildRulesTab());
+            tabs.TabPages.Add(BuildContoursTab());
 
             var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=44,AutoSize=false,WrapContents=false,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(6)};
             var ok=new Button{Text="Применить и перестроить",AutoSize=true,Height=28,FlatStyle=FlatStyle.System};
@@ -192,6 +202,7 @@ namespace KotNode.AutoCAD
             SetWidths(paramsGrid,140,250,110,260,70);
             SetWidths(bindingsGrid,260,230,340);
             SetWidths(rulesGrid,170,220,200,200,80,260);
+            SetWidths(contoursGrid,320,150,190);
             ResumeLayout(false);
             Diagnostics.Step("Параметры: форма создана");
         }
@@ -289,6 +300,62 @@ namespace KotNode.AutoCAD
             }
         }
 
+        TabPage BuildContoursTab()
+        {
+            var tab=new TabPage("Контуры листов"){Padding=new Padding(4)};
+            var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true};
+            var add=new Button{Text="+ Формулы контура",AutoSize=true};
+            var edit=new Button{Text="Изменить",AutoSize=true};
+            var remove=new Button{Text="Удалить привязку",AutoSize=true};
+            add.Click+=(s,e)=>EditSafely(()=>EditContour(true));
+            edit.Click+=(s,e)=>EditSafely(()=>EditContour(false));
+            contoursGrid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0)EditSafely(()=>EditContour(false));};
+            remove.Click+=(s,e)=>EditSafely(()=>{
+                if(contoursGrid.CurrentRow==null)return;
+                ReadParamsFromGrid();
+                var id=(Guid)contoursGrid.CurrentRow.Tag;
+                mark.PolygonBindings.RemoveAll(b=>b.PartId==id);LoadGrids();
+            });
+            bar.Controls.Add(add);bar.Controls.Add(edit);bar.Controls.Add(remove);
+            contoursGrid.ReadOnly=true;
+            contoursGrid.Columns.Add("Part","Контурный лист");
+            contoursGrid.Columns.Add("Vertices","Вершин с формулами");
+            contoursGrid.Columns.Add("Holes","Круглых отверстий с формулами");
+            var help=new Label{Dock=DockStyle.Bottom,Height=48,Padding=new Padding(6),Text=
+                "Сначала создайте лист командой NAPOLYPLATE. Формулы задают его внешний контур в локальных X/Y.\n"+
+                "Удаление привязки оставляет последний применённый контур. Изменения сохраняются кнопкой «Применить и перестроить»."};
+            tab.Controls.Add(contoursGrid);tab.Controls.Add(bar);tab.Controls.Add(help);
+            return tab;
+        }
+        void EditContour(bool add)
+        {
+            ReadParamsFromGrid();
+            Guid partId;
+            if(add)
+            {
+                var parts=mark.Parts.Where(p=>p.Kind==PartKind.PolygonPlate&&!mark.PolygonBindings.Any(b=>b.PartId==p.Id))
+                    .ToDictionary(p=>p.Id.ToString(),p=>"Поз. "+p.Position+" — "+p.Name);
+                if(parts.Count==0)throw new InvalidOperationException("Нет контурных листов без привязки. Создайте NAPOLYPLATE или выберите существующую привязку и нажмите «Изменить».");
+                using(var choice=new Fields("Лист для формул контура"))
+                {
+                    choice.Choice("Контурный лист","part",parts,parts.Keys.First());
+                    if(choice.ShowDialog(this)!=DialogResult.OK)return;
+                    partId=Guid.Parse(choice.Get("part"));
+                }
+            }
+            else
+            {
+                if(contoursGrid.CurrentRow==null)return;
+                partId=(Guid)contoursGrid.CurrentRow.Tag;
+            }
+            using(var editor=new PolygonFormulaDialog(mark,partId))
+            {
+                if(editor.ShowDialog(this)!=DialogResult.OK)return;
+                mark.PolygonBindings.RemoveAll(b=>b.PartId==partId);
+                mark.PolygonBindings.Add(editor.Binding);LoadGrids();
+            }
+        }
+
         TabPage BuildRulesTab()
         {
             var tab=new TabPage("Положение, 3D-углы и массивы"){Padding=new Padding(4)};
@@ -371,7 +438,7 @@ namespace KotNode.AutoCAD
 
         void LoadGrids()
         {
-            paramsGrid.SuspendLayout();bindingsGrid.SuspendLayout();rulesGrid.SuspendLayout();
+            paramsGrid.SuspendLayout();bindingsGrid.SuspendLayout();rulesGrid.SuspendLayout();contoursGrid.SuspendLayout();
             try
             {
             Diagnostics.Step("Параметры: таблица параметров");
@@ -384,6 +451,14 @@ namespace KotNode.AutoCAD
             {
                 var part=mark.Parts.FirstOrDefault(p=>p.Id==b.PartId);
                 bindingsGrid.Rows.Add(part==null?"?":part.Name,b.Property,b.Formula);
+            }
+            contoursGrid.Rows.Clear();
+            foreach(var binding in mark.PolygonBindings)
+            {
+                var part=mark.Parts.FirstOrDefault(p=>p.Id==binding.PartId);
+                int row=contoursGrid.Rows.Add(part==null?"Отсутствующая деталь":"Поз. "+part.Position+" — "+part.Name,
+                    binding.Outer?.Count??0,binding.RoundHoles?.Count??0);
+                contoursGrid.Rows[row].Tag=binding.PartId;
             }
             Diagnostics.Step("Параметры: таблица размещения");
             rulesGrid.Rows.Clear();
@@ -402,7 +477,7 @@ namespace KotNode.AutoCAD
                     r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray?r.ExprCount:"—",supportName);
             }
             }
-            finally{rulesGrid.ResumeLayout(false);bindingsGrid.ResumeLayout(false);paramsGrid.ResumeLayout(false);}
+            finally{contoursGrid.ResumeLayout(false);rulesGrid.ResumeLayout(false);bindingsGrid.ResumeLayout(false);paramsGrid.ResumeLayout(false);}
         }
 
         void ReadParamsFromGrid()

@@ -57,6 +57,7 @@ class Program
   WeldEditingTests.Run();
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
+  PolygonFormulaTests.Run();
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
   SupportFacePlacementTests.Run();

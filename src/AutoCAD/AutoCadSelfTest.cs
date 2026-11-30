@@ -450,6 +450,41 @@ namespace KotNode.AutoCAD
                     }
                 });
 
+                // The same commit path used by NAPARAMS must persist and rebuild a new contour binding.
+                using(var contourDb=new Database(true,true))
+                WithDatabase(contourDb,_=>{
+                    using(var tr=contourDb.TransactionManager.StartTransaction())
+                    {
+                        var mark=new AssemblyMark{Code="E2E-CONTOUR",Name="Параметрическое ребро"};
+                        var rib=new PartDefinition{Name="Ребро",Position="20",Kind=PartKind.PolygonPlate,PolygonPlate=new PolygonPlateShape
+                        {Thickness=20,Outer=new List<Point2>{new Point2(0,0),new Point2(1300,0),new Point2(1300,690),new Point2(550,952)}}};
+                        var inst=mark.AddPart(rib,new RigidPlacement());
+                        AssemblyDrawing.Insert(contourDb,tr,mark,inst,AssemblyDrawing.Geometry(contourDb,tr,rib));
+                        AssemblyDrawing.Save(contourDb,tr,mark);
+                        var refs=AssemblyDrawing.Synchronize(contourDb,tr,mark);
+                        var draft=KotNode.Core.Json.Copy(mark);
+                        draft.Parameters.Add(new MarkParameter{Name="Alpha",Value=30});
+                        draft.PolygonBindings.Add(new PolygonBinding{PartId=rib.Id,Outer=new List<VertexExpr>{
+                            new VertexExpr{ExprX="0",ExprY="0"},new VertexExpr{ExprX="1300",ExprY="0"},
+                            new VertexExpr{ExprX="1300",ExprY="690"},new VertexExpr{ExprX="1100*sin(Alpha)",ExprY="1100*cos(Alpha)"}}});
+                        ParametricCommands.ApplyParameterDraft(contourDb,tr,mark,draft,refs);
+                        var saved=AssemblyDrawing.Load(contourDb,tr);
+                        Assert(saved.PolygonBindings.Count==1&&saved.PolygonBindings[0].Outer[3].ExprX=="1100*sin(Alpha)",
+                            "NAPARAMS commit path persists edited contour expressions in DWG",log);
+                        draft=KotNode.Core.Json.Copy(saved);draft.Parameters.Single(p=>p.Name=="Alpha").Value=45;
+                        ParametricCommands.ApplyParameterDraft(contourDb,tr,saved,draft,refs);
+                        var p=saved.Parts.Single().PolygonPlate.Outer[3];
+                        Assert(Math.Abs(p.X-p.Y)<1e-6&&Math.Abs(p.X-1100/Math.Sqrt(2))<1e-6,
+                            "NAPARAMS contour draft changes rib shape at 45 degrees",log);
+                        var block=(BlockTableRecord)tr.GetObject(refs[inst.Id].BlockTableRecord,OpenMode.ForRead);
+                        var solids=block.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().ToList();
+                        double expected=saved.Parts.Single().PolygonPlate.NetAreaMm2()*20;
+                        Assert(solids.Count==1&&Math.Abs(solids[0].MassProperties.Volume-expected)<Math.Max(1e-3,expected*1e-7),
+                            "Edited contour rebuilds native ACIS volume",log);
+                        tr.Commit();
+                    }
+                });
+
                 // --- TEST 2: All 4 Built-In Families + Live 3D Angled Pipe-to-Waler Re-Solve + SaveAs DWG ---
                 var families=NodeFamilyLibrary.BuiltIn();
                 for(int fi=0;fi<3;fi++)

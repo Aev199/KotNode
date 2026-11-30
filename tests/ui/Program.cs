@@ -51,6 +51,11 @@ static class Program
             }));
             Application.Run(form);
         }
+        if(result==0)
+        {
+            try{PolygonFormulaSmoke.Run();}
+            catch(Exception error){Console.Error.WriteLine(error);result=1;}
+        }
         return result;
     }
 }
