@@ -98,7 +98,7 @@ namespace KotNode.AutoCAD
                         var spec=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),20,AssemblyReporting.BuildMarkSpec(mark));
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(spec.ExtensionDictionary.IsNull?CreateExt(spec):spec.ExtensionDictionary,OpenMode.ForRead),
                             AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=20,SelfHandle=spec.Handle.ToString()},tr);
-                        try { nextTableY=spec.GeometricExtents.MinPoint.Y-350; } catch { nextTableY-=1200; }
+                        nextTableY=AssemblyTableDrawing.PositionBelow(spec,20).Y;
                     }
                     if(chosen.IncludeVrsTable)
                     {

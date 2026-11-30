@@ -105,6 +105,23 @@ namespace KotNode.AutoCAD
             t.GenerateLayout();
             return t;
         }
+        internal static Point3d PositionBelow(Table above,double scale)
+        {
+            // Only initial automatic placement uses this; updates preserve manual positions.
+            if(!above.IsWriteEnabled)above.UpgradeOpen();
+            above.GenerateLayout();
+            above.RecomputeTableBlock(true);
+            double bottom;
+            try{bottom=above.GeometricExtents.MinPoint.Y;}
+            catch(Autodesk.AutoCAD.Runtime.Exception)
+            {
+                double height=Enumerable.Range(0,above.Rows.Count).Sum(r=>above.Rows[r].Height);
+                if(double.IsNaN(height)||double.IsInfinity(height)||height<=0)
+                    throw new InvalidOperationException("Не удалось определить высоту таблицы для размещения ведомости.");
+                bottom=above.Position.Y-height;
+            }
+            return new Point3d(above.Position.X,bottom-7*(scale>0?scale:20),above.Position.Z);
+        }
         internal static int UpdateMarkTables(Database db,Transaction tr,AssemblyMark mark)
         {
             int updated=0;

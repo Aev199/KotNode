@@ -486,9 +486,11 @@ namespace KotNode.AutoCAD
                     var sp=AssemblyTableDrawing.RenderTable(db,tr,space,null,new Point3d(8200,400,0),20,AssemblyReporting.BuildMarkSpec(mark));
                     sp.CreateExtensionDictionary();
                     AssemblyDrawing.Write((DBDictionary)tr.GetObject(sp.ExtensionDictionary,OpenMode.ForRead),AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=20,SelfHandle=sp.Handle.ToString()},tr);
-                    var vr=AssemblyTableDrawing.RenderTable(db,tr,space,null,new Point3d(8200,-400,0),20,AssemblyReporting.BuildMarkVrs(mark));
+                    var vr=AssemblyTableDrawing.RenderTable(db,tr,space,null,AssemblyTableDrawing.PositionBelow(sp,20),20,AssemblyReporting.BuildMarkVrs(mark));
                     vr.CreateExtensionDictionary();
                     AssemblyDrawing.Write((DBDictionary)tr.GetObject(vr.ExtensionDictionary,OpenMode.ForRead),AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="vrs",AnnotationScale=20,SelfHandle=vr.Handle.ToString()},tr);
+                    vr.RecomputeTableBlock(true);
+                    Assert(vr.GeometricExtents.MaxPoint.Y<sp.GeometricExtents.MinPoint.Y,"Demonstration spec and VRS tables have a real gap",log);
                     AssemblyDrawing.Save(db,tr,mark);
                     tr.Commit();
                 }
@@ -507,6 +509,14 @@ namespace KotNode.AutoCAD
                     Assert(mark.Instances.Count>beforeCount&&report.AddedInstances.Count>=1,"Live 3D re-solve (Alpha=35, Beta=20) added stiffener in ModelSpace ("+beforeCount+" -> "+mark.Instances.Count+")",log);
                     var views=AssemblyViews.Find(db,tr,mark);
                     Assert(views.Count==4,"All 4 views (including pipe-anchored 3D view & 1-1 section) rebuilt cleanly",log);
+                    var demoTables=AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                        .Select(id=>tr.GetObject(id,OpenMode.ForRead) as Table).Where(t=>t!=null&&AssemblyTableDrawing.ReadTag(t,tr)?.MarkId==mark.Id).ToList();
+                    var spec=demoTables.Single(t=>AssemblyTableDrawing.ReadTag(t,tr).Kind=="spec");
+                    var vrs=demoTables.Single(t=>AssemblyTableDrawing.ReadTag(t,tr).Kind=="vrs");
+                    if(!vrs.IsWriteEnabled)vrs.UpgradeOpen();
+                    vrs.Position=AssemblyTableDrawing.PositionBelow(spec,20);
+                    vrs.RecomputeTableBlock(true);
+                    Assert(vrs.GeometricExtents.MaxPoint.Y<spec.GeometricExtents.MinPoint.Y,"Demonstration table gap survives live parameter re-solve",log);
                     tr.Commit();
                 }
 
