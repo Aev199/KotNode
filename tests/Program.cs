@@ -57,6 +57,7 @@ class Program
   WeldEditingTests.Run();
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
+  EndPlaneLinkTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
   ParametricProjectionTests.Run();

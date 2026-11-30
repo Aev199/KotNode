@@ -1400,8 +1400,17 @@ namespace KotNode.AutoCAD
             var id=Select(doc,refs);if(!id.HasValue)return;
             var instance=m.Instances.Single(i=>i.Id==id.Value);
             var part=ModelJson.Copy(m.Parts.Single(p=>p.Id==instance.PartId));
+            foreach(var link in m.EndPlaneLinks??new List<EndPlaneLink>())
+                if(link.MemberInstanceId==instance.Id&&part.EndCuts!=null)
+                {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
             if(!EditForm(part))return;
             m.ReplaceDefinition(part.Id,part);
+            if(m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)
+            {
+                var report=ParametricEngine.Solve(m);
+                ParametricCommands.ApplySolvedMark(doc.Database,tr,m,refs,report);
+                return;
+            }
             var geometry=AssemblyDrawing.Geometry(doc.Database,tr,part);
             foreach(var i in m.Instances.Where(i=>i.PartId==part.Id))AssemblyDrawing.Replace(refs[i.Id],geometry);
             AssemblyDrawing.Save(doc.Database,tr,m);

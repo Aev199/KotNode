@@ -442,6 +442,7 @@ namespace KotNode.Core
                 }
             }
 
+            EndPlaneLinks.ClearDerivedCuts(draft);
             // Validate final dimensions together, never transient combinations.
             foreach(var part in draft.Parts)part.Validate();
 
@@ -542,9 +543,11 @@ namespace KotNode.Core
                 }
             }
 
+            report.UpdatedParts+=EndPlaneLinks.Apply(draft,report.Values);
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);
             if(draft.Parts.Any(MemberEndCuts.HasCuts))draft.Schema=Math.Max(draft.Schema,3);
-            if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=6;
+            if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=Math.Max(draft.Schema,6);
+            if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=7;
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;
@@ -554,6 +557,7 @@ namespace KotNode.Core
             mark.Bindings=draft.Bindings;
             mark.PolygonBindings=draft.PolygonBindings;
             mark.PlacementRules=draft.PlacementRules;
+            mark.EndPlaneLinks=draft.EndPlaneLinks;
             return report;
         }
     }

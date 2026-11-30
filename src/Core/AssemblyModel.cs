@@ -19,12 +19,13 @@ namespace KotNode.Core
         public List<MarkParameter> Parameters { get; set; } = new List<MarkParameter>();
         public List<PartBinding> Bindings { get; set; } = new List<PartBinding>();
         public List<PolygonBinding> PolygonBindings { get; set; } = new List<PolygonBinding>();
+        public List<EndPlaneLink> EndPlaneLinks { get; set; } = new List<EndPlaneLink>();
         public List<PlacementRule> PlacementRules { get; set; } = new List<PlacementRule>();
 
         public void Validate()
         {
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -50,6 +51,8 @@ namespace KotNode.Core
                 Guard.Require(i.Placement != null, "Отсутствует положение детали.");
                 i.Placement.Validate();
             }
+            Guard.Require(Schema>=7||EndPlaneLinks==null||EndPlaneLinks.Count==0,"Связи торцов требуют версии модели 7.");
+            KotNode.Core.EndPlaneLinks.Validate(this);
         }
 
         public List<AssemblySpecRow> Specification()
@@ -78,7 +81,7 @@ namespace KotNode.Core
             var draft = Json.Copy(this);
             draft.Parts.Add(part);
             draft.Instances.Add(instance);
-            if(part.UsesPlateBlank)draft.Schema=6;
+            if(part.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             draft.Validate();
             Schema=draft.Schema;
             Parts.Add(part);
@@ -104,7 +107,7 @@ namespace KotNode.Core
             var copy = Json.Copy(replacement);
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
-            if(copy.UsesPlateBlank)draft.Schema=6;
+            if(copy.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             draft.Validate();
             Schema=draft.Schema;
             Parts[index] = copy;
@@ -130,6 +133,7 @@ namespace KotNode.Core
         public void RemoveInstance(Guid instanceId)
         {
             Validate();
+            KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,new[]{instanceId});
             Instances.Remove(FindInstance(instanceId));
         }
 
@@ -141,6 +145,7 @@ namespace KotNode.Core
             var live=new HashSet<Guid>(liveIds);
             Guard.Require(live.All(id=>Instances.Any(i=>i.Id==id)), "Неизвестный экземпляр на чертеже.");
             var removed=Instances.Where(i=>!live.Contains(i.Id)).ToList();
+            KotNode.Core.EndPlaneLinks.RemoveReferencesTo(this,removed.Select(i=>i.Id));
             var affected=new HashSet<Guid>(removed.Select(i=>i.PartId));
             Instances.RemoveAll(i=>!live.Contains(i.Id));
             Parts.RemoveAll(p=>affected.Contains(p.Id)&&!Instances.Any(i=>i.PartId==p.Id));
@@ -168,6 +173,7 @@ namespace KotNode.Core
         {
             Validate();
             var source=FindInstance(id);
+            KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
             Guard.Require(origins!=null,"Не заданы точки копирования.");
             var points=origins.Take(501).ToList();
             Guard.Require(points.Count>=1&&points.Count<=500,"Допустимо от 1 до 500 дополнительных экземпляров.");
@@ -198,6 +204,7 @@ namespace KotNode.Core
         {
             Validate();
             var source = FindInstance(id);
+            KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
             var copy = Json.Copy(source);
             copy.Id = Guid.NewGuid();
             Instances.Add(copy);
