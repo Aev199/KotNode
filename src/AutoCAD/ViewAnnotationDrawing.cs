@@ -112,6 +112,30 @@ namespace KotNode.AutoCAD
             tag.SelfHandle=e.Handle.ToString();
             AssemblyDrawing.Write((DBDictionary)tr.GetObject(e.ExtensionDictionary,OpenMode.ForRead),TagKey,tag,tr);
         }
+        static ObjectId LeaderArrow(Database db,Transaction tr,bool dot)
+        {
+            string name=dot?"NA_POSITION_DOT_1":"NA_OPEN_ARROW_1";
+            var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+            if(blocks.Has(name))return blocks[name];
+            blocks.UpgradeOpen();
+            var block=new BlockTableRecord{Name=name};var id=blocks.Add(block);tr.AddNewlyCreatedDBObject(block,true);
+            if(dot)
+            {
+                for(int i=0;i<16;i++)
+                {
+                    double a=2*Math.PI*i/16,b=2*Math.PI*(i+1)/16;
+                    var solid=new Solid(Point3d.Origin,new Point3d(.16*Math.Cos(a),.16*Math.Sin(a),0),
+                        new Point3d(.16*Math.Cos(b),.16*Math.Sin(b),0),new Point3d(.16*Math.Cos(b),.16*Math.Sin(b),0));
+                    block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
+                }
+            }
+            else foreach(double side in new[]{-1.0,1.0})
+            {
+                var line=new Line(Point3d.Origin,new Point3d(-1,side*.18,0));
+                block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+            }
+            return id;
+        }
         static Point3d ToWorld(Matrix3d xform,Point2 p)=>new Point3d(p.X,p.Y,0).TransformBy(xform);
         static Dimension CreateDimension(Database db,Transaction tr,Matrix3d xform,ResolvedDimension rd)
         {
@@ -175,11 +199,11 @@ namespace KotNode.AutoCAD
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
                     else if(dim is AlignedDimension ad){actualPt=ad.DimLinePoint;reference=ad.XLine1Point+(ad.XLine2Point-ad.XLine1Point)*0.5;}
-                    else if(dim is RadialDimension radial){reference=radial.Center;actualPt=reference;}
-                    else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=reference;}
+                    else if(dim is RadialDimension radial){reference=radial.Center;actualPt=dim.TextPosition;}
+                    else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=dim.TextPosition;}
                     else continue;
                     var local=actualPt.TransformBy(toLocal);var localRef=reference.TransformBy(toLocal);
-                    if(dim is RotatedDimension||dim is AlignedDimension)
+                    if(dim is RotatedDimension||dim is AlignedDimension||!dim.UsingDefaultTextPosition)
                     {
                         var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                         modelDim.OffsetX=offset.X;modelDim.OffsetY=offset.Y;
@@ -204,7 +228,7 @@ namespace KotNode.AutoCAD
                 }
             }
         }
-        internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves)
+        internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves,bool captureOffsets=true)
         {
             EnsureStylesAndLayers(db,tr);
             var data=entry.Data;
@@ -222,7 +246,7 @@ namespace KotNode.AutoCAD
                 if(tag!=null&&tag.ViewId==data.Id)existing.Add(Tuple.Create(e,tag));
             }
 
-            CaptureOffsets(entry,existing);
+            if(captureOffsets)CaptureOffsets(entry,existing);
 
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
@@ -260,7 +284,17 @@ namespace KotNode.AutoCAD
                     dim.TextPosition=ToWorld(xform,new Point2(origin.X+rd.Source.TextOffsetX.Value,origin.Y+rd.Source.TextOffsetY.Value));
                     dim.UsingDefaultTextPosition=false;
                 }
+                else if(rd.Center!=null)
+                {
+                    dim.TextPosition=ToWorld(xform,rd.LinePoint);
+                    dim.UsingDefaultTextPosition=false;
+                }
                 else dim.UsingDefaultTextPosition=true;
+                if(rd.Center!=null)
+                {
+                    dim.Dimtsz=0;dim.Dimdle=0;dim.Dimtmove=1;dim.Dimtoh=true;dim.Dimtih=true;
+                    dim.Dimblk=LeaderArrow(db,tr,false);dim.Dimsah=false;
+                }
                 dim.RecomputeDimensionBlock(true);
                 double refX=rd.Center!=null?rd.Center.X:(rd.A.X+rd.B.X)/2;
                 double refY=rd.Center!=null?rd.Center.Y:(rd.A.Y+rd.B.Y)/2;
@@ -293,11 +327,13 @@ namespace KotNode.AutoCAD
                 }
                 else ml.UpgradeOpen();
                 ml.TextHeight=scale*2.5;ml.ArrowSize=scale*2.5;ml.DoglegLength=scale*5;
-                if(rl.Source.Kind==ViewLeaderKind.Weld)
-                {
-                    ml.SetTextAttachmentType(TextAttachmentType.AttachmentBottomLine,LeaderDirectionType.LeftLeader);
-                    ml.SetTextAttachmentType(TextAttachmentType.AttachmentBottomLine,LeaderDirectionType.RightLeader);
-                }
+                ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position);
+                ml.EnableLanding=true;ml.EnableDogleg=true;ml.ExtendLeaderToText=true;ml.LandingGap=0;
+                var attachment=TextAttachmentType.AttachmentBottomLine;
+                if(rl.Source.Kind==ViewLeaderKind.Weld&&rl.Source.FullWeldLabel)
+                    attachment=TextAttachmentType.AttachmentBottomOfTopLine;
+                ml.SetTextAttachmentType(attachment,LeaderDirectionType.LeftLeader);
+                ml.SetTextAttachmentType(attachment,LeaderDirectionType.RightLeader);
                 using(var mtext=fresh?new MText():ml.MText)
                 {
                     mtext.Contents=rl.Text;

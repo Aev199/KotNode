@@ -100,6 +100,7 @@ namespace KotNode.AutoCAD
 
             topButtons.Controls.Add(newMarkBannerButton);
             topButtons.Controls.Add(refreshBtn);
+            topButtons.Controls.Add(ActionButton("Параметры","NAPARAMS","Параметры и формулы активного узла (NAPARAMS)",26));
             topButtons.Controls.Add(infoBtn);
             topButtons.Controls.Add(moreBtn);
             headerPanel.Controls.Add(topButtons,0,1);
@@ -118,12 +119,14 @@ namespace KotNode.AutoCAD
             // --- 2. Tree caption ---
             var treeCaption=new Label
             {
-                Text="Состав марки и виды (двойной клик — выбрать, ПКМ — меню)",
+                Text="Состав марки и виды",
+                AccessibleDescription="Двойной клик — выбрать, правая кнопка — меню",
                 ForeColor=SystemColors.GrayText,
                 Font=new Font("Segoe UI",8.25f,FontStyle.Regular,GraphicsUnit.Point),
                 AutoSize=true,
                 Margin=new Padding(1,0,0,3)
             };
+            tips.SetToolTip(treeCaption,"Двойной клик — выбрать, ПКМ — меню");
             root.Controls.Add(treeCaption,0,2);
 
             // --- 3. TreeView ---
@@ -184,6 +187,7 @@ namespace KotNode.AutoCAD
             root.Controls.Add(statusLabel,0,5);
 
             Controls.Add(root);
+            KnotTheme.Surface(this);
         }
 
         protected override void Dispose(bool disposing)
@@ -328,9 +332,9 @@ namespace KotNode.AutoCAD
         TabPage BuildDraftingTab()
         {
             var page=new TabPage("Оформление"){Padding=new Padding(4)};
-            var grid=MakeGrid(3,3);
+            var grid=MakeGrid(3,4);
             AddGridButton(grid,0,0,"Размер","NADIM","Ассоциативный размер на виде (NADIM)");
-            AddGridButton(grid,1,0,"Позиция","NAPOS","Ассоциативная выноска позиции детали (NAPOS)");
+            AddGridButton(grid,1,0,"Деталь / текст","NAPOS","Выноска: позиция, описание трубы или свой текст (NAPOS)");
             AddGridButton(grid,2,0,"Выноска шва","NAWELDLEADER","Выноска параметрического сварного шва (NAWELDLEADER)");
             AddGridButton(grid,0,1,"Ось","NAAXIS","Ассоциативная осевая линия центра трубы/отверстия (NAAXIS)");
             AddGridButton(grid,1,1,"Разрез 1-1","NASECTIONMARK","Обозначение линии разреза со стрелками (NASECTIONMARK)");
@@ -338,6 +342,8 @@ namespace KotNode.AutoCAD
             AddGridButton(grid,0,2,"Спецификация","NASPEC","Вставить таблицу спецификации марки (NASPEC)");
             AddGridButton(grid,1,2,"ВРС марки","NAVRS","Вставить ведомость расхода стали марки (NAVRS)");
             AddGridButton(grid,2,2,"Проект","NPROJECT2","Открыть диспетчер проекта Schema 2 (NPROJECT2)");
+            AddGridButton(grid,0,3,"Изменить элемент","NAANNOEDIT","Изменить текст, точку стрелки или положение размера/выноски (NAANNOEDIT)");
+            AddGridButton(grid,1,3,"Удалить один","NAANNODELETE","Удалить только выбранный размер или выноску (NAANNODELETE)");
             page.Controls.Add(grid);
             return page;
         }

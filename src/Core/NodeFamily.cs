@@ -19,6 +19,7 @@ namespace KotNode.Core
         public bool NoHatch { get; set; }
         public double AnnotationScale { get; set; }=20;
         public RigidPlacement Frame { get; set; }=new RigidPlacement();
+        public List<Guid> IncludedPartIds { get; set; }
         public Guid? FrameAnchorId { get; set; }
         public RigidPlacement RelativeFrame { get; set; }
         public double OffsetX { get; set; }

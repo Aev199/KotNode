@@ -70,6 +70,7 @@ class Program
   WeldLinkingTests.Run();
   PlacementArrayTests.Run();
   ViewCompositionTests.Run();
+  AnnotationRegressionTests.Run();
   ParametricProjectionTests.Run();
   SectionHatchBoundaryTests.Run();
   TableMergeTests.Run();

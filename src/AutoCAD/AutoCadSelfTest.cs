@@ -200,8 +200,42 @@ namespace KotNode.AutoCAD
                         var posLeaders=ms.Cast<ObjectId>().Where(id=>!id.IsErased)
                             .Select(id=>tr.GetObject(id,OpenMode.ForRead) as MLeader)
                             .Where(ml=>ml!=null&&ml.MText!=null).Select(ml=>ml.MText.Contents).ToList();
-                        Assert(posLeaders.Any(t=>t.Contains("Поз. 99")),"In-place MLeader text updated dynamically to 'Поз. 99'",log);
+                        Assert(posLeaders.Any(t=>t=="99"),"In-place MLeader text updated dynamically to '99'",log);
                         Assert(posLeaders.Any(t=>t=="8"),"SPDS weld leader formatted numeric leg k=8",log);
+
+                        // Annotation regressions require native AutoCAD: leader attachments,
+                        // an independently movable weld tip, and deleting one tagged entity.
+                        var weldAnnotation=topEntry.Data.Leaders.Single(l=>l.Kind==ViewLeaderKind.Weld);
+                        var nativeWeld=ms.Cast<ObjectId>().Where(id=>!id.IsErased)
+                            .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<MLeader>()
+                            .Single(ml=>ViewAnnotationDrawing.ReadTag(ml,tr)?.AnnotationId==weldAnnotation.Id);
+                        var savedLanding=nativeWeld.TextLocation;
+                        var newTip=KotNode.Core.Json.Copy(snapA.Anchor);newTip.WeldId=weldAnnotation.Target.WeldId;
+                        weldAnnotation.Target=newTip;weldAnnotation.FullWeldLabel=true;
+                        var resolvedTip=ViewAnnotations.ResolveAnchor(newTip,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out var annotationRadius);
+                        var landingLocal=savedLanding.TransformBy(topEntry.Reference.BlockTransform.Inverse());
+                        weldAnnotation.LandingOffsetX=landingLocal.X-resolvedTip.X;
+                        weldAnnotation.LandingOffsetY=landingLocal.Y-resolvedTip.Y;
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry,false);
+                        var leaderLine=nativeWeld.GetLeaderIndexes().Cast<int>()
+                            .SelectMany(i=>nativeWeld.GetLeaderLineIndexes(i).Cast<int>()).First();
+                        Assert(nativeWeld.GetFirstVertex(leaderLine).DistanceTo(new Point3d(resolvedTip.X,resolvedTip.Y,0)
+                            .TransformBy(topEntry.Reference.BlockTransform))<1e-5&&nativeWeld.TextLocation.DistanceTo(savedLanding)<1e-5,
+                            "Changing weld arrow target preserves its shelf",log);
+                        Assert(nativeWeld.MText.Contents.Contains("\\PГОСТ 5264-80*")&&nativeWeld.ExtendLeaderToText&&
+                            nativeWeld.GetTextAttachmentType(LeaderDirectionType.LeftLeader)==TextAttachmentType.AttachmentBottomOfTopLine,
+                            "Full weld leader uses two lines and shelf below first line",log);
+                        var removedDim=topEntry.Data.Dimensions[0];
+                        topEntry.Data.Dimensions.RemoveAt(0);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry,false);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        Assert(!ms.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead) as Entity)
+                            .Any(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.AnnotationId==removedDim.Id),
+                            "Deleting one annotation does not resurrect it on rebuild",log);
+                        Assert(ms.Cast<ObjectId>().Count(id=>!id.IsErased&&tr.GetObject(id,OpenMode.ForRead) is MLeader)==2,
+                            "Deleting a dimension preserves both independent leaders",log);
+                        topEntry.Data.Dimensions.Insert(0,removedDim);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry,false);
 
                         // Stabilization: view-only MOVE and combined MOVE must preserve
                         // paper offsets. Also roundtrip native manual shell content.

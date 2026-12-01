@@ -14,7 +14,7 @@ namespace KotNode.AutoCAD
         public Fields(string title)
         {
             Text=title;Width=610;Height=660;AutoScroll=true;StartPosition=FormStartPosition.CenterScreen;MinimizeBox=false;MaximizeBox=false;
-            var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};var ok=new Button{Text="Применить",AutoSize=true};var cancel=new Button{Text="Отмена",DialogResult=DialogResult.Cancel};ok.Click+=(s,e)=>{try{ValidateFields?.Invoke();DialogResult=DialogResult.OK;Close();}catch(Exception ex){if(ValidationFailed!=null)ValidationFailed(ex);else MessageBox.Show(ex.Message,"Параметры");}};buttons.Controls.Add(ok);buttons.Controls.Add(cancel);Controls.Add(table);Controls.Add(buttons);AcceptButton=ok;CancelButton=cancel;
+            var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,FlowDirection=FlowDirection.RightToLeft};var ok=new Button{Text="Применить",AutoSize=true};var cancel=new Button{Text="Отмена",DialogResult=DialogResult.Cancel};ok.Click+=(s,e)=>{try{ValidateFields?.Invoke();DialogResult=DialogResult.OK;Close();}catch(Exception ex){if(ValidationFailed!=null)ValidationFailed(ex);else MessageBox.Show(ex.Message,"Параметры");}};buttons.Controls.Add(ok);buttons.Controls.Add(cancel);Controls.Add(table);Controls.Add(buttons);AcceptButton=ok;CancelButton=cancel;KnotTheme.Surface(this);KnotTheme.Primary(ok);
         }
         void Add(string title,string key,Control c){int row=table.RowCount++;table.Controls.Add(new Label{Text=title,AutoSize=true,Margin=new Padding(3,8,8,3)},0,row);c.Width=220;table.Controls.Add(c,1,row);inputs.Add(key,c);}
         public void TextField(string label,string key,string value){Add(label,key,new TextBox{Text=value});}

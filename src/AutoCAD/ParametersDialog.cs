@@ -176,6 +176,8 @@ namespace KotNode.AutoCAD
 			SetWidths(rulesGrid, 220, 250, 200, 200, 110, 260);
 			SetWidths(contoursGrid, 320, 150, 190);
 			SetWidths(rebarGrid, 290, 90, 90, 310);
+			KnotTheme.Surface(this);
+			KnotTheme.Primary(button);
 			ResumeLayout(performLayout: false);
 			Diagnostics.Step("Параметры: форма создана");
 		}

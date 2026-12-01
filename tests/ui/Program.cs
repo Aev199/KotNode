@@ -14,6 +14,19 @@ static class Program
         // A synchronous native UI stall must fail CI instead of hanging the job.
         Task.Delay(30000).ContinueWith(_=>{Console.Error.WriteLine("Palette smoke timeout");Environment.Exit(2);});
         int result=0;
+        using(var grid=new DataGridView())
+        using(var primary=new Button())
+        {
+            grid.Columns.Add("value","Значение");
+            grid.Columns[0].ReadOnly=true;
+            KnotTheme.Grid(grid);KnotTheme.Primary(primary);
+            Check(grid.Columns[0].ReadOnly,"theme preserves column edit restrictions");
+            if(!SystemInformation.HighContrast)
+            {
+                Check(grid.DefaultCellStyle.SelectionBackColor==KnotTheme.Selection,"shared grid selection color");
+                Check(primary.BackColor==KnotTheme.Accent,"shared primary action color");
+            }
+        }
         using(var form=new Form{ClientSize=new Size(400,200)})
         using(var button=new PaletteButton{Text="Ещё",Size=new Size(140,40),Location=new Point(10,10)})
         using(var menu=new ContextMenuStrip())

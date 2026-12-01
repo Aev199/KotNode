@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=24;
+        internal const int Revision=25;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -493,7 +493,7 @@ namespace KotNode.AutoCAD
             space.AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
             Save(reference,tr,data);
         }
-        internal static void Rebuild(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry)
+        internal static void Rebuild(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,bool captureAnnotationOffsets=true)
         {
             if(entry.Data.ManualSnapshot)throw new InvalidOperationException("Старый снимок не связан с параметрами. Создайте новый вид командой NAVIEW или NASECTION.");
             if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle))
@@ -510,7 +510,7 @@ namespace KotNode.AutoCAD
             entry.Reference.RecordGraphicsModified(true);
             entry.Data.GeneratedStamp=ViewShell.Stamp(tr,geometry);
             entry.Data.SourceHash=Signature(mark);entry.Data.GeneratorRevision=Revision;entry.Data.ManualSnapshot=false;
-            if(entry.Data.ParametricPrototype)ViewAnnotationDrawing.Sync(db,tr,mark,entry,rawCurves);
+            if(entry.Data.ParametricPrototype)ViewAnnotationDrawing.Sync(db,tr,mark,entry,rawCurves,captureAnnotationOffsets);
             Save(entry.Reference,tr,entry.Data);
         }
         internal static void Migrate(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,Point3d backupAt)
