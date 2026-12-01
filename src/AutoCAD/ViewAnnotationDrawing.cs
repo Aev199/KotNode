@@ -114,7 +114,7 @@ namespace KotNode.AutoCAD
         }
         static ObjectId LeaderArrow(Database db,Transaction tr,bool dot,bool weld=false)
         {
-            string name=dot?"NA_POSITION_DOT_1":weld?"NA_WELD_FILLED_ARROW_1":"NA_OPEN_ARROW_1";
+            string name=dot?"NA_POSITION_DOT_2":weld?"NA_WELD_FILLED_ARROW_2":"NA_OPEN_ARROW_2";
             var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
             if(blocks.Has(name))return blocks[name];
             blocks.UpgradeOpen();
@@ -143,6 +143,13 @@ namespace KotNode.AutoCAD
                 var line=new Line(Point3d.Origin,new Point3d(-1,side*.18,0));
                 block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
             }
+            // AutoCAD clips the native leader at the custom arrow's nominal length.
+            // The visible head (especially a dot) need not extend that far on its axis.
+            // Supply the missing axial segment inside the arrow block, with a tiny
+            // overlap at both ends. Keep the insertion point at the true anchor.
+            var stem=new Line(new Point3d(dot?-.14:weld?-.30:0,0,0),new Point3d(-1.05,0,0))
+            {Layer="0",ColorIndex=0,Linetype="ByBlock",LineWeight=LineWeight.ByBlock};
+            block.AppendEntity(stem);tr.AddNewlyCreatedDBObject(stem,true);
             return id;
         }
         internal static Point3d LeaderElbow(MLeader leader)

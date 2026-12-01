@@ -211,12 +211,24 @@ namespace KotNode.AutoCAD
                             .Single(ml=>ViewAnnotationDrawing.ReadTag(ml,tr)?.AnnotationId==weldAnnotation.Id);
                         var weldArrowBlock=(BlockTableRecord)tr.GetObject(nativeWeld.ArrowSymbolId,OpenMode.ForRead);
                         var weldArrowEntities=weldArrowBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).ToList();
-                        Assert(weldArrowBlock.Name=="NA_WELD_FILLED_ARROW_1"&&weldArrowEntities.Count==1&&weldArrowEntities[0] is Solid,
+                        Assert(weldArrowBlock.Name=="NA_WELD_FILLED_ARROW_2"&&weldArrowEntities.OfType<Solid>().Count()==1&&weldArrowEntities.OfType<Line>().Count()==1,
                             "Weld leader uses a dedicated filled half-arrow block",log);
-                        var arrowSolid=(Solid)weldArrowEntities[0];
+                        var arrowSolid=weldArrowEntities.OfType<Solid>().Single();
                         var arrowPoints=Enumerable.Range(0,4).Select(i=>arrowSolid.GetPointAt((short)i)).ToList();
                         Assert(arrowPoints.All(p=>p.X<=1e-8&&p.Y>=-1e-8)&&arrowPoints.Any(p=>p.Y>0.1)&&arrowPoints.Any(p=>p.DistanceTo(Point3d.Origin)<1e-8),
                             "Filled weld arrow stays on one side of the leader axis with tip at origin",log);
+                        var weldStem=weldArrowEntities.OfType<Line>().Single();
+                        Assert(Math.Abs(weldStem.StartPoint.Y)<1e-8&&Math.Abs(weldStem.EndPoint.Y)<1e-8&&
+                            weldStem.StartPoint.X>=-.34&&weldStem.EndPoint.X<=-1,
+                            "Weld arrow includes overlapping axial connection to native leader",log);
+                        var nativePosition=ms.Cast<ObjectId>().Where(id=>!id.IsErased)
+                            .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<MLeader>()
+                            .Single(ml=>ViewAnnotationDrawing.ReadTag(ml,tr)?.AnnotationId==topEntry.Data.Leaders.Single(l=>l.Kind==ViewLeaderKind.Position).Id);
+                        var dotBlock=(BlockTableRecord)tr.GetObject(nativePosition.ArrowSymbolId,OpenMode.ForRead);
+                        var dotStem=dotBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Line>().Single();
+                        Assert(dotBlock.Name=="NA_POSITION_DOT_2"&&dotStem.StartPoint.X>=-.16&&dotStem.EndPoint.X<=-1&&
+                            Math.Abs(dotStem.StartPoint.Y)<1e-8&&Math.Abs(dotStem.EndPoint.Y)<1e-8,
+                            "Position dot connects to native leader without gap",log);
                         var savedLanding=ViewAnnotationDrawing.LeaderElbow(nativeWeld);
                         var nativeTip=ViewAnnotations.ResolveAnchor(weldAnnotation.Target,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out var nativeTipRadius);
                         var expectedElbow=new Point3d(nativeTip.X+weldAnnotation.LandingOffsetX,nativeTip.Y+weldAnnotation.LandingOffsetY,0).TransformBy(topEntry.Reference.BlockTransform);
