@@ -55,6 +55,7 @@ namespace KotNode.AutoCAD
             preview.Click+=(s,e)=>ShowError(()=>ValidateDraft());
             footer.Controls.Add(ok);footer.Controls.Add(cancel);footer.Controls.Add(preview);
             Controls.Add(vertices);Controls.Add(help);Controls.Add(footer);AcceptButton=ok;CancelButton=cancel;
+            KnotTheme.Surface(this);KnotTheme.Primary(ok);
         }
         protected override void OnLoad(EventArgs e)
         {

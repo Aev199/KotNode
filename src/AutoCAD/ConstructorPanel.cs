@@ -100,6 +100,7 @@ namespace KotNode.AutoCAD
 
             topButtons.Controls.Add(newMarkBannerButton);
             topButtons.Controls.Add(refreshBtn);
+            topButtons.Controls.Add(ActionButton("Параметры","NAPARAMS","Параметры и формулы активного узла (NAPARAMS)",26));
             topButtons.Controls.Add(infoBtn);
             topButtons.Controls.Add(moreBtn);
             headerPanel.Controls.Add(topButtons,0,1);
@@ -118,12 +119,14 @@ namespace KotNode.AutoCAD
             // --- 2. Tree caption ---
             var treeCaption=new Label
             {
-                Text="Состав марки и виды (двойной клик — выбрать, ПКМ — меню)",
+                Text="Состав марки и виды",
+                AccessibleDescription="Двойной клик — выбрать, правая кнопка — меню",
                 ForeColor=SystemColors.GrayText,
                 Font=new Font("Segoe UI",8.25f,FontStyle.Regular,GraphicsUnit.Point),
                 AutoSize=true,
                 Margin=new Padding(1,0,0,3)
             };
+            tips.SetToolTip(treeCaption,"Двойной клик — выбрать, ПКМ — меню");
             root.Controls.Add(treeCaption,0,2);
 
             // --- 3. TreeView ---
@@ -184,6 +187,7 @@ namespace KotNode.AutoCAD
             root.Controls.Add(statusLabel,0,5);
 
             Controls.Add(root);
+            KnotTheme.Surface(this);
         }
 
         protected override void Dispose(bool disposing)
