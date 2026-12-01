@@ -50,10 +50,10 @@ namespace KotNode.Core
             double length=Math.Sqrt(dx*dx+dy*dy);if(length<1e-9)return false;
             tangent=new Point2(dx/length,dy/length);return true;
         }
-        // Resolve the intersection of the two finite straight supporting edges.
+        // Resolve the intersection of two straight supporting edges (or their extensions).
         // The semantic anchors identify edges, not a fixed world-space corner.
         public static bool TryCorner(ViewAnchor first,ViewAnchor second,IList<ParametricProjection.Curve2> curves,
-            out Point2 root,out Point2 u,out Point2 v)
+            out Point2 root,out Point2 u,out Point2 v,bool allowExtension=false)
         {
             root=null;u=null;v=null;
             if(first==null||second==null||(first.InstanceId==second.InstanceId&&first.SourceKey==second.SourceKey))return false;
@@ -64,10 +64,27 @@ namespace KotNode.Core
             if(Math.Abs(det)<1e-6)return false;
             double t=((q.X-p.X)*v.Y-(q.Y-p.Y)*v.X)/det;
             root=new Point2(p.X+t*u.X,p.Y+t*u.Y);
-            return OnEdge(root,a)&&OnEdge(root,b);
+            return allowExtension||(OnEdge(root,a)&&OnEdge(root,b));
         }
         static bool OnEdge(Point2 p,IEnumerable<ParametricProjection.Curve2> edges)
             =>edges.Any(c=>ViewLineOverrides.DistanceToCurve(c,p.X,p.Y,out _,out _,out _)<=1e-5);
+        // For an extended corner, a toe must be on a real, collinear edge segment,
+        // with a positive length of actual edge between the virtual root and toe.
+        // This also bounds any extension to less than the leg length.
+        static bool HasSupportedToe(Point2 root,Point2 direction,int sign,double leg,IEnumerable<ParametricProjection.Curve2> edges)
+        {
+            const double tol=1e-5;
+            double ux=direction.X*sign,uy=direction.Y*sign;
+            foreach(var edge in edges)
+            {
+                double ax=edge.X0-root.X,ay=edge.Y0-root.Y,bx=edge.X1-root.X,by=edge.Y1-root.Y;
+                if(Math.Abs(ax*uy-ay*ux)>tol||Math.Abs(bx*uy-by*ux)>tol)continue;
+                double a=ax*ux+ay*uy,b=bx*ux+by*uy;
+                double lo=Math.Min(a,b),hi=Math.Max(a,b);
+                if(leg>=lo-tol&&leg<=hi+tol&&leg-Math.Max(0,lo)>tol)return true;
+            }
+            return false;
+        }
         public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
@@ -76,12 +93,15 @@ namespace KotNode.Core
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
                 if(w.SecondSectionAnchor!=null)
                 {
-                    if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var corner,out var a,out var b)){unmatched++;continue;}
+                    if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var corner,out var a,out var b,w.AllowCornerExtension)){unmatched++;continue;}
                     var pa=new Point2(corner.X+a.X*w.SectionAlongSign*w.LegMm,corner.Y+a.Y*w.SectionAlongSign*w.LegMm);
                     var pb=new Point2(corner.X+b.X*w.SecondSectionAlongSign*w.LegMm,corner.Y+b.Y*w.SecondSectionAlongSign*w.LegMm);
                     var ea=curves.Where(c=>!c.Circular&&c.InstanceId==w.SectionAnchor.InstanceId&&c.SourceKey==w.SectionAnchor.SourceKey);
                     var eb=curves.Where(c=>!c.Circular&&c.InstanceId==w.SecondSectionAnchor.InstanceId&&c.SourceKey==w.SecondSectionAnchor.SourceKey);
-                    if(!OnEdge(pa,ea)||!OnEdge(pb,eb)){unmatched++;continue;}
+                    bool fits=w.AllowCornerExtension
+                        ?HasSupportedToe(corner,a,w.SectionAlongSign,w.LegMm,ea)&&HasSupportedToe(corner,b,w.SecondSectionAlongSign,w.LegMm,eb)
+                        :OnEdge(pa,ea)&&OnEdge(pb,eb);
+                    if(!fits){unmatched++;continue;}
                     result.Add(new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{corner,pa,pb}});
                     continue;
                 }

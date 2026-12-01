@@ -82,11 +82,12 @@ namespace KotNode.AutoCAD
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=Load(doc,tr,out var refs);
-                    var shape=new PromptKeywordOptions("\nФорма шва [Corner/RightAngle] <Corner>: "){AllowNone=true};
-                    shape.Keywords.Add("Corner");shape.Keywords.Add("RightAngle");shape.Keywords.Default="Corner";
+                    var shape=new PromptKeywordOptions("\nФорма шва [Corner/Extended/RightAngle] <Corner>: "){AllowNone=true};
+                    shape.Keywords.Add("Corner");shape.Keywords.Add("Extended");shape.Keywords.Add("RightAngle");shape.Keywords.Default="Corner";
                     var shapeAnswer=doc.Editor.GetKeywords(shape);
                     if(shapeAnswer.Status!=PromptStatus.OK&&shapeAnswer.Status!=PromptStatus.None)return;
                     bool cornerMode=shapeAnswer.StringResult!="RightAngle";
+                    bool allowExtension=shapeAnswer.StringResult=="Extended";
                     var point=doc.Editor.GetPoint(cornerMode?"\nПервая прямая кромка со стороны будущего катета (не вершина): ":"\nУкажите кромку/угол контакта на сечении для углового шва: ");
                     if(point.Status!=PromptStatus.OK)return;
                     var world=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
@@ -102,7 +103,7 @@ namespace KotNode.AutoCAD
                     }
                     if(selected==null)throw new InvalidOperationException("Кромка не найдена. Укажите актуальный параметрический вид; при необходимости выполните NAUPDATEVIEWS.");
                     var weld=new ViewWeldOverlay{InstanceId=snap.Anchor.InstanceId,SourceKey=snap.Anchor.SourceKey,SectionOnly=true,
-                        SectionAnchor=KotNode.Core.Json.Copy(snap.Anchor),BatchId=Guid.NewGuid()};
+                        SectionAnchor=KotNode.Core.Json.Copy(snap.Anchor),AllowCornerExtension=allowExtension,BatchId=Guid.NewGuid()};
                     if(cornerMode)
                     {
                         var next=doc.Editor.GetPoint("\nВторая прямая кромка со стороны будущего катета (не вершина): ");
@@ -110,8 +111,8 @@ namespace KotNode.AutoCAD
                         var q=next.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
                         var second=ViewAnnotations.SnapAnchor(ViewLineOverrides.Chain(raw.Where(c=>!c.Circular&&!c.Hidden&&
                             (c.InstanceId!=snap.Anchor.InstanceId||c.SourceKey!=snap.Anchor.SourceKey))),q.X,q.Y,Tolerance());
-                        if(second==null||second.Anchor.Kind!=ViewAnchorKind.EdgePoint||!WeldSections.TryCorner(snap.Anchor,second.Anchor,raw,out var root,out var u,out var v))
-                            throw new InvalidOperationException("Выберите две пересекающиеся прямые кромки одного вида.");
+                        if(second==null||second.Anchor.Kind!=ViewAnchorKind.EdgePoint||!WeldSections.TryCorner(snap.Anchor,second.Anchor,raw,out var root,out var u,out var v,allowExtension))
+                            throw new InvalidOperationException(allowExtension?"Выберите две непараллельные прямые кромки одного вида.":"Выберите две пересекающиеся прямые кромки одного вида. Если пересекаются только продолжения, используйте Extended.");
                         var p=world.TransformBy(selected.Reference.BlockTransform.Inverse());
                         double du=(p.X-root.X)*u.X+(p.Y-root.Y)*u.Y,dv=(q.X-root.X)*v.X+(q.Y-root.Y)*v.Y;
                         if(Math.Abs(du)<1e-6||Math.Abs(dv)<1e-6)throw new InvalidOperationException("Укажите точки на кромках в направлении катетов, не сам угол.");
@@ -161,7 +162,7 @@ namespace KotNode.AutoCAD
                     }
                     WeldCatalog.Register(mark,weld);
                     var patch=WeldSections.BuildLocal(raw,new[]{WeldCatalog.Effective(mark,weld)},out _).FirstOrDefault();
-                    if(patch==null)throw new InvalidOperationException("Катет не помещается на выбранных кромках либо контакт потерян.");
+                    if(patch==null)throw new InvalidOperationException(allowExtension?"Концы катетов должны лежать на реальных кромках, а продолжение каждой кромки должно быть короче катета. Проверьте геометрию и выбранное направление.":"Катет не помещается на выбранных кромках либо контакт потерян.");
                     var landing=doc.Editor.GetPoint(new PromptPointOptions("\nПоложение полки катета (Enter — без выноски): "){AllowNone=true});
                     if(landing.Status!=PromptStatus.OK&&landing.Status!=PromptStatus.None)return;
                     if(selected.Data.Welds==null)selected.Data.Welds=new List<ViewWeldOverlay>();

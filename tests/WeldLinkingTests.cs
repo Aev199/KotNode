@@ -84,6 +84,33 @@ static class WeldLinkingTests
         eb.X0=5;eb.X1=5;eb.Y0=5;
         Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{angled},out missing).Count==0&&missing==1,"lost contact suppresses weld rather than inventing geometry");
         Check(WeldSections.BuildLocal(new[]{ea},new[]{angled},out missing).Count==0&&missing==1,"removed second edge invalidates weld");
+        // Untrimmed inclined plate: its visible side ends above the embedded plate.
+        // Both directions and both true toes are preserved, without modifying the parts.
+        eb.X0=3;eb.Y0=4;eb.X1=60;eb.Y1=80;
+        Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{angled},out missing).Count==0&&missing==1,
+            "strict corner rejects intersection of extensions");
+        var extended=Json.Copy(angled);extended.Id=Guid.NewGuid();extended.DefinitionId=Guid.Empty;extended.AllowCornerExtension=true;
+        WeldCatalog.Register(mark,extended);
+        Check(mark.Schema==16,"extended corner requires schema 16");
+        corners=WeldSections.BuildLocal(new[]{ea,eb},new[]{Json.Copy(extended)},out missing);
+        Check(missing==0&&corners.Count==1&&Math.Abs(Area(corners[0])-40)<1e-8&&
+            corners[0].Points.Any(p=>Math.Abs(p.X-6)<1e-8&&Math.Abs(p.Y-8)<1e-8),
+            "extended corner bridges an untrimmed oblique edge with both legs measured from the virtual root");
+        eb.X0=6;eb.Y0=8;
+        Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{extended},out missing).Count==0&&missing==1,
+            "toe at first contact alone is insufficient");
+        eb.X0=12;eb.Y0=16;
+        Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{extended},out missing).Count==0&&missing==1,
+            "extension longer than the leg is rejected");
+        eb.X0=3;eb.Y0=4;eb.X1=3;eb.Y1=100;
+        corners=WeldSections.BuildLocal(new[]{ea,eb},new[]{extended},out missing);
+        // The first edge ends at x=0 so its virtual root at x=3 is also extended.
+        Check(missing==0&&corners.Count==1&&Math.Abs(Area(corners[0])-50)<1e-8&&
+            Math.Abs(corners[0].Points[0].X-3)<1e-8,
+            "two short extensions update after a geometry change");
+        extended.SecondSectionAlongSign=-1;
+        Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{extended},out missing).Count==0&&missing==1,
+            "wrong ray is rejected");
         Console.WriteLine(count+" linked weld checks passed");
     }
 }

@@ -16,6 +16,7 @@ namespace KotNode.Core
         public int SectionAlongSign { get; set; }=1;
         public ViewAnchor SecondSectionAnchor { get; set; }
         public int SecondSectionAlongSign { get; set; }=1;
+        public bool AllowCornerExtension { get; set; }
         public Guid BatchId { get; set; }
         public Guid GroupId { get; set; }
         public Guid InstanceId { get; set; }
@@ -47,6 +48,8 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            if(w.AllowCornerExtension&&(!w.SectionOnly||w.SecondSectionAnchor==null))
+                throw new InvalidDataException("Продолжение кромок допустимо только для шва по двум кромкам.");
             if(w.SectionOnly)
             {
                 ViewAnnotations.ValidateAnchor(w.SectionAnchor);
