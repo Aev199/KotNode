@@ -10,4 +10,5 @@
   <Compile Include="../../src/AutoCAD/SupportFaceOptions.cs" Link="SupportFaceOptions.cs"/>
  </ItemGroup>
  <ItemGroup><Compile Include="../../src/AutoCAD/KnotTheme.cs" Link="KnotTheme.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../../src/AutoCAD/ToolbarIcons.cs" Link="ToolbarIcons.cs"/></ItemGroup>
 </Project>

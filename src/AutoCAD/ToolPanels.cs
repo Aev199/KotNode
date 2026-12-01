@@ -1,15 +1,18 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
-using Autodesk.AutoCAD.Windows;
+using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace KotNode.AutoCAD
 {
-    // Independent native AutoCAD PaletteSets. Stable IDs preserve host docking settings.
+    // Native classic toolbars, not PaletteSets. AcCui is supplied by the installed AutoCAD.
+    // Resolve it at runtime so managed CI does not require a licensed AutoCAD installation.
     internal static class ToolPanels
     {
+        const string GroupName="KNOTTOOLS";
         sealed class Definition
         {
             internal string Name,Id;
@@ -19,128 +22,154 @@ namespace KotNode.AutoCAD
             internal ToolAction[] Actions=>ToolCatalog.All.Where(t=>Groups.Contains(t.Group)).ToArray();
         }
         static readonly Definition[] Definitions={
-            new Definition("Узлы","45810f50-b2b6-49b6-b621-ef3023f5d401","Узлы DWG","NANEW NAFAMILY NAACTIVEPICK NAFAMILYSAVE NANODERENAME NAMOVENODE"),
-            new Definition("Детали","45810f50-b2b6-49b6-b621-ef3023f5d402","Детали","NAPIPE NAPLATE NAPOLYPLATE NACURVED NABEAM NAREBAR NAEDIT NACOPY NAARRAY NATRIM NAPLATECORNER NABEAMNOTCH"),
+            new Definition("Узлы","45810f50-b2b6-49b6-b621-ef3023f5d401","Узлы DWG","NACONSTRUCTOR NANEW NAFAMILY NAACTIVEPICK NAFAMILYSAVE NANODERENAME NAMOVENODE NANODESELECT"),
+            new Definition("Детали","45810f50-b2b6-49b6-b621-ef3023f5d402","Детали","NAPIPE NAPLATE NAPOLYPLATE NACURVED NABEAM NAREBAR NAEDIT NACOPY NAARRAY NADETACH NADELETE NATRIM NAPLATECORNER NABEAMNOTCH"),
             new Definition("Параметры","45810f50-b2b6-49b6-b621-ef3023f5d403","Параметры","NAPARAMS NASOLVE"),
-            new Definition("Виды","45810f50-b2b6-49b6-b621-ef3023f5d404","Виды","NAVIEW NASECTION NACROSS NAEDITVIEW NAUPDATEVIEW NAUPDATEVIEWS NALINEEDIT NAWELD NAWELDEDIT NAWELDSECTION"),
+            new Definition("Виды","45810f50-b2b6-49b6-b621-ef3023f5d404","Виды","NAVIEW NASECTION NACROSS NAEDITVIEW NAUPDATEVIEW NAUPDATEVIEWS NALINEEDIT NAWELD NAWELDEDIT NAWELDSECTION NALINERESET"),
             new Definition("Оформление","45810f50-b2b6-49b6-b621-ef3023f5d405","Оформление","NADIM NAPOS NAWELDLEADER NAAXIS NASECTIONMARK NAANNOEDIT NAANNOLINKS NAANNODELETE"),
-            new Definition("Листы и ведомости","45810f50-b2b6-49b6-b621-ef3023f5d406","Листы|Ведомости","NASHEET NASHEETSPEC NASHEETRENUMBER NASPEC NAVRS NAUPDATETABLES"),
+            new Definition("Листы и ведомости","45810f50-b2b6-49b6-b621-ef3023f5d406","Листы|Ведомости","NASHEET NASHEETSPEC NASHEETRENUMBER NASPEC NAVRS NAUPDATETABLES NAEXPORTCSV"),
             new Definition("Проект","45810f50-b2b6-49b6-b621-ef3023f5d407","Проект","NPROJECT2 NAPROJIMPORT NAPROJVRS NAPROJUPDATE")
         };
-        static readonly Dictionary<string,PaletteSet> Panels=new Dictionary<string,PaletteSet>();
-        static readonly List<Control> Surfaces=new List<Control>();
-        static PaletteSet manager,catalog;
-        static bool hasNode;
-        static PaletteSet Create(string name,string id,Control view,Size size)
+        static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Knot","AutoCAD2021","Cui");
+        static string CuiPath=>Path.Combine(Root,"Knot.cuix");
+        static Assembly CuiAssembly()
         {
-            var p=new PaletteSet("Knot — "+name,new Guid(id)){
-                Size=size,MinimumSize=new Size(220,100),KeepFocus=false,
-                Style=PaletteSetStyles.ShowCloseButton|PaletteSetStyles.ShowAutoHideButton
-            };
-            p.Add(name,view);Surfaces.Add(view);ApplyAvailability(view);return p;
+            var loaded=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name.Equals("AcCui",StringComparison.OrdinalIgnoreCase));
+            if(loaded!=null)return loaded;
+            var path=Path.Combine(Path.GetDirectoryName(typeof(AcApp).Assembly.Location),"AcCui.dll");
+            return Assembly.LoadFrom(path);
         }
-        static FlowLayoutPanel Flow()=>new FlowLayoutPanel{
-            Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(5)
-        };
-        static PaletteButton Button(string text,Action action)
+        static object New(Assembly a,string name,params object[] args)
+            =>Activator.CreateInstance(a.GetType("Autodesk.AutoCAD.Customization."+name,true),args);
+        static void Generate()
         {
-            var b=new PaletteButton{Text=text,AutoSize=false,Width=198,Height=30,Margin=new Padding(2),AutoEllipsis=true};
-            b.Click+=(s,e)=>action();return b;
-        }
-        static PaletteButton ToolButton(ToolAction tool,ToolTip tip)
-        {
-            var b=Button(tool.Title,()=>ConstructorPanel.Queue(tool.Command));
-            b.Tag=tool;b.AccessibleName=tool.Title+" ("+tool.Command+")";tip.SetToolTip(b,b.AccessibleName);return b;
-        }
-        static void Show(Definition def)
-        {
-            if(!Panels.TryGetValue(def.Id,out var p))
+            Directory.CreateDirectory(Root);
+            string temp=Path.Combine(Root,"build-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
+            try
             {
-                var view=Flow();
-                var tip=new ToolTip{ShowAlways=true};
-                var menu=new ContextMenuStrip();
-                view.Disposed+=(s,e)=>{tip.Dispose();menu.Dispose();};
-                var actions=def.Actions;
-                foreach(var cmd in def.Primary)
-                    view.Controls.Add(ToolButton(actions.Single(t=>t.Command==cmd),tip));
-                foreach(var tool in actions.Where(t=>!def.Primary.Contains(t.Command)))
+                var a=CuiAssembly();
+                dynamic section=New(a,"CustomizationSection");
+                section.MenuGroupName=GroupName;
+                object group=section.MenuGroup;
+                object macros=New(a,"MacroGroup","KnotCommands",group);
+                foreach(var def in Definitions)
                 {
-                    var item=menu.Items.Add(tool.Title+" ("+tool.Command+")",null,(s,e)=>ConstructorPanel.Queue(tool.Command));
-                    item.Tag=tool;
+                    dynamic bar=New(a,"Toolbar","Knot — "+def.Name,group);
+                    foreach(var cmd in def.Primary)
+                    {
+                        var t=def.Actions.Single(x=>x.Command==cmd);
+                        string id="ID_KNOT_"+cmd;
+                        string small=Path.Combine(temp,cmd+"_16.png");
+                        string large=Path.Combine(temp,cmd+"_32.png");
+                        ToolbarIcons.Save(cmd,16,small);ToolbarIcons.Save(cmd,32,large);
+                        dynamic macro=New(a,"MenuMacro",macros,t.Title,"^C^C"+cmd+" ",id);
+                        macro.macro.SmallImage=small;
+                        macro.macro.LargeImage=large;
+                        macro.macro.HelpString=t.Title+" ("+cmd+")";
+                        macro.macro.CLICommand=cmd;
+                        int before=bar.ToolbarItems.Count;
+                        dynamic button=New(a,"ToolbarButton",id,t.Title,(object)bar,-1);
+                        // Some releases attach the new button in its constructor.
+                        if(bar.ToolbarItems.Count==before)bar.ToolbarItems.Add(button);
+                    }
                 }
-                if(menu.Items.Count>0)
-                {
-                    PaletteButton more=null;
-                    more=Button("Ещё ▾",()=>{
-                        foreach(ToolStripItem item in menu.Items)
-                            if(item.Tag is ToolAction t)item.Enabled=!t.RequiresNode||hasNode;
-                        menu.Show(more,new Point(0,more.Height));
-                    });
-                    view.Controls.Add(more);
-                }
-                KnotTheme.Surface(view);
-                p=Create(def.Name,def.Id,view,new Size(250,Math.Min(470,100+view.Controls.Count*34)));
-                Panels.Add(def.Id,p);
+                string generated=Path.Combine(temp,"Knot.cuix");
+                section.SaveAs(generated);
+                if(!File.Exists(generated)||new FileInfo(generated).Length<256)
+                    throw new InvalidOperationException("AutoCAD не сформировал частичный CUIx.");
+                File.Copy(generated,CuiPath,false);
             }
-            p.Visible=true;
+            finally
+            {
+                try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        static dynamic LoadedGroup()
+        {
+            dynamic app=AcApp.AcadApplication;
+            dynamic groups=app.MenuGroups;
+            for(int i=0;i<(int)groups.Count;i++)
+            {
+                dynamic group=groups.Item(i);
+                if(string.Equals((string)group.Name,GroupName,StringComparison.OrdinalIgnoreCase))return group;
+            }
+            return null;
         }
         internal static void ShowManager()
         {
-            if(manager==null)
+            try
             {
-                var view=Flow();
-                foreach(var d in Definitions)
-                    view.Controls.Add(Button(d.Name,()=>Show(d)));
-                view.Controls.Add(Button("Открыть все",()=>{foreach(var d in Definitions)Show(d);}));
-                view.Controls.Add(Button("Скрыть все",()=>{foreach(var p in Panels.Values)p.Visible=false;}));
-                view.Controls.Add(Button("Каталог команд",ShowCatalog));
-                KnotTheme.Surface(view);
-                manager=Create("Панели","45810f50-b2b6-49b6-b621-ef3023f5d408",view,new Size(250,420));
+                dynamic group=LoadedGroup();
+                if(group==null)
+                {
+                    if(!File.Exists(CuiPath))Generate();
+                    dynamic app=AcApp.AcadApplication;
+                    group=app.MenuGroups.Load(CuiPath,false);
+                    // Dock only on the initial load. Never reset existing user layout.
+                    dynamic bars=group.Toolbars;
+                    for(int i=0;i<(int)bars.Count;i++){dynamic bar=bars.Item(i);bar.Visible=true;bar.Dock(0);}
+                }
+                else
+                {
+                    dynamic bars=group.Toolbars;
+                    for(int i=0;i<(int)bars.Count;i++)bars.Item(i).Visible=true;
+                }
+                AcApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\nKnot: классические панели инструментов открыты.");
             }
-            manager.Visible=true;
+            catch(Exception ex){Report(ex);}
         }
+        internal static void Hide()
+        {
+            try
+            {
+                dynamic group=LoadedGroup();if(group==null)return;
+                dynamic bars=group.Toolbars;
+                for(int i=0;i<(int)bars.Count;i++)bars.Item(i).Visible=false;
+            }
+            catch(Exception ex){Report(ex);}
+        }
+        static void Report(Exception ex)
+        {
+            var log=Diagnostics.Write(ex);
+            AcApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\nKnot CUIx: "+ex.GetBaseException().Message+"\nЖурнал: "+log);
+        }
+        // Rare commands remain available without adding another dockable palette.
         internal static void ShowCatalog()
         {
-            if(catalog==null)
+            string command=null;
+            using(var form=new Form{Text="Knot — инструменты",StartPosition=FormStartPosition.CenterParent,Size=new Size(540,580),MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false})
+            using(var search=new TextBox{Dock=DockStyle.Top,AccessibleName="Поиск инструментов"})
+            using(var list=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false})
+            using(var run=new Button{Text="Выполнить",Dock=DockStyle.Bottom,Height=34,Enabled=false})
             {
-                var root=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
-                var search=new TextBox{Dock=DockStyle.Top,AccessibleName="Поиск инструментов"};
-                var view=Flow();
-                var tip=new ToolTip{ShowAlways=true};
-                root.Disposed+=(s,e)=>tip.Dispose();
                 Action populate=()=>{
-                    view.SuspendLayout();
+                    list.BeginUpdate();
                     try{
-                        foreach(Control child in view.Controls.Cast<Control>().ToArray())child.Dispose();
-                        string query=search.Text.Trim();
-                        foreach(var group in ToolCatalog.All.Where(t=>(t.Title+" "+t.Group+" "+t.Command).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0).GroupBy(t=>t.Group))
-                        {
-                            view.Controls.Add(new Label{Text=group.Key,AutoSize=true,Margin=new Padding(3,8,3,2)});
-                            foreach(var tool in group)
-                            {
-                                var b=ToolButton(tool,tip);b.Text=tool.Title+" ("+tool.Command+")";b.Width=330;
-                                view.Controls.Add(b);
-                            }
-                        }
-                        ApplyAvailability(view);
-                    }finally{view.ResumeLayout(true);}
+                        list.Items.Clear();string query=search.Text.Trim();
+                        foreach(var t in ToolCatalog.All.Where(t=>(t.Title+" "+t.Group+" "+t.Command).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0))
+                            list.Items.Add(new Choice{Tool=t});
+                        if(list.Items.Count>0)list.SelectedIndex=0;
+                        run.Enabled=list.SelectedItem!=null;
+                    }finally{list.EndUpdate();}
                 };
+                Action choose=()=>{
+                    if(list.SelectedItem is Choice c){command=c.Tool.Command;form.DialogResult=DialogResult.OK;form.Close();}
+                };
+                list.SelectedIndexChanged+=(s,e)=>run.Enabled=list.SelectedItem!=null;
+                list.DoubleClick+=(s,e)=>choose();
+                run.Click+=(s,e)=>choose();
                 search.TextChanged+=(s,e)=>populate();
-                root.Controls.Add(view);root.Controls.Add(search);populate();
-                KnotTheme.Surface(root);
-                catalog=Create("Инструменты","45810f50-b2b6-49b6-b621-ef3023f5d409",root,new Size(390,520));
+                form.Controls.Add(list);form.Controls.Add(run);form.Controls.Add(search);form.AcceptButton=run;
+                KnotTheme.Surface(form);populate();
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
             }
-            catalog.Visible=true;
+            if(command!=null)ConstructorPanel.Queue(command);
         }
-        internal static void SetNodeAvailability(bool value)
+        sealed class Choice
         {
-            hasNode=value;
-            foreach(var surface in Surfaces)ApplyAvailability(surface);
-        }
-        static void ApplyAvailability(Control control)
-        {
-            if(control.Tag is ToolAction t)control.Enabled=!t.RequiresNode||hasNode;
-            foreach(Control child in control.Controls)ApplyAvailability(child);
+            internal ToolAction Tool;
+            public override string ToString()=>Tool.Group+"  |  "+Tool.Title+" ("+Tool.Command+")";
         }
     }
 }

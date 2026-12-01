@@ -1406,9 +1406,11 @@ namespace KotNode.AutoCAD
             doc.Editor.WriteMessage("\nВспомогательная графика добавлена в состав марки без учёта массы.");
         });
         [CommandMethod("NAPANELS",CommandFlags.Modal)]
-        public void OpenToolPanels(){EnsureConstructor();ToolPanels.ShowManager();}
+        public void OpenToolPanels(){ToolPanels.ShowManager();}
+        [CommandMethod("NAHIDEPANELS",CommandFlags.Modal)]
+        public void HideToolPanels(){ToolPanels.Hide();}
         [CommandMethod("NACATALOG",CommandFlags.Modal)]
-        public void OpenToolCatalog(){EnsureConstructor();ToolPanels.ShowCatalog();}
+        public void OpenToolCatalog(){ToolPanels.ShowCatalog();}
         [CommandMethod("NACONSTRUCTOR",CommandFlags.Modal)]
         public void Open(){EnsureConstructor();palette.Visible=true;}
         static void EnsureConstructor()

@@ -79,7 +79,7 @@ namespace KotNode.AutoCAD
             var refreshBtn=ActionButton("Обновить","NAREFRESH","Обновить дерево состава и синхронизировать удаления (NAREFRESH)",26);
             topButtons.Controls.Add(newMarkBannerButton);
             topButtons.Controls.Add(refreshBtn);
-            topButtons.Controls.Add(ActionButton("Панели","NAPANELS","Открыть диспетчер панелей инструментов (NAPANELS)",26));
+            topButtons.Controls.Add(ActionButton("Панели","NAPANELS","Показать классические панели инструментов Knot (NAPANELS)",26));
             topButtons.Controls.Add(ActionButton("Инструменты","NACATALOG","Поиск всех команд Knot (NACATALOG)",26));
             headerPanel.Controls.Add(topButtons,0,1);
             root.Controls.Add(headerPanel,0,0);
@@ -181,7 +181,6 @@ namespace KotNode.AutoCAD
         }
         void SetNodeAvailability(Control parent,bool hasNode)
         {
-            if(parent==this)ToolPanels.SetNodeAvailability(hasNode);
             foreach(Control c in parent.Controls)
             {
                 if(c.Tag is string command)

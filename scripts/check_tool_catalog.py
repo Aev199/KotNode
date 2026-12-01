@@ -31,3 +31,11 @@ for name,_,categories,primary in groups:
 assert len(covered)==len(set(covered)), 'Duplicate panel categories'
 assert set(covered)==set(by_group)-{'Совместимость','Диагностика'}, 'Missing working panel category'
 print('PASS independent panel layout')
+
+icons=(root/'src/AutoCAD/ToolbarIcons.cs').read_text(encoding='utf-8')
+icon_commands=re.findall(r'case "([A-Z0-9]+)":',icons)
+primary_commands=[cmd for _,_,_,primary in groups for cmd in primary.split()]
+assert len(icon_commands)==len(set(icon_commands)), 'Duplicate icon identifiers'
+assert set(primary_commands)==set(icon_commands), f'Missing icons: {set(primary_commands)-set(icon_commands)}; unused icons: {set(icon_commands)-set(primary_commands)}'
+assert 'PaletteSet' not in '\n'.join(line for line in panels.splitlines() if not line.strip().startswith('//')), 'Toolbars must not use PaletteSet'
+print('PASS classic toolbar icon coverage')

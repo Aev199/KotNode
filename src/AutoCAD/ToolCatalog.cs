@@ -11,7 +11,8 @@ namespace KotNode.AutoCAD
     internal static class ToolCatalog
     {
         internal static readonly ToolAction[] All={
-            new ToolAction("NAPANELS","Узлы DWG","Диспетчер панелей инструментов",false),
+            new ToolAction("NAPANELS","Узлы DWG","Показать панели инструментов",false),
+            new ToolAction("NAHIDEPANELS","Узлы DWG","Скрыть панели инструментов",false),
             new ToolAction("NACATALOG","Узлы DWG","Поиск всех инструментов",false),
             new ToolAction("NACONSTRUCTOR","Узлы DWG","Открыть конструктор",false),
             new ToolAction("NANEW","Узлы DWG","Создать пустой узел",false),

@@ -14,6 +14,14 @@ static class Program
         // A synchronous native UI stall must fail CI instead of hanging the job.
         Task.Delay(30000).ContinueWith(_=>{Console.Error.WriteLine("Palette smoke timeout");Environment.Exit(2);});
         int result=0;
+        using(var small=ToolbarIcons.Render("NAPIPE",16))
+        using(var large=ToolbarIcons.Render("NAPIPE",32))
+        using(var beam=ToolbarIcons.Render("NABEAM",16))
+        {
+            Check(small.Width==16&&large.Width==32,"classic toolbar images have native sizes");
+            Check(small.GetPixel(0,0).A==0,"toolbar image background is transparent");
+            Check(small.GetPixel(8,2)!=beam.GetPixel(8,2)||small.GetPixel(2,8)!=beam.GetPixel(2,8),"pipe and beam icons differ");
+        }
         using(var grid=new DataGridView())
         using(var primary=new Button())
         {
