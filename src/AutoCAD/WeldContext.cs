@@ -38,7 +38,7 @@ namespace KotNode.AutoCAD
         internal static List<WeldCutPatch> Patches(AssemblyMark mark,AssemblyViews.ViewData data,IList<ParametricProjection.Curve2> raw,IEnumerable<ViewWeldOverlay> all)
         {
             if(!data.IsSection)return new List<WeldCutPatch>();
-            var patches=WeldSections.Build(mark,AssemblyViews.ResolveFrame(mark,data),all);
+            var patches=WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all);
             patches.AddRange(WeldSections.BuildLocal(raw,(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)),out _));
             return patches;
         }

@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=23;
+        internal const int Revision=24;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -67,6 +67,7 @@ namespace KotNode.AutoCAD
             public bool ManualSnapshot { get; set; }
             public int GeneratorRevision { get; set; }
             public RigidPlacement Frame { get; set; }
+            public List<Guid> IncludedPartIds { get; set; }
             public Guid? FrameAnchorId { get; set; }
             public RigidPlacement RelativeFrame { get; set; }
             public string SourceHash { get; set; }
@@ -367,7 +368,9 @@ namespace KotNode.AutoCAD
             ViewAnnotationDrawing.EnsureStylesAndLayers(db,tr);
             if(data.ParametricPrototype)return ParametricViewDrawing.Build(db,tr,mark,data,viewNameLookup,rawOut);
             if(refs.Count==0)throw new InvalidOperationException("В марке нет деталей для представления.");
-            var bodies=Bodies(tr,refs,ToLocal(data.Frame));
+            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
+            var selected=new HashSet<Guid>(scene.Instances.Select(i=>i.Id));
+            var bodies=Bodies(tr,refs.Where(pair=>selected.Contains(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value),ToLocal(data.Frame));
             try
             {
                 if(bodies.Count==0)throw new InvalidOperationException("В марке нет трёхмерных тел.");

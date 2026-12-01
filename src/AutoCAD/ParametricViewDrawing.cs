@@ -64,14 +64,15 @@ namespace KotNode.AutoCAD
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var frame=AssemblyViews.ResolveFrame(mark,data);
-            var result=ParametricProjection.BuildStable(mark,frame,data.IsSection,true);
+            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
+            var result=ParametricProjection.BuildStable(scene,frame,data.IsSection,true);
             var stable=result.Curves;
             var anchors=Anchors(data);
             if(ViewReferenceMigration.Needed(data.LineOverrides,data.Welds,anchors))
             {
                 // Reconstruct legacy reference geometry without unrelated new shape
                 // types that used to switch the whole scene to a different engine.
-                var legacy=KotNode.Core.Json.Copy(mark);
+                var legacy=KotNode.Core.Json.Copy(scene);
                 legacy.Instances.RemoveAll(i=>{var p=legacy.Parts.Single(x=>x.Id==i.PartId);return p.Kind!=PartKind.Pipe&&p.Kind!=PartKind.RectangularPlate;});
                 var old=ParametricProjection.Build(legacy,frame,data.IsSection,true).Curves;
                 var lines=ViewReferenceMigration.Lines(data.LineOverrides,old,stable);
