@@ -17,6 +17,9 @@ namespace KotNode.Core
         public ViewAnchor SecondSectionAnchor { get; set; }
         public int SecondSectionAlongSign { get; set; }=1;
         public bool AllowCornerExtension { get; set; }
+        public ViewAnchor EndSectionAnchor { get; set; }
+        public double TeeWidthMm { get; set; }
+        public double TeeProjectionMm { get; set; }
         public Guid BatchId { get; set; }
         public Guid GroupId { get; set; }
         public Guid InstanceId { get; set; }
@@ -48,6 +51,14 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            if(w.EndSectionAnchor!=null)
+            {
+                ViewAnnotations.ValidateAnchor(w.EndSectionAnchor);
+                if(!w.SectionOnly||w.SecondSectionAnchor==null||!w.AllowCornerExtension||w.EndSectionAnchor.Kind!=ViewAnchorKind.EdgePoint||
+                    w.EndSectionAnchor.InstanceId!=w.SecondSectionAnchor.InstanceId||w.EndSectionAnchor.SourceKey==w.SecondSectionAnchor.SourceKey||
+                    !Guard.Finite(w.TeeWidthMm)||!Guard.Finite(w.TeeProjectionMm)||w.TeeProjectionMm<=0||w.TeeWidthMm<=w.TeeProjectionMm||w.TeeWidthMm>200)
+                    throw new InvalidDataException("Неверные кромки или размеры профиля таврового шва (e > g > 0).");
+            }
             if(w.AllowCornerExtension&&(!w.SectionOnly||w.SecondSectionAnchor==null))
                 throw new InvalidDataException("Продолжение кромок допустимо только для шва по двум кромкам.");
             if(w.SectionOnly)

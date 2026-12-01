@@ -217,7 +217,7 @@ namespace KotNode.AutoCAD
                 anchor.WeldId=selected.Id;
                 var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
-                string designation="Т3-Рш",standard="ГОСТ 5264-80*";
+                string designation=selected.EndSectionAnchor!=null?"Т1":"Т3-Рш",standard=selected.EndSectionAnchor!=null?"ГОСТ 11534-75":"ГОСТ 5264-80*";
                 using(var form=new Fields("Обозначение сварного шва"))
                 {
                     form.TextField("Тип / способ шва (как в проекте)","symbol",designation);

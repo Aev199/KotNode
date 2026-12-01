@@ -356,6 +356,12 @@ namespace KotNode.Core
             {
                 var w=(welds??Enumerable.Empty<ViewWeldOverlay>()).FirstOrDefault(x=>x.Id==leader.Target.WeldId||x.GroupId==leader.Target.WeldId);
                 if(w==null)return "Шов";
+                if(w.EndSectionAnchor!=null)
+                {
+                    if(!leader.FullWeldLabel)return "e="+w.TeeWidthMm.ToString("0.#",CultureInfo.InvariantCulture)+"; g="+w.TeeProjectionMm.ToString("0.#",CultureInfo.InvariantCulture);
+                    return (leader.WeldDesignation??"Т1").Trim()+
+                        (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());
+                }
                 string k=w.LegMm.ToString("0.#",CultureInfo.InvariantCulture);
                 if(!leader.FullWeldLabel)return k;
                 string top=(leader.WeldDesignation??"").Trim();

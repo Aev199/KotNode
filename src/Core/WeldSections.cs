@@ -85,12 +85,50 @@ namespace KotNode.Core
             }
             return false;
         }
+        // Schematic cross-section of a weld on the open side of an untrimmed tee.
+        // e = straight chord between toes; g = outward projection from the
+        // inclined plate face to the base toe. Flat face is a drawing simplification.
+        // Three semantic edges define the actual gap; never cut the parent parts.
+        static bool TryTee(ViewWeldOverlay w,IList<ParametricProjection.Curve2> curves,out WeldCutPatch patch)
+        {
+            patch=null;
+            if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var virtualRoot,out var u,out var v,true)||
+               !TryCorner(w.SecondSectionAnchor,w.EndSectionAnchor,curves,out var end,out _,out _)||
+               !TryCorner(w.SectionAnchor,w.EndSectionAnchor,curves,out var heel,out _,out _))return false;
+            double ux=u.X*w.SectionAlongSign,uy=u.Y*w.SectionAlongSign;
+            double vx=v.X*w.SecondSectionAlongSign,vy=v.Y*w.SecondSectionAlongSign;
+            double sine=Math.Abs(ux*vy-uy*vx),cos=ux*vx+uy*vy;
+            // This profile fills the open wedge on the obtuse side of the untrimmed plate.
+            if(sine<1e-6||cos>=-1e-6)return false;
+            double d=w.TeeProjectionMm/sine;
+            double rad=w.TeeWidthMm*w.TeeWidthMm-w.TeeProjectionMm*w.TeeProjectionMm;
+            if(rad<=0)return false;
+            double h=d*cos+Math.Sqrt(rad);
+            double endAlong=(end.X-virtualRoot.X)*vx+(end.Y-virtualRoot.Y)*vy;
+            double heelAlong=(heel.X-virtualRoot.X)*ux+(heel.Y-virtualRoot.Y)*uy;
+            if(endAlong<=1e-5||heelAlong>=-1e-5||h<=endAlong+1e-5)return false;
+            var baseToe=new Point2(virtualRoot.X+ux*d,virtualRoot.Y+uy*d);
+            var sideToe=new Point2(virtualRoot.X+vx*h,virtualRoot.Y+vy*h);
+            var baseEdges=curves.Where(c=>!c.Circular&&c.InstanceId==w.SectionAnchor.InstanceId&&c.SourceKey==w.SectionAnchor.SourceKey);
+            var sideEdges=curves.Where(c=>!c.Circular&&c.InstanceId==w.SecondSectionAnchor.InstanceId&&c.SourceKey==w.SecondSectionAnchor.SourceKey);
+            if(!HasSupportedToe(virtualRoot,u,w.SectionAlongSign,d,baseEdges)||
+               !HasSupportedToe(virtualRoot,v,w.SecondSectionAlongSign,h,sideEdges))return false;
+            // The end corner is the concave vertex, so the existing fan triangulator
+            // draws both the gap and the outside metal without overlapping the plate.
+            patch=new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{end,heel,baseToe,sideToe}};
+            return true;
+        }
         public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
             foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
+                if(w.EndSectionAnchor!=null)
+                {
+                    if(TryTee(w,curves,out var tee))result.Add(tee);else unmatched++;
+                    continue;
+                }
                 if(w.SecondSectionAnchor!=null)
                 {
                     if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var corner,out var a,out var b,w.AllowCornerExtension)){unmatched++;continue;}
@@ -116,14 +154,14 @@ namespace KotNode.Core
         public static double Distance(WeldCutPatch patch,double x,double y)
         {
             if(patch?.Points==null||patch.Points.Count<3)return double.PositiveInfinity;
-            bool positive=false,negative=false;double nearest=double.PositiveInfinity;
+            bool inside=false;double nearest=double.PositiveInfinity;
             for(int i=0;i<patch.Points.Count;i++)
             {
                 var a=patch.Points[i];var b=patch.Points[(i+1)%patch.Points.Count];
-                double cross=(b.X-a.X)*(y-a.Y)-(b.Y-a.Y)*(x-a.X);positive|=cross>1e-9;negative|=cross<-1e-9;
+                if((a.Y>y)!=(b.Y>y)&&x<(b.X-a.X)*(y-a.Y)/(b.Y-a.Y)+a.X)inside=!inside;
                 nearest=Math.Min(nearest,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=a.X,Y0=a.Y,X1=b.X,Y1=b.Y},x,y,out _,out _,out _));
             }
-            return positive&&negative?nearest:0;
+            return inside||nearest<=1e-9?0:nearest;
         }
         public static List<WeldCutPatch> Build(AssemblyMark mark,RigidPlacement frame,IEnumerable<ViewWeldOverlay> welds)
         {

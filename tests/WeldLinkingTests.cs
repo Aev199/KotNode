@@ -111,6 +111,28 @@ static class WeldLinkingTests
         extended.SecondSectionAlongSign=-1;
         Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{extended},out missing).Count==0&&missing==1,
             "wrong ray is rejected");
+        // Untrimmed tee: base x=-100..100, face starts at (3,4), heel at (10,0).
+        ea.X0=0;ea.X1=-100;ea.Y0=ea.Y1=0;
+        ea.X0=100;
+        eb.X0=3;eb.Y0=4;eb.X1=60;eb.Y1=80;
+        var endEdge=new ParametricProjection.Curve2{InstanceId=bId,SourceKey="end",X0=3,Y0=4,X1=10,Y1=0,SourceFrom=0,SourceTo=1};
+        var tee=Json.Copy(angled);tee.Id=Guid.NewGuid();tee.DefinitionId=Guid.Empty;
+        tee.AllowCornerExtension=true;tee.EndSectionAnchor=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bId,SourceKey="end",Param=.5};
+        tee.TeeWidthMm=12;tee.TeeProjectionMm=4;
+        WeldCatalog.Register(mark,tee);
+        Check(mark.Schema==17,"tee profile schema protects saved drawings");
+        var teeRaw=new[]{ea,eb,endEdge};
+        var teePatches=WeldSections.BuildLocal(teeRaw,new[]{Json.Copy(tee)},out missing);
+        Check(missing==0&&teePatches.Count==1&&teePatches[0].Points.Count==4,"tee fills real untrimmed gap and outer profile");
+        var pp=teePatches[0].Points;
+        Check(Math.Abs(pp[0].X-3)<1e-8&&Math.Abs(pp[0].Y-4)<1e-8&&Math.Abs(pp[1].X-10)<1e-8&&
+            Math.Abs(Math.Sqrt(Math.Pow(pp[2].X-pp[3].X,2)+Math.Pow(pp[2].Y-pp[3].Y,2))-12)<1e-8,
+            "tee profile uses actual end and heel and independent weld width");
+        var teeLeader=new ViewLeader{Kind=ViewLeaderKind.Weld,FullWeldLabel=true,WeldDesignation="Т1",WeldStandard="ГОСТ 11534-75",Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=tee.Id}};
+        Check(ViewAnnotations.FormatLeaderText(teeLeader,mark,new[]{tee})=="Т1\\PГОСТ 11534-75","tee designation never labels e as a leg");
+        Check(WeldSections.Distance(teePatches[0],0,1)==0,"tee gap interior pickable");
+        endEdge.Y1=2;
+        Check(WeldSections.BuildLocal(teeRaw,new[]{tee},out missing).Count==0&&missing==1,"tee suppresses when end no longer contacts base");
         Console.WriteLine(count+" linked weld checks passed");
     }
 }
