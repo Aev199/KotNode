@@ -15,6 +15,20 @@ static class WeldEditingTests
         var inst=mark.AddPart(new PartDefinition{Name="Накладка",Position="1",Kind=PartKind.CurvedPlate,CurvedPlate=new CurvedPlateShape{InnerRadius=410,Thickness=12,Length=1000,AngleRadians=72*Math.PI/180}},new RigidPlacement{Origin=new Vector3(0,0,-500)});
         var w=new ViewWeldOverlay{InstanceId=inst.Id,SourceKey="spatial:CurvedPlate:inner-start",LegMm=10,Side=ViewWeldSide.Right};
         var raw=new[]{new ParametricProjection.Curve2{InstanceId=inst.Id,SourceKey=w.SourceKey,X0=-500,Y0=0,X1=500,Y1=0}};
+        foreach(double scale in new[]{5.0,10.0,20.0,50.0})
+        {
+            foreach(var side in new[]{ViewWeldSide.Left,ViewWeldSide.Right,ViewWeldSide.Both})
+            {
+                w.Side=side;
+                var strokes=ViewWelds.Build(raw,new[]{w},scale,out var absent);
+                Check(absent==0&&strokes.Count>0&&strokes.All(s=>
+                    side==ViewWeldSide.Left?Math.Abs(Math.Min(s.Y0,s.Y1))<1e-8:
+                    side==ViewWeldSide.Right?Math.Abs(Math.Max(s.Y0,s.Y1))<1e-8:
+                    Math.Abs(s.Y0+s.Y1)<1e-8),
+                    "site weld crosses touch straight edge (or center on it for Both), scale "+scale+", "+side);
+            }
+        }
+        w.Side=ViewWeldSide.Right;
         var before=ViewWelds.Build(raw,new[]{w},20,out _);
         w.OffsetMm=37;
         var after=ViewWelds.Build(raw,new[]{w},20,out var missing);

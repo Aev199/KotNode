@@ -134,7 +134,10 @@ namespace KotNode.Core
                 double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
                 double step=Math.Max(r*3.6,1e-3);
                 int count=Math.Max(1,Math.Min(500,(int)Math.Round(L/step)));
-                double off=sideSign*r*1.15;
+                // The normal projection of each 45-degree stroke is r/sqrt(2).
+                // Place its near endpoints directly on the selected straight edge;
+                // only the explicitly requested OffsetMm may introduce clearance.
+                double off=sideSign*r*0.7071067811865476;
                 for(int i=0;i<count;i++)
                 {
                     SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
