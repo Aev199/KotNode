@@ -37,5 +37,8 @@ icon_commands=re.findall(r'case "([A-Z0-9]+)":',icons)
 primary_commands=[cmd for _,_,_,primary in groups for cmd in primary.split()]
 assert len(icon_commands)==len(set(icon_commands)), 'Duplicate icon identifiers'
 assert set(primary_commands)==set(icon_commands), f'Missing icons: {set(primary_commands)-set(icon_commands)}; unused icons: {set(icon_commands)-set(primary_commands)}'
+declared=re.search(r'Commands=\{([\s\S]*?)\};',icons)
+assert declared, 'Missing render command enumeration'
+assert re.findall(r'"([A-Z0-9]+)"',declared.group(1))==primary_commands, 'Smoke test command enumeration must match toolbar order'
 assert 'PaletteSet' not in '\n'.join(line for line in panels.splitlines() if not line.strip().startswith('//')), 'Toolbars must not use PaletteSet'
 print('PASS classic toolbar icon coverage')

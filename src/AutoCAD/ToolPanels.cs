@@ -31,7 +31,7 @@ namespace KotNode.AutoCAD
             new Definition("Проект","45810f50-b2b6-49b6-b621-ef3023f5d407","Проект","NPROJECT2 NAPROJIMPORT NAPROJVRS NAPROJUPDATE")
         };
         static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Knot","AutoCAD2021","Cui");
-        static string CuiPath=>Path.Combine(Root,"Knot-tools-v2.cuix");
+        static string CuiPath=>Path.Combine(Root,"Knot-tools-v3.cuix");
         static Assembly CuiAssembly()
         {
             var loaded=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name.Equals("AcCui",StringComparison.OrdinalIgnoreCase));
