@@ -133,6 +133,36 @@ static class WeldLinkingTests
         Check(WeldSections.Distance(teePatches[0],0,1)==0,"tee gap interior pickable");
         endEdge.Y1=2;
         Check(WeldSections.BuildLocal(teeRaw,new[]{tee},out missing).Count==0&&missing==1,"tee suppresses when end no longer contacts base");
+        // Table 10 exact band boundaries and rejection of unsupported geometry.
+        Check(GostT1.TryGet(2.5,2,100,1,out var td)&&td.EMax==4&&td.GNominal==3,"T1 thin plate, 100 degrees");
+        Check(GostT1.TryGet(4.5,4,175,3,out td)&&td.EMax==7&&td.GNominal==3,"T1 thin plate merged angle cells");
+        Check(GostT1.TryGet(6,5,100,0,out td)&&td.EMax==6,"T1 6 mm, 100 degrees");
+        Check(GostT1.TryGet(9,8,110,0,out td)&&Math.Abs(td.EMax-8.6)<1e-8&&td.GNominal==3,"T1 0.4s+5");
+        Check(GostT1.TryGet(12,10,120,0,out td)&&Math.Abs(td.EMax-12.2)<1e-8&&td.GNominal==4,"T1 0.6s+5");
+        Check(GostT1.TryGet(12,10,135,0,out td)&&Math.Abs(td.EMax-15.8)<1e-8,"T1 0.9s+5");
+        Check(GostT1.TryGet(30,21,175,3,out td)&&td.EMax==36&&td.GNominal==5,"T1 1.1s+3");
+        Check(!GostT1.TryGet(12,8,120,0,out td)&&!GostT1.TryGet(12,10,90,0,out td)&&
+            !GostT1.TryGet(31,25,120,0,out td)&&!GostT1.TryGet(2,2,120,1.01,out td),"T1 rejects invalid thickness, angle or gap");
+        var tm=new AssemblyMark();
+        var baseInst=tm.AddPart(new PartDefinition{Name="Закладная",Kind=PartKind.RectangularPlate,IncludeInSpec=false,Plate=new RectangularPlateShape{Length=200,Width=100,Thickness=12}},new RigidPlacement());
+        var sideInst=tm.AddPart(new PartDefinition{Name="Лист",Kind=PartKind.RectangularPlate,IncludeInSpec=false,Plate=new RectangularPlateShape{Length=200,Width=100,Thickness=8}},new RigidPlacement());
+        ea.InstanceId=baseInst.Id;eb.InstanceId=sideInst.Id;endEdge.InstanceId=sideInst.Id;
+        ea.X0=100;ea.X1=-100;ea.Y0=ea.Y1=0;
+        eb.X0=3.6;eb.Y0=4.8;eb.X1=60;eb.Y1=80;
+        endEdge.X0=3.6;endEdge.Y0=4.8;endEdge.X1=10;endEdge.Y1=0;
+        var at=Json.Copy(tee);at.Id=Guid.NewGuid();at.DefinitionId=Guid.Empty;at.TeeAutomaticT1=true;
+        at.InstanceId=baseInst.Id;at.SectionAnchor.InstanceId=baseInst.Id;at.SecondSectionAnchor.InstanceId=sideInst.Id;at.EndSectionAnchor.InstanceId=sideInst.Id;
+        at.TeeWidthMm=at.TeeProjectionMm=0;
+        WeldCatalog.Register(tm,at);
+        Check(tm.Schema==18&&WeldSections.TryConstructiveT1(at,teeRaw,tm,out td,out var autoPatch)&&
+            Math.Abs(td.EMax-12.2)<1e-8&&td.GNominal==3&&Math.Abs(autoPatch.Points.Last().Y-td.EMax)<1e-8,
+            "T1 automatic physical thickness and angle; e normal to base");
+        Check(WeldSections.BuildLocal(teeRaw,new[]{Json.Copy(at)},out missing,tm).Count==1&&missing==0,"T1 rebuild after roundtrip");
+        eb.Y0+=1;eb.Y1+=1;endEdge.Y0+=1;endEdge.Y1+=1;
+        Check(WeldSections.TryConstructiveT1(at,teeRaw,tm,out td,out autoPatch)&&Math.Abs(td.Gap-1)<1e-8&&autoPatch.Points.Count==5,
+            "T1 supports permissible root gap");
+        eb.Y0+=3;eb.Y1+=3;endEdge.Y0+=3;endEdge.Y1+=3;
+        Check(WeldSections.BuildLocal(teeRaw,new[]{at},out missing,tm).Count==0&&missing==1,"T1 rejects excessive root gap");
         Console.WriteLine(count+" linked weld checks passed");
     }
 }

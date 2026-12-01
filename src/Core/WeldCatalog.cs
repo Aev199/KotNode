@@ -20,7 +20,7 @@ namespace KotNode.Core
         public static Guid Register(AssemblyMark mark,ViewWeldOverlay w)
         {
             ViewWelds.Validate(w);
-            if(w.SecondSectionAnchor!=null)mark.Schema=Math.Max(mark.Schema,w.EndSectionAnchor!=null?17:w.AllowCornerExtension?16:15);
+            if(w.SecondSectionAnchor!=null)mark.Schema=Math.Max(mark.Schema,w.TeeAutomaticT1?18:w.EndSectionAnchor!=null?17:w.AllowCornerExtension?16:15);
             if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
             if(w.DefinitionId==Guid.Empty)w.DefinitionId=w.GroupId==Guid.Empty?w.Id:w.GroupId;
             if(!mark.WeldDefinitions.Any(d=>d.Id==w.DefinitionId))

@@ -358,6 +358,7 @@ namespace KotNode.Core
                 if(w==null)return "Шов";
                 if(w.EndSectionAnchor!=null)
                 {
+                    if(w.TeeAutomaticT1&&!leader.FullWeldLabel)return "Т1";
                     if(!leader.FullWeldLabel)return "e="+w.TeeWidthMm.ToString("0.#",CultureInfo.InvariantCulture)+"; g="+w.TeeProjectionMm.ToString("0.#",CultureInfo.InvariantCulture);
                     return (leader.WeldDesignation??"Т1").Trim()+
                         (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());

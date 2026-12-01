@@ -102,7 +102,7 @@ namespace KotNode.AutoCAD
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
-            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds);
+            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark);
             data.UnmatchedWelds+=unmatchedLocalWelds;
             var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes,mark);
             var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);

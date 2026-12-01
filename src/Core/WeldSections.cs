@@ -118,12 +118,68 @@ namespace KotNode.Core
             patch=new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{end,heel,baseToe,sideToe}};
             return true;
         }
-        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched)
+        static double PlateThickness(AssemblyMark mark,Guid instanceId)
+        {
+            var instance=mark?.Instances.FirstOrDefault(i=>i.Id==instanceId);
+            var p=instance==null?null:mark.Parts.FirstOrDefault(x=>x.Id==instance.PartId);
+            if(p==null)return 0;
+            return p.Kind==PartKind.RectangularPlate?p.Plate.Thickness:p.Kind==PartKind.PolygonPlate?p.PolygonPlate.Thickness:0;
+        }
+        // Table 10 geometry: e is measured normal to the support, g normal to
+        // the inclined face. Use a straight schematic outer face, not a strength model.
+        public static bool TryConstructiveT1(ViewWeldOverlay w,IList<ParametricProjection.Curve2> curves,AssemblyMark mark,
+            out GostT1Dimensions dimensions,out WeldCutPatch patch)
+        {
+            dimensions=null;patch=null;
+            if(w==null||w.SectionAnchor==null||w.SecondSectionAnchor==null||w.EndSectionAnchor==null||
+                w.SectionAnchor.InstanceId==w.SecondSectionAnchor.InstanceId)return false;
+            double thickness=PlateThickness(mark,w.SecondSectionAnchor.InstanceId);
+            double baseThickness=PlateThickness(mark,w.SectionAnchor.InstanceId);
+            if(thickness<=0||baseThickness<=0)return false;
+            if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var root,out var u,out var v,true)||
+               !TryCorner(w.SecondSectionAnchor,w.EndSectionAnchor,curves,out var end,out _,out var endDirection))return false;
+            double ux=u.X*w.SectionAlongSign,uy=u.Y*w.SectionAlongSign;
+            double vx=v.X*w.SecondSectionAlongSign,vy=v.Y*w.SecondSectionAlongSign;
+            double sine=Math.Abs(ux*vy-uy*vx),cos=ux*vx+uy*vy;
+            if(sine<1e-6||cos>=-1e-6||Math.Abs(vx*endDirection.X+vy*endDirection.Y)>1e-5)return false;
+            double beta=Math.Acos(Math.Max(-1,Math.Min(1,cos)))*180/Math.PI;
+            double nx=-uy,ny=ux;if(nx*vx+ny*vy<0){nx=-nx;ny=-ny;}
+            // Opposite end corner is one physical thickness away, toward the plate interior.
+            double sign=ux*endDirection.X+uy*endDirection.Y<0?1:-1;
+            var heel=new Point2(end.X+sign*endDirection.X*thickness,end.Y+sign*endDirection.Y*thickness);
+            var endEdges=curves.Where(c=>!c.Circular&&c.InstanceId==w.EndSectionAnchor.InstanceId&&c.SourceKey==w.EndSectionAnchor.SourceKey);
+            if(!OnEdge(heel,endEdges))return false;
+            double gap=(heel.X-root.X)*nx+(heel.Y-root.Y)*ny;
+            if(!GostT1.TryGet(thickness,baseThickness,beta,gap,out dimensions))return false;
+            var heelOnBase=new Point2(heel.X-nx*gap,heel.Y-ny*gap);
+            var baseEdges=curves.Where(c=>!c.Circular&&c.InstanceId==w.SectionAnchor.InstanceId&&c.SourceKey==w.SectionAnchor.SourceKey);
+            var sideEdges=curves.Where(c=>!c.Circular&&c.InstanceId==w.SecondSectionAnchor.InstanceId&&c.SourceKey==w.SecondSectionAnchor.SourceKey);
+            double endAlong=(end.X-root.X)*vx+(end.Y-root.Y)*vy;
+            double heelAlong=(heelOnBase.X-root.X)*ux+(heelOnBase.Y-root.Y)*uy;
+            double d=dimensions.GNominal/sine,h=dimensions.EMax/sine;
+            if(endAlong<=1e-5||heelAlong>=-1e-5||h<=endAlong+1e-5||
+               !OnEdge(heelOnBase,baseEdges)||
+               !HasSupportedToe(root,u,w.SectionAlongSign,d,baseEdges)||
+               !HasSupportedToe(root,v,w.SecondSectionAlongSign,h,sideEdges))return false;
+            var baseToe=new Point2(root.X+ux*d,root.Y+uy*d);
+            var sideToe=new Point2(root.X+vx*h,root.Y+vy*h);
+            var points=new List<Point2>{end,heel};
+            if(gap>1e-5)points.Add(heelOnBase);
+            points.Add(baseToe);points.Add(sideToe);
+            patch=new WeldCutPatch{WeldId=w.Id,Points=points};
+            return true;
+        }
+        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
             foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
+                if(w.TeeAutomaticT1)
+                {
+                    if(TryConstructiveT1(w,curves,mark,out _,out var autoPatch))result.Add(autoPatch);else unmatched++;
+                    continue;
+                }
                 if(w.EndSectionAnchor!=null)
                 {
                     if(TryTee(w,curves,out var tee))result.Add(tee);else unmatched++;
