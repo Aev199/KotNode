@@ -74,6 +74,8 @@ namespace KotNode.AutoCAD
                     case "NALINEEDIT": line(new[]{2f,4,14,4});line(new[]{2f,8,5,8});line(new[]{7f,8,10,8});line(new[]{12f,8,14,8});mark(accent,new[]{4f,14,12,10});break;
                     case "NAWELD": weld();break;
                     case "NAWELDEDIT": weld();plus(5,5);break;
+                    case "NAWELDRESET": weld();cross(11,5);break;
+                    case "NAANNORESET": page();cross(12,10);break;
                     case "NAWELDSECTION": rect(2,2,11,11);mark(accent,new[]{7f,13,13,7,13,13,7,13});break;
                     case "NALINERESET": line(new[]{2f,4,14,4});line(new[]{2f,8,14,8});cross(11,12);break;
                     case "NADIM": line(new[]{3f,3,3,13});line(new[]{13f,3,13,13});line(new[]{2f,6,14,6});line(new[]{5f,4,2,7});line(new[]{14f,4,11,7});break;

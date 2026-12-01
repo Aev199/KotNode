@@ -66,6 +66,24 @@ static class WeldLinkingTests
         arc.SourceFrom=1;arc.SourceTo=0;
         Check(WeldSections.TryLocalFrame(arcAnchor,new[]{arc},out arcRoot,out tangent)&&tangent.X<0&&tangent.Y>0,
             "reversed source interval reverses the local tangent consistently");
+        // Two finite straight contact edges: unequal orientations, stable IDs.
+        var aId=Guid.NewGuid();var bId=Guid.NewGuid();
+        var ea=new ParametricProjection.Curve2{InstanceId=aId,SourceKey="corner-a",X0=0,Y0=0,X1=-100,Y1=0,SourceFrom=0,SourceTo=1};
+        var eb=new ParametricProjection.Curve2{InstanceId=bId,SourceKey="corner-b",X0=0,Y0=0,X1=60,Y1=80,SourceFrom=0,SourceTo=1};
+        var ca=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=aId,SourceKey=ea.SourceKey,Param=.2};
+        var cb=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bId,SourceKey=eb.SourceKey,Param=.2};
+        var angled=new ViewWeldOverlay{InstanceId=aId,SourceKey=ea.SourceKey,SectionOnly=true,SectionAnchor=ca,SecondSectionAnchor=cb,LegMm=10};
+        WeldCatalog.Register(mark,angled);
+        Check(mark.Schema==15,"two-edge weld protects DWG against legacy reader");
+        var corners=WeldSections.BuildLocal(new[]{ea,eb},new[]{angled},out missing);
+        Check(missing==0&&corners.Count==1&&Math.Abs(Area(corners[0])-40)<1e-8&&
+            corners[0].Points.Any(p=>Math.Abs(p.X-6)<1e-8&&Math.Abs(p.Y-8)<1e-8),"oblique weld follows both selected edges with true leg lengths");
+        eb.X1=0;eb.Y1=100;
+        corners=WeldSections.BuildLocal(new[]{ea,eb},new[]{Json.Copy(angled)},out missing);
+        Check(missing==0&&Math.Abs(Area(corners[0])-50)<1e-8,"angle change recomputes the second leg after JSON roundtrip");
+        eb.X0=5;eb.X1=5;eb.Y0=5;
+        Check(WeldSections.BuildLocal(new[]{ea,eb},new[]{angled},out missing).Count==0&&missing==1,"lost contact suppresses weld rather than inventing geometry");
+        Check(WeldSections.BuildLocal(new[]{ea},new[]{angled},out missing).Count==0&&missing==1,"removed second edge invalidates weld");
         Console.WriteLine(count+" linked weld checks passed");
     }
 }

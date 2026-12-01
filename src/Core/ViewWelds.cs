@@ -14,6 +14,8 @@ namespace KotNode.Core
         public bool SectionOnly { get; set; }
         public ViewAnchor SectionAnchor { get; set; }
         public int SectionAlongSign { get; set; }=1;
+        public ViewAnchor SecondSectionAnchor { get; set; }
+        public int SecondSectionAlongSign { get; set; }=1;
         public Guid BatchId { get; set; }
         public Guid GroupId { get; set; }
         public Guid InstanceId { get; set; }
@@ -50,6 +52,13 @@ namespace KotNode.Core
                 ViewAnnotations.ValidateAnchor(w.SectionAnchor);
                 if(w.SectionAnchor.Kind!=ViewAnchorKind.EdgePoint||w.SectionAnchor.InstanceId!=w.InstanceId||w.SectionAnchor.SourceKey!=w.SourceKey||Math.Abs(w.SectionAlongSign)!=1)
                     throw new InvalidDataException("Неверная привязка шва на сечении.");
+                if(w.SecondSectionAnchor!=null)
+                {
+                    ViewAnnotations.ValidateAnchor(w.SecondSectionAnchor);
+                    if(w.SecondSectionAnchor.Kind!=ViewAnchorKind.EdgePoint||Math.Abs(w.SecondSectionAlongSign)!=1||
+                        (w.InstanceId==w.SecondSectionAnchor.InstanceId&&w.SourceKey==w.SecondSectionAnchor.SourceKey))
+                        throw new InvalidDataException("Для углового шва нужны две разные кромки.");
+                }
             }
         }
         public static ViewWeldSide SideFromPoint(CurveChain chain,double x,double y)

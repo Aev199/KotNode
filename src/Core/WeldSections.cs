@@ -50,12 +50,41 @@ namespace KotNode.Core
             double length=Math.Sqrt(dx*dx+dy*dy);if(length<1e-9)return false;
             tangent=new Point2(dx/length,dy/length);return true;
         }
+        // Resolve the intersection of the two finite straight supporting edges.
+        // The semantic anchors identify edges, not a fixed world-space corner.
+        public static bool TryCorner(ViewAnchor first,ViewAnchor second,IList<ParametricProjection.Curve2> curves,
+            out Point2 root,out Point2 u,out Point2 v)
+        {
+            root=null;u=null;v=null;
+            if(first==null||second==null||(first.InstanceId==second.InstanceId&&first.SourceKey==second.SourceKey))return false;
+            var a=curves.Where(c=>c.InstanceId==first.InstanceId&&c.SourceKey==first.SourceKey&&!c.Circular).ToList();
+            var b=curves.Where(c=>c.InstanceId==second.InstanceId&&c.SourceKey==second.SourceKey&&!c.Circular).ToList();
+            if(a.Count==0||b.Count==0||!TryLocalFrame(first,a,out var p,out u)||!TryLocalFrame(second,b,out var q,out v))return false;
+            double det=u.X*v.Y-u.Y*v.X;
+            if(Math.Abs(det)<1e-6)return false;
+            double t=((q.X-p.X)*v.Y-(q.Y-p.Y)*v.X)/det;
+            root=new Point2(p.X+t*u.X,p.Y+t*u.Y);
+            return OnEdge(root,a)&&OnEdge(root,b);
+        }
+        static bool OnEdge(Point2 p,IEnumerable<ParametricProjection.Curve2> edges)
+            =>edges.Any(c=>ViewLineOverrides.DistanceToCurve(c,p.X,p.Y,out _,out _,out _)<=1e-5);
         public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
             foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
+                if(w.SecondSectionAnchor!=null)
+                {
+                    if(!TryCorner(w.SectionAnchor,w.SecondSectionAnchor,curves,out var corner,out var a,out var b)){unmatched++;continue;}
+                    var pa=new Point2(corner.X+a.X*w.SectionAlongSign*w.LegMm,corner.Y+a.Y*w.SectionAlongSign*w.LegMm);
+                    var pb=new Point2(corner.X+b.X*w.SecondSectionAlongSign*w.LegMm,corner.Y+b.Y*w.SecondSectionAlongSign*w.LegMm);
+                    var ea=curves.Where(c=>!c.Circular&&c.InstanceId==w.SectionAnchor.InstanceId&&c.SourceKey==w.SectionAnchor.SourceKey);
+                    var eb=curves.Where(c=>!c.Circular&&c.InstanceId==w.SecondSectionAnchor.InstanceId&&c.SourceKey==w.SecondSectionAnchor.SourceKey);
+                    if(!OnEdge(pa,ea)||!OnEdge(pb,eb)){unmatched++;continue;}
+                    result.Add(new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{corner,pa,pb}});
+                    continue;
+                }
                 if(!TryLocalFrame(w.SectionAnchor,curves,out var root,out var direction)){unmatched++;continue;}
                 double tx=direction.X*w.SectionAlongSign,ty=direction.Y*w.SectionAlongSign,nx=-ty,ny=tx;
                 var p=new Point2(root.X+nx*w.OffsetMm,root.Y+ny*w.OffsetMm);
