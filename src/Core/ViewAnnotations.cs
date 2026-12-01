@@ -350,7 +350,7 @@ namespace KotNode.Core
                 if(part==null)return "?";
                 if(part.IncludeInSpec&&!string.IsNullOrWhiteSpace(part.Position))
                     return part.Position.Trim();
-                return part.Name;
+                return PartDescription(part);
             }
             if(leader.Kind==ViewLeaderKind.Weld)
             {
@@ -359,12 +359,16 @@ namespace KotNode.Core
                 string k=w.LegMm.ToString("0.#",CultureInfo.InvariantCulture);
                 if(!leader.FullWeldLabel)return k;
                 string top=(leader.WeldDesignation??"").Trim();
-                return (top.Length==0?"":top+"-")+"△"+k+
+                return (top.Length==0?"":top+"-")+"◺"+k+
                     (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());
             }
             var instance=mark.Instances.FirstOrDefault(i=>i.Id==target.InstanceId);
             var definition=instance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
             if(definition==null)return "?";
+            return PartDescription(definition);
+        }
+        static string PartDescription(PartDefinition definition)
+        {
             if(definition.Kind==PartKind.Pipe)
                 return definition.Name+" из трубы Ø"+definition.Pipe.OuterDiameter.ToString("0.###",CultureInfo.InvariantCulture)+"×"+definition.Pipe.Thickness.ToString("0.###",CultureInfo.InvariantCulture);
             return definition.Name;

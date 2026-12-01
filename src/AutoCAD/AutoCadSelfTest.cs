@@ -209,7 +209,10 @@ namespace KotNode.AutoCAD
                         var nativeWeld=ms.Cast<ObjectId>().Where(id=>!id.IsErased)
                             .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<MLeader>()
                             .Single(ml=>ViewAnnotationDrawing.ReadTag(ml,tr)?.AnnotationId==weldAnnotation.Id);
-                        var savedLanding=nativeWeld.TextLocation;
+                        var savedLanding=ViewAnnotationDrawing.LeaderElbow(nativeWeld);
+                        var nativeTip=ViewAnnotations.ResolveAnchor(weldAnnotation.Target,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out _);
+                        var expectedElbow=new Point3d(nativeTip.X+weldAnnotation.LandingOffsetX,nativeTip.Y+weldAnnotation.LandingOffsetY,0).TransformBy(topEntry.Reference.BlockTransform);
+                        Assert(savedLanding.DistanceTo(expectedElbow)<1e-5,"Weld leader elbow matches model offset",log);
                         var newTip=KotNode.Core.Json.Copy(snapA.Anchor);newTip.WeldId=weldAnnotation.Target.WeldId;
                         weldAnnotation.Target=newTip;weldAnnotation.FullWeldLabel=true;
                         var resolvedTip=ViewAnnotations.ResolveAnchor(newTip,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out var annotationRadius);
@@ -220,7 +223,7 @@ namespace KotNode.AutoCAD
                         var leaderLine=nativeWeld.GetLeaderIndexes().Cast<int>()
                             .SelectMany(i=>nativeWeld.GetLeaderLineIndexes(i).Cast<int>()).First();
                         Assert(nativeWeld.GetFirstVertex(leaderLine).DistanceTo(new Point3d(resolvedTip.X,resolvedTip.Y,0)
-                            .TransformBy(topEntry.Reference.BlockTransform))<1e-5&&nativeWeld.TextLocation.DistanceTo(savedLanding)<1e-5,
+                            .TransformBy(topEntry.Reference.BlockTransform))<1e-5&&ViewAnnotationDrawing.LeaderElbow(nativeWeld).DistanceTo(savedLanding)<1e-5,
                             "Changing weld arrow target preserves its shelf",log);
                         Assert(nativeWeld.MText.Contents.Contains("\\PГОСТ 5264-80*")&&nativeWeld.ExtendLeaderToText&&
                             nativeWeld.GetTextAttachmentType(LeaderDirectionType.LeftLeader)==TextAttachmentType.AttachmentBottomOfTopLine,

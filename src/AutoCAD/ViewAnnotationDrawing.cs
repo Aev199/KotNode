@@ -112,9 +112,9 @@ namespace KotNode.AutoCAD
             tag.SelfHandle=e.Handle.ToString();
             AssemblyDrawing.Write((DBDictionary)tr.GetObject(e.ExtensionDictionary,OpenMode.ForRead),TagKey,tag,tr);
         }
-        static ObjectId LeaderArrow(Database db,Transaction tr,bool dot)
+        static ObjectId LeaderArrow(Database db,Transaction tr,bool dot,bool weld=false)
         {
-            string name=dot?"NA_POSITION_DOT_1":"NA_OPEN_ARROW_1";
+            string name=dot?"NA_POSITION_DOT_1":weld?"NA_WELD_ARROW_2":"NA_OPEN_ARROW_1";
             var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
             if(blocks.Has(name))return blocks[name];
             blocks.UpgradeOpen();
@@ -129,12 +129,17 @@ namespace KotNode.AutoCAD
                     block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
                 }
             }
-            else foreach(double side in new[]{-1.0,1.0})
+            else foreach(double side in weld?new[]{1.0}:new[]{-1.0,1.0})
             {
                 var line=new Line(Point3d.Origin,new Point3d(-1,side*.18,0));
                 block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
             }
             return id;
+        }
+        internal static Point3d LeaderElbow(MLeader leader)
+        {
+            var lines=leader.GetLeaderIndexes().Cast<int>().SelectMany(i=>leader.GetLeaderLineIndexes(i).Cast<int>()).ToList();
+            return lines.Count>0?leader.GetLastVertex(lines[0]):leader.TextLocation;
         }
         static Point3d ToWorld(Matrix3d xform,Point2 p)=>new Point3d(p.X,p.Y,0).TransformBy(xform);
         static Dimension CreateDimension(Database db,Transaction tr,Matrix3d xform,ResolvedDimension rd)
@@ -222,7 +227,7 @@ namespace KotNode.AutoCAD
                     if(leader==null)continue;
                     var lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
                     if(lines.Count==0)continue;
-                    var local=ml.TextLocation.TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
+                    var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
                     var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                     leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
                 }
@@ -335,7 +340,7 @@ namespace KotNode.AutoCAD
                 }
                 else ml.UpgradeOpen();
                 ml.TextHeight=scale*2.5;ml.ArrowSize=scale*2.5;ml.DoglegLength=scale*5;
-                ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position);
+                ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position,rl.Source.Kind==ViewLeaderKind.Weld);
                 ml.EnableLanding=true;ml.EnableDogleg=true;ml.ExtendLeaderToText=true;ml.LandingGap=0;
                 var attachment=TextAttachmentType.AttachmentBottomLine;
                 if(rl.Source.Kind==ViewLeaderKind.Weld&&rl.Source.FullWeldLabel)
@@ -344,7 +349,8 @@ namespace KotNode.AutoCAD
                 ml.SetTextAttachmentType(attachment,LeaderDirectionType.RightLeader);
                 using(var mtext=fresh?new MText():ml.MText)
                 {
-                    mtext.Contents=rl.Text;
+                    // Force a font that contains the right-angle weld leg sign; do not change the drawing text style.
+                    mtext.Contents=rl.Source.Kind==ViewLeaderKind.Weld?rl.Text.Replace("◺","{\\fSegoe UI Symbol|b0|i0;◺}"):rl.Text;
                     mtext.TextHeight=scale*2.5;
                     if(fresh)mtext.TextStyleId=textStyle;
                     ml.MText=mtext;
@@ -352,21 +358,26 @@ namespace KotNode.AutoCAD
                 var tipWorld=ToWorld(xform,rl.Tip);
                 var landWorld=ToWorld(xform,rl.Landing);
                 var present=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
-                int lineIdx;
+                int lineIdx,leaderIdx;
                 if(present.Count>0)
                 {
                     lineIdx=present[0];
-                    ml.SetFirstVertex(lineIdx,tipWorld);
-                    ml.TextLocation=landWorld;
+                    leaderIdx=ml.GetLeaderIndexes().Cast<int>().First(i=>ml.GetLeaderLineIndexes(i).Cast<int>().Contains(lineIdx));
                 }
                 else
                 {
-                    int leaderIdx=ml.AddLeader();
+                    leaderIdx=ml.AddLeader();
                     lineIdx=ml.AddLeaderLine(leaderIdx);
                     ml.AddFirstVertex(lineIdx,tipWorld);
                     ml.AddLastVertex(lineIdx,landWorld);
-                    ml.TextLocation=landWorld;
                 }
+                // TextLocation is the MTEXT insertion point, not the elbow. Native MLeader
+                // may shift the last vertex when content changes. Set the dogleg and elbow LAST.
+                ml.SetFirstVertex(lineIdx,tipWorld);
+                ml.SetDogleg(leaderIdx,landWorld.X<tipWorld.X?-Vector3d.XAxis:Vector3d.XAxis);
+                ml.SetDoglegLength(leaderIdx,scale*5);
+                ml.LandingGap=0;
+                ml.SetLastVertex(lineIdx,landWorld);
                 WriteTag(ml,tr,new AnnoTag
                 {
                     ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="leader",

@@ -187,7 +187,7 @@ namespace KotNode.AutoCAD
             }
             ViewSnapContext view=null;
             if(!PickAnchor(ed,views,"Укажите кромку нужной детали на плоском виде (для трубы — окружность): ",false,ref view,out var snap))return;
-            var land=ed.GetPoint("\nПоложение полки выноски: ");
+            var land=ed.GetPoint("\nУкажите начало горизонтальной полки (перегиб выноски): ");
             if(land.Status!=PromptStatus.OK)return;
             var local=land.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(view.ToLocal);
             var leader=new ViewLeader{Kind=answer.StringResult=="Description"||answer.StringResult=="Text"?ViewLeaderKind.Note:ViewLeaderKind.Position,CustomText=custom,Target=snap.Anchor,LandingOffsetX=local.X-snap.Point.X,LandingOffsetY=local.Y-snap.Point.Y};
@@ -225,7 +225,7 @@ namespace KotNode.AutoCAD
                     if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
                     designation=form.Get("symbol");standard=form.Get("standard");
                 }
-                var point=doc.Editor.GetPoint("\nПоложение полки выноски шва: ");
+                var point=doc.Editor.GetPoint("\nУкажите начало горизонтальной полки шва (перегиб): ");
                 if(point.Status!=PromptStatus.OK)return;
                 var local=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(entry.Reference.BlockTransform.Inverse());
                 if(entry.Data.Leaders==null)entry.Data.Leaders=new List<ViewLeader>();
@@ -315,7 +315,7 @@ namespace KotNode.AutoCAD
                         {
                             if(leader.Kind==ViewLeaderKind.Weld)
                             {
-                                form.Check("Полное обозначение шва","full",true);
+                                form.Check("Полное обозначение шва","full",leader.FullWeldLabel);
                                 form.TextField("Тип / способ шва","symbol",leader.WeldDesignation??"Т3-Рш");
                                 form.TextField("Стандарт","standard",leader.WeldStandard??"ГОСТ 5264-80*");
                             }
@@ -340,7 +340,7 @@ namespace KotNode.AutoCAD
                     Point2 land=null;
                     if(leader!=null&&entity is MLeader ml)
                     {
-                        var pt=ml.TextLocation.TransformBy(view.ToLocal);land=new Point2(pt.X,pt.Y);
+                        var pt=ViewAnnotationDrawing.LeaderElbow(ml).TransformBy(view.ToLocal);land=new Point2(pt.X,pt.Y);
                     }
                     if(arrow)
                     {
@@ -350,7 +350,7 @@ namespace KotNode.AutoCAD
                     }
                     if(landing)
                     {
-                        var p=ed.GetPoint(dim!=null?"\nНовое положение размерной линии / текста: ":"\nНовое положение полки: ");
+                        var p=ed.GetPoint(dim!=null?"\nНовое положение размерной линии / текста: ":"\nНовое начало горизонтальной полки (перегиб): ");
                         if(p.Status!=PromptStatus.OK)return;
                         var pt=p.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(view.ToLocal);land=new Point2(pt.X,pt.Y);
                     }
