@@ -104,8 +104,8 @@ namespace KotNode.AutoCAD
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds);
             data.UnmatchedWelds+=unmatchedLocalWelds;
-            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes);
-            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts);
+            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes,mark);
+            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
             data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};

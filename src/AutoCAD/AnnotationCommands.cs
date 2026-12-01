@@ -13,10 +13,11 @@ using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
 namespace KotNode.AutoCAD
 {
     // Stage 5: Associative view annotations (dimensions, position/weld leaders, axes, section marks).
-    public sealed class AnnotationCommands
+    public sealed partial class AnnotationCommands
     {
         sealed class ViewSnapContext
         {
+            public AssemblyMark Mark;
             public Guid ViewId;
             public string Name;
             public double AnnotationScale;
@@ -59,7 +60,7 @@ namespace KotNode.AutoCAD
                     var world=entry.Reference.BlockTransform;
                     list.Add(new ViewSnapContext
                     {
-                        ViewId=entry.Data.Id,Name=entry.Data.Name,
+                        Mark=m,ViewId=entry.Data.Id,Name=entry.Data.Name,
                         AnnotationScale=entry.Data.AnnotationScale>0?entry.Data.AnnotationScale:20,
                         ToWorld=world,ToLocal=world.Inverse(),
                         RawCurves=ParametricViewDrawing.ComputeRawCurves(m,entry.Data),
@@ -94,6 +95,7 @@ namespace KotNode.AutoCAD
             }
             if(bestSnap==null){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
             locked=bestView;snap=bestSnap;
+            if(!ChooseArrayRole(locked,snap))return false;
             locked.PartLabels.TryGetValue(snap.Anchor.InstanceId,out var detail);
             ed.WriteMessage("\nПривязка: "+snap.Label+", "+detail+" (вид «"+locked.Name+"»)");
             return true;
@@ -213,7 +215,7 @@ namespace KotNode.AutoCAD
                 var snap=ViewAnnotations.SnapAnchor(candidates,pick.X,pick.Y,PickTol());
                 var anchor=snap?.Anchor??new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint};
                 anchor.WeldId=selected.Id;
-                var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches);
+                var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
                 string designation="Т3-Рш",standard="ГОСТ 5264-80*";
                 using(var form=new Fields("Обозначение сварного шва"))
@@ -356,13 +358,13 @@ namespace KotNode.AutoCAD
                     var patches=WeldContext.Patches(mark,data,view.RawCurves,welds);
                     if(leader!=null&&land!=null)
                     {
-                        var tip=ViewAnnotations.ResolveAnchor(leader.Target,view.RawCurves,welds,view.AnnotationScale,out _,patches);
+                        var tip=ViewAnnotations.ResolveAnchor(leader.Target,view.RawCurves,welds,view.AnnotationScale,out _,patches,mark);
                         if(tip==null)throw new InvalidOperationException("Новая привязка не найдена.");
                         leader.LandingOffsetX=land.X-tip.X;leader.LandingOffsetY=land.Y-tip.Y;
                     }
                     if(dim!=null&&landing)
                     {
-                        var resolved=ViewAnnotations.ResolveDimensions(new[]{dim},view.RawCurves,welds,view.AnnotationScale,out _,patches).SingleOrDefault();
+                        var resolved=ViewAnnotations.ResolveDimensions(new[]{dim},view.RawCurves,welds,view.AnnotationScale,out _,patches,mark).SingleOrDefault();
                         if(resolved==null)throw new InvalidOperationException("Привязка размера не найдена.");
                         var origin=resolved.Center??new Point2((resolved.A.X+resolved.B.X)/2,(resolved.A.Y+resolved.B.Y)/2);
                         dim.OffsetX=land.X-origin.X;dim.OffsetY=land.Y-origin.Y;

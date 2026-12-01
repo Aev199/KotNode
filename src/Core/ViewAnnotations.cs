@@ -10,6 +10,11 @@ namespace KotNode.Core
     public sealed class ViewAnchor
     {
         public ViewAnchorKind Kind { get; set; }
+        public Guid ArrayRuleId { get; set; }
+        public ArrayAnchorRole ColumnRole { get; set; }
+        public ArrayAnchorRole RowRole { get; set; }
+        public int Column { get; set; }
+        public int Row { get; set; }
         public Guid InstanceId { get; set; }
         public string SourceKey { get; set; }
         public double Param { get; set; }
@@ -106,6 +111,8 @@ namespace KotNode.Core
         {
             if(a==null||!Enum.IsDefined(typeof(ViewAnchorKind),a.Kind))
                 throw new InvalidDataException("Повреждён якорь оформления.");
+            if(a.ArrayRuleId!=Guid.Empty&&(!Enum.IsDefined(typeof(ArrayAnchorRole),a.ColumnRole)||!Enum.IsDefined(typeof(ArrayAnchorRole),a.RowRole)||a.Column<0||a.Row<0))
+                throw new InvalidDataException("Неверная роль элемента массива.");
             if(a.Kind==ViewAnchorKind.EdgePoint||a.Kind==ViewAnchorKind.CurveCenter)
             {
                 if(a.InstanceId==Guid.Empty||string.IsNullOrWhiteSpace(a.SourceKey)||!Guard.Finite(a.Param)||a.Param<-E||a.Param>1+E)
@@ -179,9 +186,10 @@ namespace KotNode.Core
             if(!Guard.Positive(r)||unique.Any(p=>Math.Abs(Dist(p,candidate)-r)>Math.Max(1e-6,r*1e-7)))return false;
             center=candidate;radius=r;return true;
         }
-        public static Point2 ResolveAnchor(ViewAnchor anchor,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out double radius,IEnumerable<WeldCutPatch> sectionPatches=null)
+        public static Point2 ResolveAnchor(ViewAnchor anchor,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out double radius,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null)
         {
             radius=0;
+            anchor=ArrayAnchors.Current(mark,anchor);
             if(anchor==null)return null;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             if(anchor.Kind==ViewAnchorKind.EdgePoint)
@@ -297,7 +305,7 @@ namespace KotNode.Core
             }
             return best;
         }
-        public static List<ResolvedDimension> ResolveDimensions(IEnumerable<ViewDimension> dims,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null)
+        public static List<ResolvedDimension> ResolveDimensions(IEnumerable<ViewDimension> dims,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null)
         {
             var result=new List<ResolvedDimension>();unmatched=0;
             if(dims==null)return result;
@@ -308,9 +316,11 @@ namespace KotNode.Core
                 ValidateDimension(d);
                 if(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius)
                 {
-                    var c=ResolveAnchor(d.AnchorA,curves,weldList,scale,out var r,sectionPatches);
+                    var effective=ArrayAnchors.Current(mark,d.AnchorA);
+                    if(effective==null){unmatched++;continue;}
+                    var c=ResolveAnchor(effective,curves,weldList,scale,out var r,sectionPatches,mark);
                     if(d.AnchorA.Kind!=ViewAnchorKind.CurveCenter||c==null||r<=1e-6||
-                        !TryLoopCenterAndRadius(curves.Where(x=>x.InstanceId==d.AnchorA.InstanceId&&x.SourceKey==d.AnchorA.SourceKey),out _,out _)){unmatched++;continue;}
+                        !TryLoopCenterAndRadius(curves.Where(x=>x.InstanceId==effective.InstanceId&&x.SourceKey==effective.SourceKey),out _,out _)){unmatched++;continue;}
                     double ang=Math.Atan2(d.OffsetY,d.OffsetX);
                     if(Math.Abs(d.OffsetX)+Math.Abs(d.OffsetY)<=1e-6)ang=Math.PI/4;
                     var a=new Point2(c.X+r*Math.Cos(ang),c.Y+r*Math.Sin(ang));
@@ -319,8 +329,8 @@ namespace KotNode.Core
                 }
                 else
                 {
-                    var a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches);
-                    var b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches);
+                    var a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
+                    var b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
                     if(a==null||b==null||Dist(a,b)<=1e-6){unmatched++;continue;}
                     var mid=new Point2((a.X+b.X)/2,(a.Y+b.Y)/2);
                     result.Add(new ResolvedDimension{Source=d,A=a,B=b,LinePoint=new Point2(mid.X+d.OffsetX,mid.Y+d.OffsetY)});
@@ -331,9 +341,11 @@ namespace KotNode.Core
         public static string FormatLeaderText(ViewLeader leader,AssemblyMark mark,IEnumerable<ViewWeldOverlay> welds)
         {
             if(!string.IsNullOrWhiteSpace(leader.CustomText))return leader.CustomText;
+            var target=ArrayAnchors.Current(mark,leader.Target);
+            if(target==null)return "?";
             if(leader.Kind==ViewLeaderKind.Position)
             {
-                var inst=mark.Instances.FirstOrDefault(i=>i.Id==leader.Target.InstanceId);
+                var inst=mark.Instances.FirstOrDefault(i=>i.Id==target.InstanceId);
                 var part=inst==null?null:mark.Parts.FirstOrDefault(p=>p.Id==inst.PartId);
                 if(part==null)return "?";
                 if(part.IncludeInSpec&&!string.IsNullOrWhiteSpace(part.Position))
@@ -350,7 +362,7 @@ namespace KotNode.Core
                 return (top.Length==0?"":top+"-")+"△"+k+
                     (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());
             }
-            var instance=mark.Instances.FirstOrDefault(i=>i.Id==leader.Target.InstanceId);
+            var instance=mark.Instances.FirstOrDefault(i=>i.Id==target.InstanceId);
             var definition=instance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
             if(definition==null)return "?";
             if(definition.Kind==PartKind.Pipe)
@@ -366,14 +378,14 @@ namespace KotNode.Core
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
-                var tip=ResolveAnchor(l.Target,curves,weldList,scale,out _,sectionPatches);
+                var tip=ResolveAnchor(l.Target,curves,weldList,scale,out _,sectionPatches,mark);
                 if(tip==null){unmatched++;continue;}
                 var landing=new Point2(tip.X+l.LandingOffsetX,tip.Y+l.LandingOffsetY);
                 result.Add(new ResolvedLeader{Source=l,Tip=tip,Landing=landing,Text=FormatLeaderText(l,mark,weldList)});
             }
             return result;
         }
-        public static List<AxisStroke> BuildAxes(IEnumerable<ViewAxisMark> axes,IEnumerable<ParametricProjection.Curve2> rawCurves,double annotationScale,out int unmatched)
+        public static List<AxisStroke> BuildAxes(IEnumerable<ViewAxisMark> axes,IEnumerable<ParametricProjection.Curve2> rawCurves,double annotationScale,out int unmatched,AssemblyMark mark=null)
         {
             var result=new List<AxisStroke>();unmatched=0;
             if(axes==null)return result;
@@ -382,7 +394,7 @@ namespace KotNode.Core
             foreach(var ax in axes)
             {
                 ValidateAnchor(ax.Center);
-                var center=ResolveAnchor(ax.Center,curves,null,scale,out var r);
+                var center=ResolveAnchor(ax.Center,curves,null,scale,out var r,null,mark);
                 if(center==null){unmatched++;continue;}
                 double half=Math.Max(r,5.0)+(ax.OverhangScale>0?ax.OverhangScale:2.5)*scale;
                 if(ax.Horizontal)result.Add(new AxisStroke{X0=center.X-half,Y0=center.Y,X1=center.X+half,Y1=center.Y});
@@ -390,7 +402,7 @@ namespace KotNode.Core
             }
             return result;
         }
-        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched)
+        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null)
         {
             var g=new CalloutGraphics();unmatched=0;
             if(callouts==null)return g;
@@ -400,8 +412,8 @@ namespace KotNode.Core
             foreach(var c in callouts)
             {
                 ValidateAnchor(c.Start);ValidateAnchor(c.End);
-                var a=ResolveAnchor(c.Start,curves,null,scale,out _);
-                var b=ResolveAnchor(c.End,curves,null,scale,out _);
+                var a=ResolveAnchor(c.Start,curves,null,scale,out _,null,mark);
+                var b=ResolveAnchor(c.End,curves,null,scale,out _,null,mark);
                 if(a==null||b==null||Dist(a,b)<=1e-6){unmatched++;continue;}
                 double dx=b.X-a.X,dy=b.Y-a.Y,len=Math.Sqrt(dx*dx+dy*dy);
                 double tx=dx/len,ty=dy/len;

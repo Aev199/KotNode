@@ -18,6 +18,7 @@ namespace KotNode.AutoCAD
         }
         void Add(string title,string key,Control c){int row=table.RowCount++;table.Controls.Add(new Label{Text=title,AutoSize=true,Margin=new Padding(3,8,8,3)},0,row);c.Width=220;table.Controls.Add(c,1,row);inputs.Add(key,c);}
         public void TextField(string label,string key,string value){Add(label,key,new TextBox{Text=value});}
+        public void ReadOnlyText(string label,string key,string value){Add(label,key,new TextBox{Text=value,ReadOnly=true,Multiline=true,Height=180,ScrollBars=ScrollBars.Vertical});}
         public void Number(string label,string key,double value){TextField(label,key,value.ToString("0.###",System.Globalization.CultureInfo.CurrentCulture));}
         public void Check(string label,string key,bool value){Add(label,key,new CheckBox{Checked=value});}
         public void Choice(string label,string key,System.Collections.Generic.Dictionary<string,string> options,string value)

@@ -332,7 +332,7 @@ namespace KotNode.AutoCAD
         TabPage BuildDraftingTab()
         {
             var page=new TabPage("Оформление"){Padding=new Padding(4)};
-            var grid=MakeGrid(3,4);
+            var grid=MakeGrid(3,5);
             AddGridButton(grid,0,0,"Размер","NADIM","Ассоциативный размер на виде (NADIM)");
             AddGridButton(grid,1,0,"Деталь / текст","NAPOS","Выноска: позиция, описание трубы или свой текст (NAPOS)");
             AddGridButton(grid,2,0,"Выноска шва","NAWELDLEADER","Выноска параметрического сварного шва (NAWELDLEADER)");
@@ -344,6 +344,10 @@ namespace KotNode.AutoCAD
             AddGridButton(grid,2,2,"Проект","NPROJECT2","Открыть диспетчер проекта Schema 2 (NPROJECT2)");
             AddGridButton(grid,0,3,"Изменить элемент","NAANNOEDIT","Изменить текст, точку стрелки или положение размера/выноски (NAANNOEDIT)");
             AddGridButton(grid,1,3,"Удалить один","NAANNODELETE","Удалить только выбранный размер или выноску (NAANNODELETE)");
+            AddGridButton(grid,2,3,"Привязки","NAANNOLINKS","Проверить и восстановить потерянные привязки (NAANNOLINKS)");
+            AddGridButton(grid,0,4,"Состав листа","NASHEET","Общий реестр позиций выбранных узлов (NASHEET)");
+            AddGridButton(grid,1,4,"Спецификация листа","NASHEETSPEC","Объединённая спецификация листа (NASHEETSPEC)");
+            AddGridButton(grid,2,4,"Перенумеровать","NASHEETRENUMBER","Перенумерация с предварительным просмотром (NASHEETRENUMBER)");
             page.Controls.Add(grid);
             return page;
         }

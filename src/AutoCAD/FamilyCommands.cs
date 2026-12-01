@@ -163,6 +163,7 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
+                        Schema=2,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views

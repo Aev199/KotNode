@@ -45,12 +45,17 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require(Schema==1&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
+                var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(d=>new[]{d.AnchorA,d.AnchorB})
+                    .Concat((v.Leaders??new List<ViewLeader>()).Select(l=>l.Target))
+                    .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
+                    .Concat((v.SectionCallouts??new List<ViewSectionCallout>()).SelectMany(c=>new[]{c.Start,c.End}));
+                Guard.Require(Schema>=2||!anchors.Any(a=>a!=null&&a.ArrayRuleId!=Guid.Empty),"Роли массива требуют семейства версии 2 (Knot 0.3.15).");
             }
         }
     }

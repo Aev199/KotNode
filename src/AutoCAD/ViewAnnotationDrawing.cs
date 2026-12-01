@@ -250,9 +250,17 @@ namespace KotNode.AutoCAD
 
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
-            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches);
+            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches,mark);
             var resolvedLeaders=ViewAnnotations.ResolveLeaders(data.Leaders,mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
             data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders;
+            var drawing=AssemblyDrawing.LoadNodes(db,tr);drawing.Put(mark);
+            var positions=SheetNumbering.Positions(drawing,mark);
+            foreach(var leader in resolvedLeaders.Where(l=>l.Source.Kind==ViewLeaderKind.Position&&string.IsNullOrWhiteSpace(l.Source.CustomText)))
+            {
+                var target=ArrayAnchors.Current(mark,leader.Source.Target);
+                var part=target==null?null:mark.Instances.SingleOrDefault(i=>i.Id==target.InstanceId);
+                if(part!=null&&positions.TryGetValue(part.PartId,out var position))leader.Text=position;
+            }
 
             var keep=new HashSet<ObjectId>();
             var dimStyle=DimStyleId(db,tr);
