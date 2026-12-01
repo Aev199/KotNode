@@ -49,8 +49,11 @@ static class ParametersSmoke
                 try
                 {
                     fields=Application.OpenForms.OfType<Fields>().Single();
+                    fields.ValidationFailed=ex=>{failure=ex;fields.Close();};
                     var inputs=(Dictionary<string,Control>)typeof(Fields).GetField("inputs",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(fields);
                     Check(inputs["x"].Text=="500"&&inputs["ny"].Text=="4","editor loads saved values");
+                    Check(fields.Get("kind")=="RectangularArray"&&fields.Get("target")==anchor.Id.ToString()
+                        &&fields.Get("ref")==Guid.Empty.ToString(),"modal display retains saved rule kind, target and support");
                     inputs["x"].Text="600";inputs["cnt"].Text="2";inputs["ny"].Text="3";
                     ((Button)fields.AcceptButton).PerformClick();
                 }
