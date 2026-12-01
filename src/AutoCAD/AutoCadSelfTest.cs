@@ -209,8 +209,16 @@ namespace KotNode.AutoCAD
                         var nativeWeld=ms.Cast<ObjectId>().Where(id=>!id.IsErased)
                             .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<MLeader>()
                             .Single(ml=>ViewAnnotationDrawing.ReadTag(ml,tr)?.AnnotationId==weldAnnotation.Id);
+                        var weldArrowBlock=(BlockTableRecord)tr.GetObject(nativeWeld.ArrowSymbolId,OpenMode.ForRead);
+                        var weldArrowEntities=weldArrowBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).ToList();
+                        Assert(weldArrowBlock.Name=="NA_WELD_FILLED_ARROW_1"&&weldArrowEntities.Count==1&&weldArrowEntities[0] is Solid,
+                            "Weld leader uses a dedicated filled half-arrow block",log);
+                        var arrowSolid=(Solid)weldArrowEntities[0];
+                        var arrowPoints=Enumerable.Range(0,4).Select(i=>arrowSolid.GetPointAt((short)i)).ToList();
+                        Assert(arrowPoints.All(p=>p.X<=1e-8&&p.Y>=-1e-8)&&arrowPoints.Any(p=>p.Y>0.1)&&arrowPoints.Any(p=>p.DistanceTo(Point3d.Origin)<1e-8),
+                            "Filled weld arrow stays on one side of the leader axis with tip at origin",log);
                         var savedLanding=ViewAnnotationDrawing.LeaderElbow(nativeWeld);
-                        var nativeTip=ViewAnnotations.ResolveAnchor(weldAnnotation.Target,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out _);
+                        var nativeTip=ViewAnnotations.ResolveAnchor(weldAnnotation.Target,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out var nativeTipRadius);
                         var expectedElbow=new Point3d(nativeTip.X+weldAnnotation.LandingOffsetX,nativeTip.Y+weldAnnotation.LandingOffsetY,0).TransformBy(topEntry.Reference.BlockTransform);
                         Assert(savedLanding.DistanceTo(expectedElbow)<1e-5,"Weld leader elbow matches model offset",log);
                         var newTip=KotNode.Core.Json.Copy(snapA.Anchor);newTip.WeldId=weldAnnotation.Target.WeldId;
@@ -225,6 +233,7 @@ namespace KotNode.AutoCAD
                         Assert(nativeWeld.GetFirstVertex(leaderLine).DistanceTo(new Point3d(resolvedTip.X,resolvedTip.Y,0)
                             .TransformBy(topEntry.Reference.BlockTransform))<1e-5&&ViewAnnotationDrawing.LeaderElbow(nativeWeld).DistanceTo(savedLanding)<1e-5,
                             "Changing weld arrow target preserves its shelf",log);
+                        Assert(nativeWeld.ArrowSymbolId==weldArrowBlock.ObjectId,"Weld rebuild retains filled arrowhead",log);
                         Assert(nativeWeld.MText.Contents.Contains("\\PГОСТ 5264-80*")&&nativeWeld.ExtendLeaderToText&&
                             nativeWeld.GetTextAttachmentType(LeaderDirectionType.LeftLeader)==TextAttachmentType.AttachmentBottomOfTopLine,
                             "Full weld leader uses two lines and shelf below first line",log);

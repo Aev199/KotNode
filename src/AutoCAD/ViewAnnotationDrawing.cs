@@ -114,7 +114,7 @@ namespace KotNode.AutoCAD
         }
         static ObjectId LeaderArrow(Database db,Transaction tr,bool dot,bool weld=false)
         {
-            string name=dot?"NA_POSITION_DOT_1":weld?"NA_WELD_ARROW_2":"NA_OPEN_ARROW_1";
+            string name=dot?"NA_POSITION_DOT_1":weld?"NA_WELD_FILLED_ARROW_1":"NA_OPEN_ARROW_1";
             var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
             if(blocks.Has(name))return blocks[name];
             blocks.UpgradeOpen();
@@ -129,7 +129,16 @@ namespace KotNode.AutoCAD
                     block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
                 }
             }
-            else foreach(double side in weld?new[]{1.0}:new[]{-1.0,1.0})
+            else if(weld)
+            {
+                // A filled half-arrow: tip at origin, all geometry on one side of the axis.
+                // A new block name ensures existing DWGs do not reuse the open arrow.
+                var tail=new Point3d(-0.34,0,0);
+                var solid=new Solid(Point3d.Origin,new Point3d(-1.05,0.34,0),tail,tail);
+                solid.Layer="0";solid.ColorIndex=0;
+                block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
+            }
+            else foreach(double side in new[]{-1.0,1.0})
             {
                 var line=new Line(Point3d.Origin,new Point3d(-1,side*.18,0));
                 block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
