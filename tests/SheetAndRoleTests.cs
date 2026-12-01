@@ -90,6 +90,9 @@ static class SheetAndRoleTests
     {
         var a=Plate();var b=Plate("77");b.Plate.Length=100;b.Plate.Width=200;b.Name="Другое имя";b.Material="с245";
         Check(PartIdentity.Key(a)==PartIdentity.Key(b),"rectangular plate dimensions are independent of local XY orientation and labels");
+        var rectangle=new PartDefinition{Name="Прямоугольник по контуру",Kind=PartKind.PolygonPlate,
+            PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<Point2>{new Point2(0,0),new Point2(200,0),new Point2(200,100),new Point2(0,100)}}};
+        Check(PartIdentity.Key(a)==PartIdentity.Key(rectangle),"same flat plate shares identity across rectangle and contour tools");
         b.Material="С355";Check(PartIdentity.Key(a)!=PartIdentity.Key(b),"material change prevents merging");
         var p=new PartDefinition{Name="Контур",Kind=PartKind.PolygonPlate,PolygonPlate=new PolygonPlateShape{Thickness=12,
             Outer=new List<Point2>{new Point2(0,0),new Point2(200,0),new Point2(180,60),new Point2(0,100)},
@@ -102,6 +105,8 @@ static class SheetAndRoleTests
         var bar=new PartDefinition{Name="Анкер",Material="А500С",Kind=PartKind.Rebar,Rebar=new RebarShape{Diameter=20,Points=new List<Vector3>{new Vector3(0,0,0),new Vector3(100,0,0),new Vector3(100,200,0)},BendRadii=new List<double>{40}}};
         var moved=Json.Copy(bar);moved.Rebar.Points=moved.Rebar.Points.Select(v=>new Vector3(1000-v.Y,2000+v.X,3000+v.Z)).Reverse().ToList();
         Check(PartIdentity.Key(bar)==PartIdentity.Key(moved),"bar orientation, translation and path direction do not change its position");
+        var segmented=Json.Copy(bar);segmented.Rebar.Points.Insert(1,new Vector3(50,0,0));segmented.Rebar.BendRadii.Insert(0,0);
+        Check(PartIdentity.Key(bar)==PartIdentity.Key(segmented),"redundant collinear points do not create a new bar position");
         moved.Rebar.BendRadii[0]=50;Check(PartIdentity.Key(bar)!=PartIdentity.Key(moved),"different bend radii cannot merge");
         var pipe=new PartDefinition{Name="Труба",Kind=PartKind.Pipe,Pipe=new PipeShape{OuterDiameter=100,Thickness=8,Length=1000}};
         var noCuts=Json.Copy(pipe);noCuts.EndCuts=new MemberEndTreatment();noCuts.FlangeNotches=null;
