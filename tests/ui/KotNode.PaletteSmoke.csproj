@@ -4,4 +4,9 @@
  <ItemGroup><Compile Include="../../src/AutoCAD/PaletteButton.cs" Link="PaletteButton.cs"/><Compile Include="../../src/AutoCAD/Diagnostics.cs" Link="Diagnostics.cs"/></ItemGroup>
  <ItemGroup><ProjectReference Include="../../src/Core/KotNode.Core.csproj"/><Compile Include="../../src/AutoCAD/PolygonFormulaDialog.cs" Link="PolygonFormulaDialog.cs"/></ItemGroup>
  <ItemGroup><Compile Include="../../src/AutoCAD/RebarPathDialog.cs" Link="RebarPathDialog.cs"/></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../../src/AutoCAD/ParametersDialog.cs" Link="ParametersDialog.cs"/>
+  <Compile Include="../../src/AutoCAD/Fields.cs" Link="Fields.cs"/>
+  <Compile Include="../../src/AutoCAD/SupportFaceOptions.cs" Link="SupportFaceOptions.cs"/>
+ </ItemGroup>
 </Project>

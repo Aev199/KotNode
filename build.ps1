@@ -19,6 +19,7 @@ try {
     Copy-Item docs/AUTOCAD_GEOMETRY_CHECK_RU.md plugin/TEST_AUTOCAD_RU.md -Force
     Copy-Item docs/GEOMETRY_CHECKPOINT_RU.md plugin/GEOMETRY_STATUS_RU.md -Force
     Copy-Item docs/REVIEW_0_3_10_RU.md plugin/REVIEW_0_3_10_RU.md -Force
+    Copy-Item docs/PARAMETERS_AND_GRIDS_RU.md plugin/PARAMETERS_AND_GRIDS_RU.md -Force
     Copy-Item docs/REBAR_FORMULAS_RU.md plugin/REBAR_FORMULAS_RU.md -Force
     Copy-Item docs/BRACE_SLAB_TUTORIAL_RU.md plugin/BRACE_SLAB_TUTORIAL_RU.md -Force
     Copy-Item docs/RD_FAMILIES_PLAN_RU.md plugin/RD_FAMILIES_PLAN_RU.md -Force
