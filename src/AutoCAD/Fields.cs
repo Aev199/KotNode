@@ -31,7 +31,12 @@ namespace KotNode.AutoCAD
             Add(label,key,c);
         }
         public void EnabledField(string key,bool enabled){inputs[key].Enabled=enabled;}
-        public void Changed(string key,Action action){if(inputs[key] is CheckBox cb)cb.CheckedChanged+=(s,e)=>action();else inputs[key].TextChanged+=(s,e)=>action();}
+        public void Changed(string key,Action action)
+        {
+            if(inputs[key] is ComboBox choice)choice.SelectedIndexChanged+=(s,e)=>action();
+            else if(inputs[key] is CheckBox cb)cb.CheckedChanged+=(s,e)=>action();
+            else inputs[key].TextChanged+=(s,e)=>action();
+        }
         public string Get(string key){return inputs[key] is ComboBox c?((KeyValuePair<string,string>)c.SelectedItem).Key:inputs[key].Text;}
         public bool Checked(string key){return ((CheckBox)inputs[key]).Checked;}
         public double Value(string key){double v;if(!double.TryParse(Get(key).Replace(',','.'),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out v)||double.IsNaN(v)||double.IsInfinity(v))throw new InvalidOperationException("Введите число: "+key);return v;}
