@@ -1329,7 +1329,7 @@ namespace KotNode.AutoCAD
         static void NativeEnded(object sender,CommandEventArgs args)
         {
             var doc=sender as Document;
-            if(doc==null || doc!=AcApp.DocumentManager.MdiActiveDocument || palette==null || !palette.Visible)return;
+            if(doc==null || doc!=AcApp.DocumentManager.MdiActiveDocument || palette==null)return;
             string name=(args.GlobalCommandName??"").ToUpperInvariant();
             if(name=="ERASE"||name=="U"||name=="UNDO"||name=="REDO"||name=="OOPS"||name=="MOVE"||name=="ROTATE"||name=="ROTATE3D"||name=="EXPLODE")
                 RefreshTree(doc);
@@ -1405,13 +1405,18 @@ namespace KotNode.AutoCAD
             AssemblyDrawing.AddAuxiliary(doc.Database,tr,m,selected.Value.GetObjectIds());
             doc.Editor.WriteMessage("\nВспомогательная графика добавлена в состав марки без учёта массы.");
         });
+        [CommandMethod("NAPANELS",CommandFlags.Modal)]
+        public void OpenToolPanels(){EnsureConstructor();ToolPanels.ShowManager();}
+        [CommandMethod("NACATALOG",CommandFlags.Modal)]
+        public void OpenToolCatalog(){EnsureConstructor();ToolPanels.ShowCatalog();}
         [CommandMethod("NACONSTRUCTOR",CommandFlags.Modal)]
-        public void Open()
+        public void Open(){EnsureConstructor();palette.Visible=true;}
+        static void EnsureConstructor()
         {
             if(palette==null)
             {
                 constructorPanel=new ConstructorPanel();
-                palette=new PaletteSet("Узлы — конструктор",new Guid("e51c3c38-b277-4753-9b27-03ed12d5c50f")){Size=new Size(440,760),MinimumSize=new Size(360,620),KeepFocus=false,Style=PaletteSetStyles.ShowCloseButton|PaletteSetStyles.ShowAutoHideButton};
+                palette=new PaletteSet("Узлы — конструктор",new Guid("e51c3c38-b277-4753-9b27-03ed12d5c50f")){Size=new Size(440,760),MinimumSize=new Size(320,340),KeepFocus=false,Style=PaletteSetStyles.ShowCloseButton|PaletteSetStyles.ShowAutoHideButton};
                 palette.Add("Конструктор",constructorPanel);
                 AcApp.DocumentManager.DocumentActivated+=(s,e)=>{
                     constructorPanel?.ClearTree("Нажмите «Обновить» для текущего DWG.");
@@ -1419,7 +1424,6 @@ namespace KotNode.AutoCAD
                 };
             }
             var doc=AcApp.DocumentManager.MdiActiveDocument;Watch(doc);if(doc!=null)RefreshTree(doc);
-            palette.Visible=true;
         }
         [CommandMethod("NANEW",CommandFlags.Modal)]
         public void NewMark()=>Run("NANEW",(doc,tr)=>{
