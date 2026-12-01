@@ -40,7 +40,7 @@ jobs:
           if (Test-Path plugin/KotNode.HlrBridge.dll) { throw 'Disabled experimental HLR bridge must not enter Flatshot package.' }
           Get-ChildItem plugin -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content plugin/SHA256SUMS.txt
       - name: Publish plugin prerelease
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebrand/knot' || github.ref == 'refs/heads/feat/rd-families') && contains(github.event.head_commit.message, '[windows]'))
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebrand/knot' || github.ref == 'refs/heads/feat/rd-families' || github.ref == 'refs/heads/feat/parameter-groups-grid-arrays') && contains(github.event.head_commit.message, '[windows]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
