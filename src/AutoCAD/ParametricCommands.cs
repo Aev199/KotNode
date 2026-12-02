@@ -41,6 +41,7 @@ namespace KotNode.AutoCAD
                 {
                     AssemblyDrawing.Replace(br,geomByPart[inst.PartId]);
                     AssemblyDrawing.Move(br,inst.Placement);
+                    br.Visible=ArrayExclusions.IsActive(mark,inst.Id);
                     br.RecordGraphicsModified(true);
                 }
                 else
@@ -56,6 +57,7 @@ namespace KotNode.AutoCAD
 
         internal static SolveReport ApplyParameterDraft(Database db,Transaction tr,AssemblyMark mark,AssemblyMark draft,Dictionary<Guid,BlockReference> refs)
         {
+            AssemblyViews.UpgradeReferences(db,tr,mark,refs);
             var removed=mark.Instances.Where(i=>!draft.Instances.Any(d=>d.Id==i.Id)).Select(i=>i.Id).ToList();
             mark.Instances.RemoveAll(i=>removed.Contains(i.Id));
             mark.Parameters=draft.Parameters;
@@ -65,7 +67,6 @@ namespace KotNode.AutoCAD
             if(RebarPathFormulas.HasBindings(mark))mark.Schema=Math.Max(mark.Schema,13);
             mark.PlacementRules=draft.PlacementRules;
             if(mark.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))mark.Schema=Math.Max(mark.Schema,14);
-            AssemblyViews.UpgradeReferences(db,tr,mark,refs);
             var report=ParametricEngine.Solve(mark);
             report.RemovedInstances.AddRange(removed);
             ApplySolvedMark(db,tr,mark,refs,report);

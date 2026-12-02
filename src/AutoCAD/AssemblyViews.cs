@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=28;
+        internal const int Revision=29;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -500,6 +500,8 @@ namespace KotNode.AutoCAD
             if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle))
                 throw new InvalidOperationException("Вид старого формата. Выполните NAMIGRATEVIEW с резервной копией; правки не будут перенесены автоматически.");
             var child=ViewShell.RequireUnchanged(tr,entry);
+            if(entry.Data.ParametricPrototype&&entry.Data.GeneratorRevision<29)
+                UpgradeDimensionIntersections(mark,entry,ParametricViewDrawing.ComputeRawCurves(mark,entry.Data));
             if(!entry.Data.IsSection||entry.Data.FullCut)entry.Data.ParametricPrototype=true;
             var allViews=Find(db,tr,mark).ToDictionary(e=>e.Data.Id,e=>e.Data.Name);
             Func<Guid,string> lookup=id=>allViews.TryGetValue(id,out var n)?n:null;
@@ -540,10 +542,26 @@ namespace KotNode.AutoCAD
             entry.Data.GeneratorRevision=Revision;
             Save(original,tr,entry.Data);
         }
+        static void UpgradeDimensionIntersections(AssemblyMark mark,Entry entry,List<ParametricProjection.Curve2> raw)
+        {
+            foreach(var d in entry.Data.Dimensions??new List<ViewDimension>())
+            {
+                d.AnchorA=ViewIntersections.Upgrade(d.AnchorA,raw,mark);d.AnchorB=ViewIntersections.Upgrade(d.AnchorB,raw,mark);
+                d.Vertex=ViewIntersections.Upgrade(d.Vertex,raw,mark);
+            }
+            if((entry.Data.Dimensions??new List<ViewDimension>()).Any(d=>new[]{d.AnchorA,d.AnchorB,d.Vertex}.Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection)))mark.Schema=Math.Max(mark.Schema,21);
+        }
         internal static void UpgradeReferences(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs)
         {
             foreach(var entry in Find(db,tr,mark).Where(e=>e.Data.ParametricPrototype&&!e.Data.ManualSnapshot&&!string.IsNullOrEmpty(e.Data.GeneratedChildHandle)))
+            {
+                bool migrateIntersections=entry.Data.GeneratorRevision<29;
                 if(entry.Data.GeneratorRevision<20)Rebuild(db,tr,mark,refs,entry);
+                if(!migrateIntersections)continue;
+                var raw=ParametricViewDrawing.ComputeRawCurves(mark,entry.Data);
+                UpgradeDimensionIntersections(mark,entry,raw);
+                Save(entry.Reference,tr,entry.Data);
+            }
         }
         internal static int Update(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Guid? only=null)
         {

@@ -48,6 +48,8 @@ namespace KotNode.AutoCAD
             new ToolAction("NATREEDELETE","Детали","Удалить элемент дерева по идентификатору",true),
             new ToolAction("NAINFO","Детали","Показать состав и массу активного узла",true),
             new ToolAction("NAPARAMS","Параметры","Параметры и формулы",true),
+            new ToolAction("NAARRAYEXCLUDE","Параметры","Исключить выбранные места массива",true),
+            new ToolAction("NAARRAYITEMS","Параметры","Исключения массива и восстановление мест",true),
             new ToolAction("NASOLVE","Параметры","Пересчитать активный узел",true),
             new ToolAction("NAVIEW","Виды","Создать вид",true),
             new ToolAction("NASECTION","Виды","Создать разрез",true),

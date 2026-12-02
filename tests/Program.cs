@@ -57,6 +57,8 @@ class Program
   WeldEditingTests.Run();
   DraftingToolsTests.Run();
   LineScopeTests.Run();
+  ArrayExclusionTests.Run();
+  IntersectionAnchorTests.Run();
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
   PolygonFormulaTests.Run();

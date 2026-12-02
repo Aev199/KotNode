@@ -20,7 +20,7 @@ namespace KotNode.Core
         public static ViewAnchor Current(AssemblyMark mark,ViewAnchor anchor)
         {
             if(anchor==null)return null;
-            if(anchor.ArrayRuleId==Guid.Empty)return anchor;
+            if(anchor.ArrayRuleId==Guid.Empty)return mark!=null&&!ArrayExclusions.IsActive(mark,anchor.InstanceId)?null:anchor;
             if(mark==null)return null;
             var rule=mark.PlacementRules.SingleOrDefault(r=>r.Id==anchor.ArrayRuleId&&PlacementArrays.IsArray(r.Kind));
             if(rule==null)return null;
@@ -28,8 +28,10 @@ namespace KotNode.Core
             int x=Index(anchor.ColumnRole,anchor.Column,columns),y=Index(anchor.RowRole,anchor.Row,rows);
             if(x<0||x>=columns||y<0||y>=rows||y*columns+x>=cells.Count)return null;
             var id=cells[y*columns+x];
-            if(!mark.Instances.Any(i=>i.Id==id))return null;
-            var copy=Json.Copy(anchor);copy.InstanceId=id;copy.ArrayRuleId=Guid.Empty;return copy;
+            if(!mark.Instances.Any(i=>i.Id==id)||!ArrayExclusions.IsActive(mark,id))return null;
+            var copy=Json.Copy(anchor);copy.InstanceId=id;copy.ArrayRuleId=Guid.Empty;
+            if(copy.Secondary!=null&&copy.Secondary.InstanceId==anchor.InstanceId&&copy.Secondary.ArrayRuleId==Guid.Empty)copy.Secondary.InstanceId=id;
+            return copy;
         }
         public static ViewAnchor Bind(ViewAnchor anchor,PlacementRule rule,ArrayAnchorRole column,ArrayAnchorRole row,int x,int y)
         {

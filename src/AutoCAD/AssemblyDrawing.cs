@@ -428,6 +428,7 @@ namespace KotNode.AutoCAD
             var space=ModelSpace(db,tr,OpenMode.ForWrite);
             var reference=new BlockReference(Point3d.Origin,geometry);
             reference.SetDatabaseDefaults(db);
+            reference.Visible=ArrayExclusions.IsActive(mark,instance.Id);
             reference.TransformBy(Transform(instance.Placement));
             space.AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
             Tag(reference,tr,mark,instance);

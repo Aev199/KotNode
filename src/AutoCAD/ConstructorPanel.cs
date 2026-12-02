@@ -352,14 +352,14 @@ namespace KotNode.AutoCAD
                     {
                         var instances=m.Instances.Where(i=>i.PartId==part.Id).ToList();
                         var key=part.Id.ToString("D");
-                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count);
+                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count(i=>ArrayExclusions.IsActive(m,i.Id)));
                         node.Tag=new NodeTag{Kind=NodeKind.Part,Key=key};
                         node.ToolTipText=part.Material+" | "+part.UnitMassKg().ToString("0.###")+" кг/шт.";
                         if(key==previous)selected=node;
                         for(int i=0;i<instances.Count;i++)
                         {
                             var instKey=instances[i].Id.ToString("D");
-                            var child=node.Nodes.Add("Экземпляр "+(i+1));
+                            var child=node.Nodes.Add("Экземпляр "+(i+1)+(ArrayExclusions.IsActive(m,instances[i].Id)?"":" [исключён из массива]"));
                             child.Tag=new NodeTag{Kind=NodeKind.Instance,Key=instKey};
                             if(instKey==previous)selected=child;
                         }
@@ -410,7 +410,7 @@ namespace KotNode.AutoCAD
                     root.Expand();
                     if(selected!=null){selected.EnsureVisible();tree.SelectedNode=selected;}
                     var mass=m.Specification().Sum(r=>r.TotalMassKg).ToString("0.###");
-                    statusLabel.Text="Деталей: "+m.Instances.Count+" • Масса: "+mass+" кг"
+                    statusLabel.Text="Деталей: "+m.Instances.Count(i=>ArrayExclusions.IsActive(m,i.Id))+" • Масса: "+mass+" кг"
                         +(staleCount>0?" • Обновить видов: "+staleCount:"")
                         +(unmatchedCount>0?" • Неприм. правок: "+unmatchedCount:"");
                     statusLabel.ForeColor=staleCount>0||unmatchedCount>0?Color.DarkRed:SystemColors.ControlDarkDark;

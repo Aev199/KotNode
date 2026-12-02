@@ -1545,7 +1545,7 @@ namespace KotNode.AutoCAD
         public void Info()=>Run("NAINFO",(doc,tr)=>{
             var m=Need(doc,tr);AssemblyDrawing.Synchronize(doc.Database,tr,m);
             var rows=m.Specification();
-            doc.Editor.WriteMessage("\nМарка "+m.Code+" — "+m.Name+" | объектов: "+m.Instances.Count);
+            doc.Editor.WriteMessage("\nМарка "+m.Code+" — "+m.Name+" | объектов: "+m.Instances.Count(i=>ArrayExclusions.IsActive(m,i.Id)));
             foreach(var r in rows)doc.Editor.WriteMessage("\nПоз. "+r.Position+" "+r.Name+" "+r.Material+" | "+r.Count+" шт. × "+r.UnitMassKg.ToString("0.###")+" кг");
             doc.Editor.WriteMessage("\nИтого: "+rows.Sum(r=>r.TotalMassKg).ToString("0.###")+" кг");
         });

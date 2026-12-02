@@ -50,7 +50,7 @@ namespace KotNode.AutoCAD
             var raw=ComputeRawCurves(mark,data);
             return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,data.LineOverrides,data.Hidden,out _));
         }
-        static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
+        internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
             var result=new List<ViewAnchor>();
             foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.Add(dim.AnchorA);result.Add(dim.AnchorB);result.Add(dim.Vertex);}
@@ -58,6 +58,7 @@ namespace KotNode.AutoCAD
             foreach(var leader in d.Leaders??new List<ViewLeader>())result.Add(leader.Target);
             foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
+            result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
             return result;
         }
         internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data)

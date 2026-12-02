@@ -117,7 +117,7 @@ namespace KotNode.Core
         static List<Body> Bodies(AssemblyMark mark,RigidPlacement view)
         {
             mark.Validate();view.Validate();var result=new List<Body>();
-            foreach(var instance in mark.Instances)
+            foreach(var instance in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var p=mark.Parts.Single(x=>x.Id==instance.PartId);var place=instance.Placement;
                 var dirs=new[]{InFrame(place.AxisX,view,true),InFrame(place.AxisY,view,true),InFrame(place.AxisX.Cross(place.AxisY),view,true)};
@@ -338,7 +338,7 @@ namespace KotNode.Core
         {
             mark.Validate();view.Validate();
             bool aligned=true;
-            foreach(var instance in mark.Instances)
+            foreach(var instance in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var part=mark.Parts.Single(p=>p.Id==instance.PartId);
                 if(MemberEndCuts.HasCuts(part)||(part.Kind!=PartKind.Pipe&&part.Kind!=PartKind.RectangularPlate)){aligned=false;break;}

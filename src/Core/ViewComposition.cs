@@ -11,14 +11,15 @@ namespace KotNode.Core
         public static AssemblyMark Scene(AssemblyMark source,IList<Guid> includedPartIds)
         {
             source.Validate();
-            if(includedPartIds==null)return source;
+            if(includedPartIds==null&&ArrayExclusions.ExcludedIds(source).Count==0)return source;
+            includedPartIds=includedPartIds??source.Parts.Select(p=>p.Id).ToList();
             Guard.Require(includedPartIds.Count>0,"Выберите хотя бы одну деталь представления.");
             var ids=new HashSet<Guid>(includedPartIds);
             Guard.Require(ids.All(id=>source.Parts.Any(p=>p.Id==id)),"Деталь состава представления удалена. Измените состав в NAEDITVIEW.");
             var scene=new AssemblyMark {
                 Schema=source.Schema,Id=source.Id,Code=source.Code,Name=source.Name,
                 Parts=source.Parts.Where(p=>ids.Contains(p.Id)).Select(p=>Json.Copy(p)).ToList(),
-                Instances=source.Instances.Where(i=>ids.Contains(i.PartId)).Select(p=>Json.Copy(p)).ToList()
+                Instances=source.Instances.Where(i=>ids.Contains(i.PartId)&&ArrayExclusions.IsActive(source,i.Id)).Select(p=>Json.Copy(p)).ToList()
             };
             Guard.Require(scene.Instances.Count>0,"В выбранном составе нет экземпляров деталей.");
             scene.Validate();return scene;

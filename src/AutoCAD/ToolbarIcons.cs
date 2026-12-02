@@ -34,6 +34,8 @@ namespace KotNode.AutoCAD
             "NAPLATECORNER",
             "NABEAMNOTCH",
             "NAPARAMS",
+            "NAARRAYEXCLUDE",
+            "NAARRAYITEMS",
             "NASOLVE",
             "NAVIEW",
             "NASECTION",
@@ -163,6 +165,10 @@ namespace KotNode.AutoCAD
                         P(steel,1,1,15,1,15,4,10,4,10,12,12,12,12,15,1,15,1,12,6,12,6,4,1,4); R(amber,13,12,2,3); break;
                     case "NAPARAMS":
                         P(steel,1,12,4,12,4,5,2,5,2,3,4,3,5,0,9,0,9,2,7,2,6,3,10,3,10,5,6,5,6,12,4,15,1,15); P(amber,9,7,11,7,13,10,15,7,16,8,14,11,16,14,14,15,12,12,10,15,8,14,11,11); break;
+                    case "NAARRAYEXCLUDE":
+                        R(steel,1,2,3,12); R(steel,12,2,3,12); R(red,6,7,4,2); break;
+                    case "NAARRAYITEMS":
+                        R(steel,1,2,3,12); R(steel,12,2,3,12); R(green,6,7,4,2); R(green,7,5,2,6); break;
                     case "NASOLVE":
                         R(steel,1,1,9,3); R(steel,1,6,3,3); R(steel,6,6,4,3); R(steel,1,11,3,4); P(green,6,11,8,9,11,12,15,6,16,8,11,15); break;
                     case "NAVIEW":

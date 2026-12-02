@@ -277,6 +277,7 @@ namespace KotNode.AutoCAD
             if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 
+            if(ParametricViewDrawing.Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection))mark.Schema=Math.Max(mark.Schema,21);
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
             var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches,mark);

@@ -527,6 +527,35 @@ namespace KotNode.AutoCAD
                     }
                 });
 
+                // Native references keep their stable slot identities while excluded
+                // cells disappear from the visible model and quantities.
+                using(var exclusionDb=new Database(true,true))
+                WithDatabase(exclusionDb,_=>{
+                    exclusionDb.Insunits=UnitsValue.Millimeters;
+                    using(var tr=exclusionDb.TransactionManager.StartTransaction())
+                    {
+                        var mark=new AssemblyMark{Code="E2E-EXCL",Name="Исключения косынок"};
+                        var part=new PartDefinition{Name="Косынка",Position="1",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
+                            Plate=new RectangularPlateShape{Length=100,Width=80,Thickness=10}};
+                        var seed=mark.AddPart(part,new RigidPlacement{Origin=new Vector3(450,0,0)});
+                        var array=new PlacementRule{Kind=PlacementRuleKind.CircularArray,TargetInstanceId=seed.Id,ExprCount="8",ExprAngleDeg="45"};
+                        mark.PlacementRules.Add(array);ParametricEngine.Solve(mark);
+                        var refs=AssemblyDrawing.Synchronize(exclusionDb,tr,mark,true);AssemblyDrawing.Save(exclusionDb,tr,mark);
+                        var cells=ArrayAnchors.Cells(mark.PlacementRules.Single());var draft=KotNode.Core.Json.Copy(mark);
+                        ArrayExclusions.Set(draft,cells[0],true);ArrayExclusions.Set(draft,cells[4],true);
+                        ParametricCommands.ApplyParameterDraft(exclusionDb,tr,mark,draft,refs);
+                        Assert(!refs[cells[0]].Visible&&!refs[cells[4]].Visible&&refs.Values.Count(r=>r.Visible)==6,
+                            "Excluding two array cells hides exactly two native references",log);
+                        var saved=AssemblyDrawing.Load(exclusionDb,tr);
+                        Assert(saved.Specification().Single().Count==6,"Saved native array reports six active gussets",log);
+                        draft=KotNode.Core.Json.Copy(saved);ArrayExclusions.Set(draft,cells[0],false);
+                        ParametricCommands.ApplyParameterDraft(exclusionDb,tr,saved,draft,refs);
+                        Assert(refs[cells[0]].Visible&&saved.Specification().Single().Count==7,
+                            "Restoring the excluded seed reuses its native reference and quantity",log);
+                        tr.Commit();
+                    }
+                });
+
                 // The same commit path used by NAPARAMS must persist and rebuild a new contour binding.
                 using(var contourDb=new Database(true,true))
                 WithDatabase(contourDb,_=>{
