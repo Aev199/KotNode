@@ -14,6 +14,13 @@ namespace KotNode.Core
         public bool SectionOnly { get; set; }
         public ViewAnchor SectionAnchor { get; set; }
         public int SectionAlongSign { get; set; }=1;
+        public ViewAnchor SecondSectionAnchor { get; set; }
+        public int SecondSectionAlongSign { get; set; }=1;
+        public bool AllowCornerExtension { get; set; }
+        public ViewAnchor EndSectionAnchor { get; set; }
+        public bool TeeAutomaticT1 { get; set; }
+        public double TeeWidthMm { get; set; }
+        public double TeeProjectionMm { get; set; }
         public Guid BatchId { get; set; }
         public Guid GroupId { get; set; }
         public Guid InstanceId { get; set; }
@@ -45,11 +52,30 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            if(w.TeeAutomaticT1&&w.EndSectionAnchor==null)
+                throw new InvalidDataException("Для конструктивного Т1 необходимы три кромки.");
+            if(w.EndSectionAnchor!=null)
+            {
+                ViewAnnotations.ValidateAnchor(w.EndSectionAnchor);
+                if(!w.SectionOnly||w.SecondSectionAnchor==null||!w.AllowCornerExtension||w.EndSectionAnchor.Kind!=ViewAnchorKind.EdgePoint||
+                    w.EndSectionAnchor.InstanceId!=w.SecondSectionAnchor.InstanceId||w.EndSectionAnchor.SourceKey==w.SecondSectionAnchor.SourceKey||
+                    (!w.TeeAutomaticT1&&(!Guard.Finite(w.TeeWidthMm)||!Guard.Finite(w.TeeProjectionMm)||w.TeeProjectionMm<=0||w.TeeWidthMm<=w.TeeProjectionMm||w.TeeWidthMm>200)))
+                    throw new InvalidDataException("Неверные кромки или размеры профиля таврового шва (e > g > 0).");
+            }
+            if(w.AllowCornerExtension&&(!w.SectionOnly||w.SecondSectionAnchor==null))
+                throw new InvalidDataException("Продолжение кромок допустимо только для шва по двум кромкам.");
             if(w.SectionOnly)
             {
                 ViewAnnotations.ValidateAnchor(w.SectionAnchor);
                 if(w.SectionAnchor.Kind!=ViewAnchorKind.EdgePoint||w.SectionAnchor.InstanceId!=w.InstanceId||w.SectionAnchor.SourceKey!=w.SourceKey||Math.Abs(w.SectionAlongSign)!=1)
                     throw new InvalidDataException("Неверная привязка шва на сечении.");
+                if(w.SecondSectionAnchor!=null)
+                {
+                    ViewAnnotations.ValidateAnchor(w.SecondSectionAnchor);
+                    if(w.SecondSectionAnchor.Kind!=ViewAnchorKind.EdgePoint||Math.Abs(w.SecondSectionAlongSign)!=1||
+                        (w.InstanceId==w.SecondSectionAnchor.InstanceId&&w.SourceKey==w.SecondSectionAnchor.SourceKey))
+                        throw new InvalidDataException("Для углового шва нужны две разные кромки.");
+                }
             }
         }
         public static ViewWeldSide SideFromPoint(CurveChain chain,double x,double y)
@@ -134,7 +160,10 @@ namespace KotNode.Core
                 double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
                 double step=Math.Max(r*3.6,1e-3);
                 int count=Math.Max(1,Math.Min(500,(int)Math.Round(L/step)));
-                double off=sideSign*r*1.15;
+                // The normal projection of each 45-degree stroke is r/sqrt(2).
+                // Place its near endpoints directly on the selected straight edge;
+                // only the explicitly requested OffsetMm may introduce clearance.
+                double off=sideSign*r*0.7071067811865476;
                 for(int i=0;i<count;i++)
                 {
                     SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);

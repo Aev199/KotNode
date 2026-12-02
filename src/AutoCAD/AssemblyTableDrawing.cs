@@ -21,6 +21,7 @@ namespace KotNode.AutoCAD
         public sealed class TableTag
         {
             public Guid MarkId { get; set; }
+            public Guid SheetId { get; set; }
             public Guid ProjectId { get; set; }
             public string Kind { get; set; } // "spec" | "vrs" | "project_vrs"
             public string Scope { get; set; }
@@ -34,7 +35,7 @@ namespace KotNode.AutoCAD
             var tag=AssemblyDrawing.Read<TableTag>(dict,TableKey,tr);
             return tag!=null&&tag.SelfHandle==e.Handle.ToString()?tag:null;
         }
-        static void WriteTag(Entity e,Transaction tr,TableTag tag)
+        internal static void WriteTag(Entity e,Transaction tr,TableTag tag)
         {
             if(!e.IsWriteEnabled)e.UpgradeOpen();
             if(e.ExtensionDictionary.IsNull)e.CreateExtensionDictionary();
@@ -122,6 +123,23 @@ namespace KotNode.AutoCAD
             }
             return new Point3d(above.Position.X,bottom-7*(scale>0?scale:20),above.Position.Z);
         }
+        internal static TablePlan MarkSpecification(Database db,Transaction tr,AssemblyMark mark)
+        {
+            var nodes=AssemblyDrawing.LoadNodes(db,tr);nodes.Put(mark);SheetNumbering.Refresh(nodes);
+            var sheet=SheetNumbering.ForNode(nodes,mark.Id);
+            return sheet==null?AssemblyReporting.BuildMarkSpec(mark):SheetNumbering.Specification(nodes,sheet,mark.Id);
+        }
+        internal static void UpdateSheetTables(Database db,Transaction tr,DrawingNodes nodes)
+        {
+            var space=AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite);
+            foreach(ObjectId id in space)
+            {
+                if(id.IsErased)continue;var table=tr.GetObject(id,OpenMode.ForRead) as Table;var tag=ReadTag(table,tr);
+                if(tag?.Kind!="sheet_spec")continue;
+                var sheet=(nodes.Sheets??new List<DrawingSheet>()).SingleOrDefault(s=>s.Id==tag.SheetId);
+                if(sheet!=null)RenderTable(db,tr,space,table,table.Position,tag.AnnotationScale,SheetNumbering.Specification(nodes,sheet));
+            }
+        }
         internal static int UpdateMarkTables(Database db,Transaction tr,AssemblyMark mark)
         {
             int updated=0;
@@ -134,7 +152,7 @@ namespace KotNode.AutoCAD
                 if(tag==null||tag.MarkId!=mark.Id)continue;
                 if(tag.Kind=="spec")
                 {
-                    RenderTable(db,tr,space,t,t.Position,tag.AnnotationScale,AssemblyReporting.BuildMarkSpec(mark));
+                    RenderTable(db,tr,space,t,t.Position,tag.AnnotationScale,MarkSpecification(db,tr,mark));
                     updated++;
                 }
                 else if(tag.Kind=="vrs")
@@ -190,7 +208,7 @@ namespace KotNode.AutoCAD
                     if(m==null)throw new InvalidOperationException("Создайте марку командой NANEW.");
                     AssemblyDrawing.Synchronize(doc.Database,tr,m);
                     var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
-                    var plan=kind=="spec"?AssemblyReporting.BuildMarkSpec(m):AssemblyReporting.BuildMarkVrs(m);
+                    var plan=kind=="spec"?MarkSpecification(doc.Database,tr,m):AssemblyReporting.BuildMarkVrs(m);
                     var t=RenderTable(doc.Database,tr,space,null,new Point3d(at.X,at.Y,0),scale,plan);
                     WriteTag(t,tr,new TableTag{MarkId=m.Id,Kind=kind,AnnotationScale=scale});
                     tr.Commit();
@@ -244,18 +262,19 @@ namespace KotNode.AutoCAD
             if(doc==null)return;
             try
             {
-                AssemblyMark m;
+                AssemblyMark m;TablePlan spec;
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     m=AssemblyDrawing.Load(doc.Database,tr);
                     if(m==null)throw new InvalidOperationException("В текущем DWG нет марки.");
                     AssemblyDrawing.Synchronize(doc.Database,tr,m);
+                    spec=MarkSpecification(doc.Database,tr,m);
                     tr.Commit();
                 }
                 using(var dlg=new System.Windows.Forms.SaveFileDialog{Filter="CSV (*.csv)|*.csv",FileName=m.Code+"-spec-vrs.csv",OverwritePrompt=true})
                 {
                     if(dlg.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
-                    var content=AssemblyReporting.ToCsv(AssemblyReporting.BuildMarkSpec(m))+"\r\n"+AssemblyReporting.ToCsv(AssemblyReporting.BuildMarkVrs(m));
+                    var content=AssemblyReporting.ToCsv(spec)+"\r\n"+AssemblyReporting.ToCsv(AssemblyReporting.BuildMarkVrs(m));
                     File.WriteAllText(dlg.FileName,content,new UTF8Encoding(true));
                     doc.Editor.WriteMessage("\nСпецификация и ВРС выгружены: "+dlg.FileName);
                 }

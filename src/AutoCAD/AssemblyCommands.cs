@@ -366,13 +366,33 @@ namespace KotNode.AutoCAD
         });
         // Source directions are independent of the insertion plane (always WCS XY).
         internal static RigidPlacement ViewFrame(Document doc,AssemblyMark mark,bool section)
+            =>ViewFrame(doc,mark,section,null,null);
+        internal static RigidPlacement ViewFrame(Document doc,AssemblyMark mark,bool section,Dictionary<Guid,BlockReference> refs,AssemblyViews.ViewData data)
         {
             var ed=doc.Editor;
-            var options=new PromptKeywordOptions("\nПлоскость представления [Top/Bottom/Front/Back/Right/Left/UCS/ThreePoints] <Top>: ");
-            foreach(var keyword in new[]{"Top","Bottom","Front","Back","Right","Left","UCS","ThreePoints"})options.Keywords.Add(keyword);
+            var options=new PromptKeywordOptions("\nПлоскость представления [Top/Bottom/Front/Back/Right/Left/UCS/ThreePoints/Part] <Top>: ");
+            foreach(var keyword in new[]{"Top","Bottom","Front","Back","Right","Left","UCS","ThreePoints","Part"})options.Keywords.Add(keyword);
             options.Keywords.Default="Top";options.AllowNone=true;
             var answer=ed.GetKeywords(options);
             if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return null;
+            if(answer.StringResult=="Part")
+            {
+                if(refs==null||data==null)throw new InvalidOperationException("Выбор по детали доступен при создании и редактировании вида.");
+                var id=Select(doc,refs);if(!id.HasValue)return null;
+                var instance=mark.Instances.Single(i=>i.Id==id.Value);
+                var part=mark.Parts.Single(p=>p.Id==instance.PartId);
+                double initial=part.Kind==PartKind.Pipe?part.Pipe.Length/2:0;
+                var distance=ed.GetDouble(new PromptDoubleOptions("\nСмещение плоскости по локальной Z (для трубы — вдоль оси), мм: ")
+                    {AllowNone=true,DefaultValue=initial,UseDefaultValue=true});
+                if(distance.Status!=PromptStatus.OK&&distance.Status!=PromptStatus.None)return null;
+                var side=new PromptKeywordOptions("\nСторона наблюдения [Normal/Reverse] <Normal>: "){AllowNone=true};
+                side.Keywords.Add("Normal");side.Keywords.Add("Reverse");side.Keywords.Default="Normal";
+                var choice=ed.GetKeywords(side);
+                if(choice.Status!=PromptStatus.OK&&choice.Status!=PromptStatus.None)return null;
+                data.FrameAnchorId=id;
+                data.RelativeFrame=ViewComposition.LocalPlane(distance.Status==PromptStatus.None?initial:distance.Value,choice.StringResult=="Reverse");
+                return data.RelativeFrame.InParent(instance.Placement);
+            }
             if(answer.StringResult=="ThreePoints")
             {
                 var points=new List<Vector3>();
@@ -418,12 +438,30 @@ namespace KotNode.AutoCAD
             var frame=new RigidPlacement {Origin=origin,AxisX=new Vector3(x.X,x.Y,x.Z),AxisY=new Vector3(y.X,y.Y,y.Z)};
             frame.Validate();return frame;
         }
+        static bool ChooseViewParts(AssemblyMark mark,AssemblyViews.ViewData data)
+        {
+            using(var form=new Fields("Состав представления"))
+            {
+                form.Check("Все детали (включая добавленные впоследствии)","all",data.IncludedPartIds==null);
+                foreach(var part in mark.Parts)
+                    form.Check(part.Position+" — "+part.Name,part.Id.ToString(),data.IncludedPartIds==null||data.IncludedPartIds.Contains(part.Id));
+                Action enabled=()=>{foreach(var part in mark.Parts)form.EnabledField(part.Id.ToString(),!form.Checked("all"));};
+                form.Changed("all",enabled);enabled();
+                form.ValidateFields=()=>{if(!form.Checked("all")&&!mark.Parts.Any(p=>form.Checked(p.Id.ToString())))
+                    throw new InvalidOperationException("Выберите хотя бы одну деталь.");};
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
+                data.IncludedPartIds=form.Checked("all")?null:mark.Parts.Where(p=>form.Checked(p.Id.ToString())).Select(p=>p.Id).ToList();
+                return true;
+            }
+        }
         static void AddView(Document doc,Transaction tr,bool section,bool fullCut=false,bool parametric=false)
         {
             var m=Need(doc,tr);var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
             if(refs.Count==0)throw new InvalidOperationException("В марке нет деталей.");
             if(!parametric&&(!section||fullCut))NativeHlr.Require();
-            var frame=ViewFrame(doc,m,section);if(frame==null)return;
+            var data=new AssemblyViews.ViewData();
+            var frame=ViewFrame(doc,m,section,refs,data);if(frame==null)return;
+            if(!ChooseViewParts(m,data))return;
             var name=Text(doc.Editor,fullCut?"Название разреза (например, 1-1): ":section?"Название сечения (например, 1-1): ":"Название вида (например, Вид А): ");
             if(name==null)return;
             if(string.IsNullOrWhiteSpace(name))throw new InvalidOperationException("Укажите название представления.");
@@ -454,7 +492,9 @@ namespace KotNode.AutoCAD
             if(p.Status!=PromptStatus.OK)return;
             var location=p.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
             Diagnostics.Step(parametric?"Проекция из параметров деталей":section?"Построение точного сечения":"Проекция тел AutoCAD");
-            AssemblyViews.Create(doc.Database,tr,m,refs,new AssemblyViews.ViewData{Name=name,Frame=frame,IsSection=section,FullCut=fullCut,Hidden=hidden,NoHatch=noHatch,AnnotationScale=annotationScale,ParametricPrototype=parametric},location);
+            data.Name=name;data.Frame=frame;data.IsSection=section;data.FullCut=fullCut;
+            data.Hidden=hidden;data.NoHatch=noHatch;data.AnnotationScale=annotationScale;data.ParametricPrototype=parametric;
+            AssemblyViews.Create(doc.Database,tr,m,refs,data,location);
             AssemblyDrawing.Save(doc.Database,tr,m);
             doc.Editor.WriteMessage("\nПредставление создано. Геометрия 1:1; масштаб печати задаётся на листе.");
         }
@@ -556,6 +596,7 @@ namespace KotNode.AutoCAD
                 form.Number("Масштаб оформления 1:","scale",data.AnnotationScale>0?data.AnnotationScale:20);
                 if(data.IsSection)form.Check("Штриховать сечение","hatch",!data.NoHatch);
                 if(!data.IsSection||data.FullCut)form.Check("Невидимые линии","hidden",data.Hidden);
+                form.Check("Изменить состав деталей","parts",false);
                 form.Check("Задать плоскость заново","plane",false);
                 form.Check("Привязать плоскость к выбранной детали (заново)","anchor",false);
                 form.Check("Снять привязку к детали","detach",false);
@@ -571,13 +612,15 @@ namespace KotNode.AutoCAD
                 if(!data.IsSection||data.FullCut)data.Hidden=form.Checked("hidden");
                 if(form.Checked("plane")&&((data.LineOverrides?.Count??0)>0||(data.Welds?.Count??0)>0))
                     throw new InvalidOperationException("Сначала снимите корректировки линий (NALINERESET) и швов (NAWELDRESET), затем изменяйте плоскость.");
+                if(form.Checked("parts")&&!ChooseViewParts(m,data))return;
                 if(form.Checked("plane")||form.Checked("anchor")||form.Checked("detach"))
                 {
                     var oldAnchor=m.Instances.SingleOrDefault(i=>data.FrameAnchorId.HasValue&&i.Id==data.FrameAnchorId.Value);
                     var frame=oldAnchor!=null?AssemblyViews.ResolveFrame(m,data):data.Frame;
                     if(form.Checked("plane"))
                     {
-                        frame=ViewFrame(doc,m,data.IsSection);if(frame==null)return;
+                        frame=ViewFrame(doc,m,data.IsSection,refs,data);if(frame==null)return;
+                        oldAnchor=m.Instances.SingleOrDefault(i=>data.FrameAnchorId.HasValue&&i.Id==data.FrameAnchorId.Value);
                     }
                     if(form.Checked("detach")) {data.FrameAnchorId=null;data.RelativeFrame=null;}
                     else if(form.Checked("anchor"))
@@ -1286,7 +1329,7 @@ namespace KotNode.AutoCAD
         static void NativeEnded(object sender,CommandEventArgs args)
         {
             var doc=sender as Document;
-            if(doc==null || doc!=AcApp.DocumentManager.MdiActiveDocument || palette==null || !palette.Visible)return;
+            if(doc==null || doc!=AcApp.DocumentManager.MdiActiveDocument || palette==null)return;
             string name=(args.GlobalCommandName??"").ToUpperInvariant();
             if(name=="ERASE"||name=="U"||name=="UNDO"||name=="REDO"||name=="OOPS"||name=="MOVE"||name=="ROTATE"||name=="ROTATE3D"||name=="EXPLODE")
                 RefreshTree(doc);
@@ -1362,13 +1405,20 @@ namespace KotNode.AutoCAD
             AssemblyDrawing.AddAuxiliary(doc.Database,tr,m,selected.Value.GetObjectIds());
             doc.Editor.WriteMessage("\nВспомогательная графика добавлена в состав марки без учёта массы.");
         });
+        [CommandMethod("NAPANELS",CommandFlags.Modal)]
+        public void OpenToolPanels(){ToolPanels.ShowManager();}
+        [CommandMethod("NAHIDEPANELS",CommandFlags.Modal)]
+        public void HideToolPanels(){ToolPanels.Hide();}
+        [CommandMethod("NACATALOG",CommandFlags.Modal)]
+        public void OpenToolCatalog(){ToolPanels.ShowCatalog();}
         [CommandMethod("NACONSTRUCTOR",CommandFlags.Modal)]
-        public void Open()
+        public void Open(){EnsureConstructor();palette.Visible=true;}
+        static void EnsureConstructor()
         {
             if(palette==null)
             {
                 constructorPanel=new ConstructorPanel();
-                palette=new PaletteSet("Узлы — конструктор",new Guid("e51c3c38-b277-4753-9b27-03ed12d5c50f")){Size=new Size(440,760),MinimumSize=new Size(360,620),KeepFocus=false,Style=PaletteSetStyles.ShowCloseButton|PaletteSetStyles.ShowAutoHideButton};
+                palette=new PaletteSet("Узлы — конструктор",new Guid("e51c3c38-b277-4753-9b27-03ed12d5c50f")){Size=new Size(440,760),MinimumSize=new Size(320,340),KeepFocus=false,Style=PaletteSetStyles.ShowCloseButton|PaletteSetStyles.ShowAutoHideButton};
                 palette.Add("Конструктор",constructorPanel);
                 AcApp.DocumentManager.DocumentActivated+=(s,e)=>{
                     constructorPanel?.ClearTree("Нажмите «Обновить» для текущего DWG.");
@@ -1376,7 +1426,6 @@ namespace KotNode.AutoCAD
                 };
             }
             var doc=AcApp.DocumentManager.MdiActiveDocument;Watch(doc);if(doc!=null)RefreshTree(doc);
-            palette.Visible=true;
         }
         [CommandMethod("NANEW",CommandFlags.Modal)]
         public void NewMark()=>Run("NANEW",(doc,tr)=>{

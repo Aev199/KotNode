@@ -68,6 +68,10 @@ class Program
   BeamFlangeNotchTests.Run();
   DrawingNodesTests.Run();
   WeldLinkingTests.Run();
+  PlacementArrayTests.Run();
+  ViewCompositionTests.Run();
+  AnnotationRegressionTests.Run();
+  SheetAndRoleTests.Run();
   ParametricProjectionTests.Run();
   SectionHatchBoundaryTests.Run();
   TableMergeTests.Run();

@@ -59,11 +59,12 @@ namespace KotNode.AutoCAD
         internal static AssemblyMark Load(Database db,Transaction tr)=>LoadNodes(db,tr).Active();
         internal static void SaveNodes(Database db,Transaction tr,DrawingNodes nodes)
         {
-            nodes.Validate();var root=Root(db,tr);
+            nodes.Schema=2;SheetNumbering.Refresh(nodes);nodes.Validate();var root=Root(db,tr);
             Write(root,NodesKey,nodes,tr);
+            AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
             // Old readers must reject this DWG, not treat it as empty or overwrite
             // an arbitrary node. Current readers always consult NodesKey first.
-            Write(root,MarkKey,new AssemblyMark{Schema=5,Code="MULTI",Name="Несколько узлов — требуется KotNode 0.3.0 или новее"},tr);
+            Write(root,MarkKey,new AssemblyMark{Schema=5,Code="MULTI",Name="Узлы и листы — требуется Knot 0.3.15 или новее"},tr);
         }
         internal static void Save(Database db,Transaction tr,AssemblyMark mark)
         {
