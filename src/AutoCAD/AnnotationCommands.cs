@@ -90,7 +90,7 @@ namespace KotNode.AutoCAD
                 var local=world.TransformBy(v.ToLocal);
                 var candidates=circlesOnly?v.RawCurves.Where(ViewLineOverrides.HasSource)
                     .GroupBy(c=>new{c.InstanceId,c.SourceKey}).Select(g=>new CurveChain{InstanceId=g.Key.InstanceId,SourceKey=g.Key.SourceKey,Segments=g.ToList()}).ToList():v.Chains;
-                var s=ViewAnnotations.SnapAnchor(candidates,local.X,local.Y,tol,preferCenter,circlesOnly);
+                var s=ViewAnnotations.SnapAnchor(candidates,local.X,local.Y,tol,preferCenter,circlesOnly,true);
                 if(s!=null&&(bestSnap==null||s.Distance<bestSnap.Distance)){bestSnap=s;bestView=v;}
             }
             if(bestSnap==null){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}

@@ -103,6 +103,8 @@ namespace KotNode.Core
             Validate(mark);int count=0;
             foreach(var link in mark.EndPlaneLinks??new List<EndPlaneLink>())
             {
+                if(!ArrayExclusions.IsActive(mark,link.MemberInstanceId))continue;
+                Guard.Require(ArrayExclusions.IsActive(mark,link.PlateInstanceId),"Опора связи торца исключена из массива.");
                 var member=mark.Instances.Single(i=>i.Id==link.MemberInstanceId);
                 var plate=mark.Instances.Single(i=>i.Id==link.PlateInstanceId);
                 var part=mark.Parts.Single(p=>p.Id==member.PartId);

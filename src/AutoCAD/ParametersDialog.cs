@@ -910,12 +910,14 @@ namespace KotNode.AutoCAD
 				f.TextField("Дополнительный угол Z (старые правила)", "angle", candidate.ExprAngleDeg);
 				f.TextField("Количество / столбцов X (включая исходный)", "cnt", candidate.ExprCount);
 				f.TextField("Рядов Y (прямоугольная сетка)", "ny", candidate.ExprCountY);
+                f.TextField("Исключения с 1: места 1;5 или сетка 1:1;3:2", "excluded", ArrayExclusions.Format(candidate));
 				Action action = delegate
 				{
 					bool flag = f.Get("kind") == "RectangularArray";
 					bool flag2 = flag || f.Get("kind") == "LinearArray" || f.Get("kind") == "CircularArray";
 					f.EnabledField("ny", flag);
 					f.EnabledField("cnt", flag2);
+                    f.EnabledField("excluded", flag2);
 					f.EnabledField("z", !flag);
 					f.EnabledField("rx", !flag2);
 					f.EnabledField("ry", !flag2);
@@ -942,6 +944,7 @@ namespace KotNode.AutoCAD
 					candidate.ExprAngleDeg = f.Get("angle").Trim();
 					candidate.ExprCount = f.Get("cnt").Trim();
 					candidate.ExprCountY = f.Get("ny").Trim();
+                    candidate.ExcludedCells=PlacementArrays.IsArray(candidate.Kind)?ArrayExclusions.Parse(f.Get("excluded"),candidate.Kind==PlacementRuleKind.RectangularArray):new List<ArrayCell>();
 					if (old != null && old.Kind == PlacementRuleKind.RectangularArray && candidate.Kind != old.Kind)
 					{
 						candidate.GridColumns = 0;

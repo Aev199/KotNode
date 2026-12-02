@@ -24,14 +24,14 @@ namespace KotNode.AutoCAD
         static readonly Definition[] Definitions={
             new Definition("Узлы","45810f50-b2b6-49b6-b621-ef3023f5d401","Узлы DWG","NACONSTRUCTOR NANEW NAFAMILY NAACTIVEPICK NAFAMILYSAVE NANODERENAME NAMOVENODE NANODESELECT"),
             new Definition("Детали","45810f50-b2b6-49b6-b621-ef3023f5d402","Детали","NAPIPE NAPLATE NAPOLYPLATE NACURVED NABEAM NAREBAR NAEDIT NACOPY NAARRAY NADETACH NADELETE NATRIM NAPLATECORNER NABEAMNOTCH"),
-            new Definition("Параметры","45810f50-b2b6-49b6-b621-ef3023f5d403","Параметры","NAPARAMS NASOLVE"),
+            new Definition("Параметры","45810f50-b2b6-49b6-b621-ef3023f5d403","Параметры","NAPARAMS NAARRAYEXCLUDE NAARRAYITEMS NASOLVE"),
             new Definition("Виды","45810f50-b2b6-49b6-b621-ef3023f5d404","Виды","NAVIEW NASECTION NACROSS NAEDITVIEW NAUPDATEVIEW NAUPDATEVIEWS NALINEEDIT NALINEFIX NAWELD NAWELDEDIT NAWELDSECTION NAWELDDELETE NAWELDGROUP NAWELDGROUPDELETE NALINERESET NAWELDRESET"),
             new Definition("Оформление","45810f50-b2b6-49b6-b621-ef3023f5d405","Оформление","NADIM NAANGDIM NABREAK NAPOS NAWELDLEADER NAAXIS NASECTIONMARK NAANNOEDIT NAANNOLINKS NAANNODELETE NAANNORESET"),
             new Definition("Листы и ведомости","45810f50-b2b6-49b6-b621-ef3023f5d406","Листы|Ведомости","NASHEET NASHEETSPEC NASHEETRENUMBER NASPEC NAVRS NAUPDATETABLES NAEXPORTCSV"),
             new Definition("Проект","45810f50-b2b6-49b6-b621-ef3023f5d407","Проект","NPROJECT2 NAPROJIMPORT NAPROJVRS NAPROJUPDATE")
         };
         static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Knot","AutoCAD2021","Cui");
-        static string CuiPath=>Path.Combine(Root,"Knot-tools-v4.cuix");
+        static string CuiPath=>Path.Combine(Root,"Knot-tools-v5.cuix");
         static Assembly CuiAssembly()
         {
             var loaded=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name.Equals("AcCui",StringComparison.OrdinalIgnoreCase));

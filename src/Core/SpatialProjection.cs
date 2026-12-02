@@ -635,7 +635,7 @@ namespace KotNode.Core
         {
             mark.Validate();frame.Validate();
             var faces=new List<Face>();var candidates=new List<Segment>();var result=new ParametricProjection.Result();
-            foreach(var i in mark.Instances)
+            foreach(var i in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var p=mark.Parts.Single(x=>x.Id==i.PartId);
                 if(p.Kind==PartKind.Rebar)

@@ -60,6 +60,7 @@ namespace KotNode.Core
         // Previous grid width preserves surviving cell identities when resized.
         public int GridColumns { get; set; }
         public List<Guid> GeneratedInstanceIds { get; set; }=new List<Guid>();
+        public List<ArrayCell> ExcludedCells { get; set; }=new List<ArrayCell>();
     }
     public sealed class SolveReport
     {
@@ -595,6 +596,7 @@ namespace KotNode.Core
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
             if(RebarPathFormulas.HasBindings(draft))draft.Schema=Math.Max(draft.Schema,13);
             if(draft.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))draft.Schema=Math.Max(draft.Schema,14);
+            if(draft.PlacementRules.Any(r=>(r.ExcludedCells?.Count??0)>0))draft.Schema=Math.Max(draft.Schema,21);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

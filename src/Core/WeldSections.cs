@@ -21,7 +21,7 @@ namespace KotNode.Core
         }
         static bool PipeContact(AssemblyMark mark,Vector3 world)
         {
-            foreach(var inst in mark.Instances)
+            foreach(var inst in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var part=mark.Parts.FirstOrDefault(p=>p.Id==inst.PartId);
                 if(part?.Kind!=PartKind.Pipe)continue;
@@ -225,7 +225,7 @@ namespace KotNode.Core
             foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
             {
                 if(w.SectionOnly||w.ShowInSections==false||!TryEdge(w.SourceKey,out var edge))continue;
-                var inst=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId);
+                var inst=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId&&ArrayExclusions.IsActive(mark,i.Id));
                 var part=inst==null?null:mark.Parts.FirstOrDefault(p=>p.Id==inst.PartId);
                 if(part?.Kind!=PartKind.CurvedPlate)continue;
                 ViewWelds.Validate(w);

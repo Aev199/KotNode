@@ -46,7 +46,7 @@ namespace KotNode.Core
             =>(drawing.Sheets??new List<DrawingSheet>()).SingleOrDefault(s=>s.NodeIds.Contains(nodeId));
         static IEnumerable<PartDefinition> Parts(DrawingNodes drawing,DrawingSheet sheet)
             =>sheet.NodeIds.Select(id=>drawing.Nodes.Single(n=>n.Id==id)).SelectMany(n=>n.Parts
-                .Where(p=>p.IncludeInSpec&&n.Instances.Any(i=>i.PartId==p.Id)));
+                .Where(p=>p.IncludeInSpec&&n.Instances.Any(i=>i.PartId==p.Id&&ArrayExclusions.IsActive(n,i.Id))));
         public static void Refresh(DrawingNodes drawing)
         {
             Validate(drawing);
@@ -69,7 +69,7 @@ namespace KotNode.Core
         {
             Refresh(drawing);var sheet=ForNode(drawing,node.Id);var result=new Dictionary<Guid,string>();
             if(sheet==null)return result;
-            foreach(var part in node.Parts.Where(p=>p.IncludeInSpec&&node.Instances.Any(i=>i.PartId==p.Id)))
+            foreach(var part in node.Parts.Where(p=>p.IncludeInSpec&&node.Instances.Any(i=>i.PartId==p.Id&&ArrayExclusions.IsActive(node,i.Id))))
                 result.Add(part.Id,sheet.Positions.Single(p=>p.Key==PartIdentity.Key(part)).Number.ToString(CultureInfo.InvariantCulture));
             return result;
         }
@@ -79,7 +79,7 @@ namespace KotNode.Core
             foreach(var node in drawing.Nodes.Where(n=>sheet.NodeIds.Contains(n.Id)&&(!onlyNode.HasValue||n.Id==onlyNode.Value)))
                 foreach(var part in node.Parts.Where(p=>p.IncludeInSpec))
                 {
-                    int count=node.Instances.Count(i=>i.PartId==part.Id);if(count==0)continue;
+                    int count=node.Instances.Count(i=>i.PartId==part.Id&&ArrayExclusions.IsActive(node,i.Id));if(count==0)continue;
                     int number=sheet.Positions.Single(p=>p.Key==PartIdentity.Key(part)).Number;
                     if(!rows.TryGetValue(number,out var row))rows.Add(number,row=new SheetSpecItem{Number=number,Part=part});
                     row.Count+=count;if(!row.Nodes.Contains(node.Code))row.Nodes.Add(node.Code);
