@@ -41,6 +41,16 @@ static class LeaderAndSnapTests
         Check(ribChoices.Count(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.InstanceId==a)==2,"both edges of one thin rib remain selectable");
         Check(ribChoices.Count(c=>c.Anchor.Kind==ViewAnchorKind.EdgeIntersection)==2,"both rib-to-plate intersections remain selectable");
         Check(ribChoices.Any(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.InstanceId==b),"plate edge is a separate option");
+        var center=ribChoices.Single(c=>c.Anchor.Kind==ViewAnchorKind.EdgeMidline);
+        Check(Math.Abs(center.Point.X-50)<1e-8&&Math.Abs(center.Point.Y)<1e-8,"rib end centre is selectable as a separate virtual anchor");
+        ViewAnnotations.ValidateAnchor(center.Anchor);
+        var restored=Json.Copy(center.Anchor);
+        var resized=thinRib.Select(c=>Json.Copy(c)).ToArray();
+        resized[0].X0=resized[0].X1=46;resized[1].X0=resized[1].X1=64;
+        Check(Math.Abs(ViewAnnotations.ResolveAnchor(restored,resized,null,20,out _).X-55)<1e-8,"centre follows asymmetric thickness and displacement changes after roundtrip");
+        Check(ViewAnnotations.ResolveAnchor(restored,resized.Where(c=>c.SourceKey!="right"),null,20,out _)==null,"missing second edge never silently rebinds to another object");
+        var mid=ViewAnnotations.SnapCandidates(ViewLineOverrides.Chain(thinRib),50,-40,6,false,false,true).Single(c=>c.Anchor.Kind==ViewAnchorKind.EdgeMidline);
+        Check(Math.Abs(mid.Point.X-50)<1e-8&&Math.Abs(mid.Point.Y+40)<1e-8,"centre is available along the rib not only at its end");
         var pickRight=ribChoices.Single(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.SourceKey=="right");
         thinRib[1].X0=thinRib[1].X1=70;
         Check(Math.Abs(ViewAnnotations.ResolveAnchor(pickRight.Anchor,thinRib,null,20,out _).X-70)<1e-6,"chosen right rib edge remains associative after movement");

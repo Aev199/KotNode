@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace KotNode.Core
 {
-    public enum ViewAnchorKind { EdgePoint=0, CurveCenter=1, PartExtremum=2, WeldMidpoint=3, EdgeIntersection=4 }
+    public enum ViewAnchorKind { EdgePoint=0, CurveCenter=1, PartExtremum=2, WeldMidpoint=3, EdgeIntersection=4, EdgeMidline=5 }
     public sealed class ViewAnchor
     {
         public ViewAnchorKind Kind { get; set; }
@@ -123,12 +123,14 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждён якорь оформления.");
             if(a.ArrayRuleId!=Guid.Empty&&(!Enum.IsDefined(typeof(ArrayAnchorRole),a.ColumnRole)||!Enum.IsDefined(typeof(ArrayAnchorRole),a.RowRole)||a.Column<0||a.Row<0))
                 throw new InvalidDataException("Неверная роль элемента массива.");
-            if(a.Kind==ViewAnchorKind.EdgeIntersection)
+            if(a.Kind==ViewAnchorKind.EdgeIntersection||a.Kind==ViewAnchorKind.EdgeMidline)
             {
                 if(a.Secondary==null||a.Secondary.Kind!=ViewAnchorKind.EdgePoint)throw new InvalidDataException("Неверная вторая кромка пересечения.");
                 ValidateAnchor(a.Secondary);
+                if(a.Kind==ViewAnchorKind.EdgeMidline&&(a.InstanceId!=a.Secondary.InstanceId||a.SourceKey==a.Secondary.SourceKey||a.Secondary.ArrayRuleId!=Guid.Empty))
+                    throw new InvalidDataException("Ось детали требует двух различных кромок одного экземпляра.");
             }
-            if(a.Kind==ViewAnchorKind.EdgePoint||a.Kind==ViewAnchorKind.CurveCenter||a.Kind==ViewAnchorKind.EdgeIntersection)
+            if(a.Kind==ViewAnchorKind.EdgePoint||a.Kind==ViewAnchorKind.CurveCenter||a.Kind==ViewAnchorKind.EdgeIntersection||a.Kind==ViewAnchorKind.EdgeMidline)
             {
                 if(a.InstanceId==Guid.Empty||string.IsNullOrWhiteSpace(a.SourceKey)||!Guard.Finite(a.Param)||a.Param<-E||a.Param>1+E)
                     throw new InvalidDataException("Неверная ссылка якоря на кромку.");
@@ -212,6 +214,7 @@ namespace KotNode.Core
             if(anchor==null)return null;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             if(anchor.Kind==ViewAnchorKind.EdgeIntersection)return ViewIntersections.Resolve(anchor,curves,mark);
+            if(anchor.Kind==ViewAnchorKind.EdgeMidline)return ViewMidlineAnchors.Resolve(anchor,curves,mark);
             if(anchor.Kind==ViewAnchorKind.EdgePoint)
             {
                 var matched=curves.Where(c=>ViewLineOverrides.HasSource(c)&&c.InstanceId==anchor.InstanceId&&string.Equals(c.SourceKey,anchor.SourceKey,StringComparison.Ordinal)).ToList();
@@ -275,7 +278,11 @@ namespace KotNode.Core
                 if(snap!=null)result.Add(snap);
             }
             if(preferIntersection&&!preferCenter&&!circlesOnly)
-                result.AddRange(ViewIntersections.SnapCandidates(chains.SelectMany(c=>c.Segments),x,y,tolerance));
+            {
+                var segments=chains.SelectMany(c=>c.Segments).ToList();
+                result.AddRange(ViewIntersections.SnapCandidates(segments,x,y,tolerance));
+                result.AddRange(ViewMidlineAnchors.SnapCandidates(segments,x,y,tolerance));
+            }
             return result.OrderBy(s=>s.Distance).ThenBy(s=>s.Anchor.InstanceId).ToList();
         }
         public static AnchorSnap SnapAnchor(IList<CurveChain> chains,double x,double y,double tolerance,bool preferCenter=false,bool circlesOnly=false,bool preferIntersection=false)

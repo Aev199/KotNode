@@ -105,7 +105,7 @@ namespace KotNode.AutoCAD
                     var v=hits[i].Item1;var anchor=hits[i].Item2.Anchor;
                     string name=SnapObjectLabel(v,anchor.InstanceId);
                     string edge=SnapEdgeLabel(v,anchor);
-                    if(anchor.Kind==ViewAnchorKind.EdgeIntersection)
+                    if(anchor.Kind==ViewAnchorKind.EdgeIntersection||anchor.Kind==ViewAnchorKind.EdgeMidline)
                     {
                         if(anchor.Secondary.InstanceId!=anchor.InstanceId)name+=" + "+SnapObjectLabel(v,anchor.Secondary.InstanceId);
                         edge+=" + "+SnapEdgeLabel(v,anchor.Secondary);
