@@ -64,6 +64,27 @@ namespace KotNode.AutoCAD
                 var db=doc.Database;
                 db.Insunits=UnitsValue.Millimeters;
 
+                // Regression 0.3.30: selecting MTextContent does not create native
+                // text. Styling a fresh leader must never read the null pointer.
+                using(var leaderDb=new Database(true,true))
+                WithDatabase(leaderDb,_=>{
+                    using(var tr=leaderDb.TransactionManager.StartTransaction())
+                    {
+                        CadPalette.Ensure(leaderDb,tr);
+                        var leader=new MLeader();leader.SetDatabaseDefaults(leaderDb);
+                        leader.ContentType=ContentType.MTextContent;
+                        AssemblyDrawing.ModelSpace(leaderDb,tr,OpenMode.ForWrite).AppendEntity(leader);tr.AddNewlyCreatedDBObject(leader,true);
+                        CadPalette.Leader(leader);
+                        using(var content=new MText{Contents="palette regression",ColorIndex=0})leader.MText=content;
+                        var arrow=leader.ArrowSymbolId;
+                        CadPalette.Leader(leader);
+                        using(var content=leader.MText)
+                            Assert(content.Contents=="palette regression"&&leader.ArrowSymbolId==arrow&&leader.ColorIndex==256,
+                                "Styling an empty native MLeader is safe and preserves assigned text and arrow",log);
+                        tr.Commit();
+                    }
+                });
+
                 // --- TEST 1: All 6 ACIS Solid3d part types + Views + Hatch + Line Overrides + Welds + Annotations + Tables ---
                 using(var scratch=new Database(true,true))
                 WithDatabase(scratch,_=>{

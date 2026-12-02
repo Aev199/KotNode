@@ -115,8 +115,9 @@ namespace KotNode.AutoCAD
         internal static void Leader(MLeader leader)
         {
             leader.Layer=Leaders;leader.ColorIndex=256;leader.TextColor=ByLayer;
-            using(var text=leader.MText)
-                if(text!=null){text.ColorIndex=0;leader.MText=text;}
+            // MLeader may have MTextContent selected while its native MText
+            // pointer is still null. Reading MText here throws before the caller
+            // assigns the newly generated content. Appearance never reads it.
         }
         internal static void Table(Table table)
         {
