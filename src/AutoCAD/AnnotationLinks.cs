@@ -70,6 +70,11 @@ namespace KotNode.AutoCAD
                 add(item.Id,"Обрыв, начало",item.A,a=>item.A=a,()=>data.Breaks.Remove(item));
                 add(item.Id,"Обрыв, конец",item.B,a=>item.B=a,()=>data.Breaks.Remove(item));
             }
+            foreach(var weld in data.Welds??new List<ViewWeldOverlay>())
+            {
+                if(weld.StartBoundary!=null)add(weld.Id,"Шов, ограничивающая кромка начала",weld.StartBoundary.Edge,a=>weld.StartBoundary.Edge=a,()=>data.Welds.Remove(weld));
+                if(weld.EndBoundary!=null)add(weld.Id,"Шов, ограничивающая кромка конца",weld.EndBoundary.Edge,a=>weld.EndBoundary.Edge=a,()=>data.Welds.Remove(weld));
+            }
             foreach(var l in data.Leaders??new List<ViewLeader>())
             {
                 add(l.Id,"Выноска "+l.Kind,l.Target,a=>l.Target=a,()=>data.Leaders.Remove(l));
@@ -138,9 +143,11 @@ namespace KotNode.AutoCAD
                         if(chain!=null)chain.Chain.ArrayRuleId=owner.Id;
                         if(comb!=null)comb.TargetArrayId=owner.Id;
                     }
+                    if(entry.Data.Welds.Any(w=>w.Id==link.OwnerId)&&snap.Anchor.Kind!=ViewAnchorKind.EdgePoint)
+                        throw new InvalidOperationException("Граница шва требует точки на кромке.");
                     link.Set(snap.Anchor);
                 }
-                AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
+                AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);AssemblyViews.Update(doc.Database,tr,mark,refs);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
             doc.Editor.Regen();AssemblyCommands.RefreshPalette(doc);
         });

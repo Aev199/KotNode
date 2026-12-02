@@ -31,6 +31,9 @@ namespace KotNode.Core
         public ViewWeldSide Side { get; set; }=ViewWeldSide.Left;
         public double LegMm { get; set; }=6;
         public double OffsetMm { get; set; }
+        public WeldBoundary StartBoundary { get; set; }
+        public WeldBoundary EndBoundary { get; set; }
+        public double? MinimumSectionSizePaperMm { get; set; }
         // Visibility belongs to a presentation, not to its shared factory/site definition.
         public bool IsHidden { get; set; }
         public bool? ShowInSections { get; set; }
@@ -54,6 +57,9 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            WeldBounds.Validate(w.StartBoundary);WeldBounds.Validate(w.EndBoundary);
+            if(w.SectionOnly&&(w.StartBoundary!=null||w.EndBoundary!=null))throw new InvalidDataException("Границы участка допустимы только для продольного изображения шва.");
+            if(w.MinimumSectionSizePaperMm.HasValue&&(!Guard.Finite(w.MinimumSectionSizePaperMm.Value)||w.MinimumSectionSizePaperMm.Value<0||w.MinimumSectionSizePaperMm.Value>20))throw new InvalidDataException("Минимальное изображение шва должно быть от 0 до 20 мм на бумаге.");
             if(w.TeeAutomaticT1&&w.EndSectionAnchor==null)
                 throw new InvalidDataException("Для конструктивного Т1 необходимы три кромки.");
             if(w.EndSectionAnchor!=null)
@@ -204,7 +210,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -212,9 +218,10 @@ namespace KotNode.Core
             var curves=(baseCurves??Enumerable.Empty<ParametricProjection.Curve2>()).Where(ViewLineOverrides.HasSource).ToList();
             var strokes=new List<WeldStroke>();
             unmatched=0;
-            foreach(var w in list)
+            foreach(var stored in list)
             {
-                if(w.SectionOnly)continue;
+                if(stored.SectionOnly)continue;
+                if(!WeldBounds.TryResolve(stored,curves,mark,out var w)){unmatched++;continue;}
                 var matched=new List<ParametricProjection.Curve2>();
                 foreach(var c in curves)
                 {

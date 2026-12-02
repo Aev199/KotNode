@@ -33,18 +33,25 @@ namespace KotNode.AutoCAD
             var entries=AssemblyViews.Find(doc.Database,tr,mark);
             double current=mark.AnnotationScale??entries.Select(e=>e.Data.AnnotationScale).FirstOrDefault(v=>v>0);
             if(current<=0)current=20;
-            double scale;
+            double scale,minimum;
             using(var form=new Fields("Настройки узла — "+mark.Code))
             {
                 form.Number("Общий масштаб оформления 1:","scale",current);
-                form.ValidateFields=()=>{var value=form.Value("scale");if(double.IsNaN(value)||double.IsInfinity(value)||value<=0||value>1000)throw new InvalidOperationException("Масштаб должен быть положительным и не более 1000.");};
+                form.Choice("Треугольники швов в сечении","weldDrawing",new Dictionary<string,string>{{"actual","Фактический размер"},{"paper","Минимум на бумаге"}},mark.WeldSectionMinimumPaperMm>0?"paper":"actual");
+                form.Number("Минимальный катет изображения на бумаге, мм","weldPaper",mark.WeldSectionMinimumPaperMm>0?mark.WeldSectionMinimumPaperMm.Value:1.2);
+                Action enabled=()=>form.EnabledField("weldPaper",form.Get("weldDrawing")=="paper");form.Changed("weldDrawing",enabled);enabled();
+                form.ValidateFields=()=>{
+                    var value=form.Value("scale");if(double.IsNaN(value)||double.IsInfinity(value)||value<=0||value>1000)throw new InvalidOperationException("Масштаб должен быть положительным и не более 1000.");
+                    value=form.Value("weldPaper");if(form.Get("weldDrawing")=="paper"&&(double.IsNaN(value)||double.IsInfinity(value)||value<=0||value>20))throw new InvalidOperationException("Минимальное изображение должно быть положительным и не более 20 мм на бумаге.");
+                };
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
-                scale=form.Value("scale");
+                scale=form.Value("scale");minimum=form.Get("weldDrawing")=="paper"?form.Value("weldPaper"):0;
+                if(double.IsNaN(minimum)||double.IsInfinity(minimum)||minimum<0||minimum>20)throw new InvalidOperationException("Минимальный катет изображения должен быть от 0 до 20 мм на бумаге.");
             }
             // Capture grips before changing the shared scale. Other nodes and
             // shared sheet/project tables retain their own settings.
             foreach(var entry in entries.Where(e=>!e.Data.ManualSnapshot))ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
-            mark.AnnotationScale=scale;mark.Schema=Math.Max(mark.Schema,22);
+            mark.AnnotationScale=scale;mark.WeldSectionMinimumPaperMm=minimum;mark.Schema=Math.Max(mark.Schema,25);
             var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
             foreach(var entry in entries.Where(e=>!e.Data.ManualSnapshot))
             {

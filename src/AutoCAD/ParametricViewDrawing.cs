@@ -54,6 +54,7 @@ namespace KotNode.AutoCAD
         {
             var result=new List<ViewAnchor>();
             foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.AddRange(ArrayAnnotations.Anchors(dim));}
+            foreach(var weld in d.Welds??new List<ViewWeldOverlay>()){result.Add(weld.StartBoundary?.Edge);result.Add(weld.EndBoundary?.Edge);}
             foreach(var item in d.Breaks??new List<ViewBreak>()){result.Add(item.A);result.Add(item.B);}
             foreach(var leader in d.Leaders??new List<ViewLeader>()){result.Add(leader.Target);result.AddRange(leader.ExtraTargets??new List<ViewAnchor>());}
             foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
@@ -92,6 +93,7 @@ namespace KotNode.AutoCAD
         {
             // Compute and validate everything before adding drawing objects.
             if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
+            if(data.Welds?.Any(w=>w.StartBoundary!=null||w.EndBoundary!=null||w.MinimumSectionSizePaperMm.HasValue)==true)mark.Schema=Math.Max(mark.Schema,25);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
@@ -101,7 +103,7 @@ namespace KotNode.AutoCAD
             var chains=ViewLineOverrides.Chain(result.Curves);
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
             var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds);
+            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark);
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
@@ -154,7 +156,7 @@ namespace KotNode.AutoCAD
                     entity.LinetypeId=continuous;
                     entity.LinetypeScale=1;
                 }
-            foreach(var patch in sectionWelds)
+            foreach(var patch in WeldSections.Display(sectionWelds,allWelds,scale,mark.WeldSectionMinimumPaperMm??0))
                 for(int i=1;i<patch.Points.Count-1;i++)
                 {
                     var a=patch.Points[0];var b=patch.Points[i];var c=patch.Points[i+1];

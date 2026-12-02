@@ -34,7 +34,20 @@ namespace KotNode.AutoCAD
             return changed;
         }
         internal static List<ViewWeldOverlay> Effective(AssemblyMark mark,IEnumerable<Source> sources)
-            =>sources.GroupBy(s=>s.Weld.Id).Select(g=>WeldCatalog.Effective(mark,g.First().Weld)).ToList();
+        {
+            var result=new List<ViewWeldOverlay>();var raw=new Dictionary<Guid,List<ParametricProjection.Curve2>>();
+            foreach(var source in sources.GroupBy(s=>s.Weld.Id).Select(g=>g.First()))
+            {
+                var weld=WeldCatalog.Effective(mark,source.Weld);
+                if(weld.StartBoundary!=null||weld.EndBoundary!=null)
+                {
+                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))raw.Add(source.Owner.Data.Id,curves=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data));
+                    if(!WeldBounds.TryResolve(weld,curves,mark,out weld))continue;
+                }
+                result.Add(weld);
+            }
+            return result;
+        }
         internal static List<WeldCutPatch> Patches(AssemblyMark mark,AssemblyViews.ViewData data,IList<ParametricProjection.Curve2> raw,IEnumerable<ViewWeldOverlay> all)
         {
             var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all):new List<WeldCutPatch>();
@@ -54,9 +67,9 @@ namespace KotNode.AutoCAD
                     if(source!=null)best=new Hit{Displayed=view,Source=source,Distance=d};
                 };
                 foreach(var w in (view.Data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)))
-                    foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _))
+                    foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _,mark))
                         consider(w.Id,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=s.X0,Y0=s.Y0,X1=s.X1,Y1=s.Y1},local.X,local.Y,out _,out _,out _));
-                foreach(var patch in Patches(mark,view.Data,raw,all))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));
+                foreach(var patch in WeldSections.Display(Patches(mark,view.Data,raw,all),all,view.Data.AnnotationScale,mark.WeldSectionMinimumPaperMm??0))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));
             }
             return best;
         }

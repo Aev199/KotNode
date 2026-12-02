@@ -48,7 +48,9 @@ namespace KotNode.AutoCAD
                         {
                             form.ReadOnlyText("Автоматические размеры","info",T1Info(d));
                             form.Choice("Тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
-                            if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                            PresentationFields(form,weld);
+                        if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                        if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
                             weld.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                             WeldCatalog.Set(mark,weld.DefinitionId,effective.LegMm,weld.Style);
                         }
@@ -67,7 +69,9 @@ namespace KotNode.AutoCAD
                                 if(WeldSections.BuildLocal(raw,new[]{candidate},out _).Count==0)
                                     throw new InvalidOperationException("Границы шва не попадают на реальные кромки.");
                             };
-                            if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                            PresentationFields(form,weld);
+                        if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                        if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
                             weld.TeeWidthMm=form.Value("e");weld.TeeProjectionMm=form.Value("g");
                         }
                     }
@@ -87,7 +91,9 @@ namespace KotNode.AutoCAD
                         form.ValidateFields=()=>{
                             var candidate=KotNode.Core.Json.Copy(weld);candidate.LegMm=form.Value("leg");candidate.OffsetMm=form.Value("offset");ViewWelds.Validate(candidate);
                         };
+                        PresentationFields(form,weld);
                         if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                        if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
                         var style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         WeldCatalog.Set(mark,weld.DefinitionId,form.Value("leg"),style);
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;

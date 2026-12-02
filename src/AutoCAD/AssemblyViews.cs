@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=33;
+        internal const int Revision=34;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -98,6 +98,7 @@ namespace KotNode.AutoCAD
             var json=ModelJson.Write(mark);
             if(!mark.AnnotationScale.HasValue)json=json.Replace("\"AnnotationScale\":null,","");
             json=json.Replace("\"DormantCells\":null,","");
+            json=json.Replace(",\"WeldSectionMinimumPaperMm\":null","");
             using(var sha=SHA256.Create())
                 return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(json)));
         }

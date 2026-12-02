@@ -998,11 +998,12 @@ namespace KotNode.AutoCAD
                 if(!doc.Database.TileMode||doc.Database.Insunits!=UnitsValue.Millimeters)
                     throw new InvalidOperationException("Откройте пространство модели (TILEMODE=1), единицы DWG — миллиметры (INSUNITS=4).");
 
+                AssemblyMark editingMark=null;
                 var cache=new List<EditableViewCache>();
                 bool upgradedAny=false;
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
-                    var m=Need(doc,tr);
+                    var m=Need(doc,tr);editingMark=m;
                     var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
                     var entries=AssemblyViews.Find(doc.Database,tr,m);
                     var signature=AssemblyViews.Signature(m);
@@ -1188,8 +1189,14 @@ namespace KotNode.AutoCAD
                     }
                     catch(System.IO.InvalidDataException ex){ed.WriteMessage("\n"+ex.Message);continue;}
 
+                    if(partial&&step.Welds.Count==1)
+                    {
+                        var binding=new PromptKeywordOptions("\nГраницы фрагмента [Fixed/Bind] <Fixed>: "){AllowNone=true};binding.Keywords.Add("Fixed");binding.Keywords.Add("Bind");binding.Keywords.Default="Fixed";
+                        var answer=ed.GetKeywords(binding);if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
+                        if(answer.StringResult=="Bind"&&!WeldCommands.ConfigurePresentation(doc,editingMark,step.Welds[0],hitView.RawCurves,hitView.ToLocal))return;
+                    }
                     foreach(var item in step.Welds)item.IsHidden=hiddenWeld;
-                    var previewStrokes=ViewWelds.Build(hitView.RawCurves,step.Welds,hitView.AnnotationScale,out _);
+                    var previewStrokes=ViewWelds.Build(hitView.RawCurves,step.Welds,hitView.AnnotationScale,out _,editingMark);
                     step.Transients.AddRange(AddWeldPreviewTransients(previewStrokes,hitView.ToWorld));
                     steps.Add(step);
                     selected=hitView;
