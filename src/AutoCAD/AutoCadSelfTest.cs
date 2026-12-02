@@ -466,6 +466,15 @@ namespace KotNode.AutoCAD
                         Assert(sectionPatches.Any(p=>p.WeldId==authored.Id),
                             "Explicit section-only weld is rendered alongside physical cuts",log);
 
+                        authored.MinimumSectionSizePaperMm=1.2;
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,secEntry);
+                        var physicalPatches=WeldContext.Patches(mark,secEntry.Data,sectionRaw,WeldContext.Effective(mark,WeldContext.Sources(scratch,tr,mark)));
+                        var enlarged=WeldSections.Display(physicalPatches,WeldContext.Effective(mark,WeldContext.Sources(scratch,tr,mark)),secEntry.Data.AnnotationScale).Single(p=>p.WeldId==authored.Id);
+                        var nativePatches=((BlockTableRecord)tr.GetObject(ViewShell.RequireUnchanged(tr,secEntry).BlockTableRecord,OpenMode.ForRead)).Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid>();
+                        Assert(nativePatches.Any(s=>Enumerable.Range(0,3).All(i=>s.GetPointAt((short)i).DistanceTo(new Point3d(enlarged.Points[i].X,enlarged.Points[i].Y,0))<1e-5)),"Native section solid uses paper minimum while physical weld patches remain unchanged",log);
+                        Assert(WeldCatalog.Effective(mark,authored).LegMm==10,"Readable native section symbol preserves the actual shared leg",log);
+                        authored.MinimumSectionSizePaperMm=null;AssemblyViews.Rebuild(scratch,tr,mark,refs,secEntry);
+
                         // Stage 6 & 7: Native Tables (NASPEC, NAVRS, NAPROJVRS) + Update in-place
                         var msW=AssemblyDrawing.ModelSpace(scratch,tr,OpenMode.ForWrite);
                         var specTbl=AssemblyTableDrawing.RenderTable(scratch,tr,msW,null,new Point3d(4500,500,0),20,AssemblyReporting.BuildMarkSpec(mark));

@@ -6,6 +6,7 @@ namespace KotNode.Core
     public sealed class WeldCutPatch
     {
         public Guid WeldId { get; set; }
+        public Point2 Root { get; set; }
         public List<Point2> Points { get; set; }=new List<Point2>();
     }
     public static class WeldSections
@@ -196,14 +197,32 @@ namespace KotNode.Core
                         ?HasSupportedToe(corner,a,w.SectionAlongSign,w.LegMm,ea)&&HasSupportedToe(corner,b,w.SecondSectionAlongSign,w.LegMm,eb)
                         :OnEdge(pa,ea)&&OnEdge(pb,eb);
                     if(!fits){unmatched++;continue;}
-                    result.Add(new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{corner,pa,pb}});
+                    result.Add(new WeldCutPatch{WeldId=w.Id,Root=corner,Points=new List<Point2>{corner,pa,pb}});
                     continue;
                 }
                 if(!TryLocalFrame(w.SectionAnchor,curves,out var root,out var direction)){unmatched++;continue;}
                 double tx=direction.X*w.SectionAlongSign,ty=direction.Y*w.SectionAlongSign,nx=-ty,ny=tx;
                 var p=new Point2(root.X+nx*w.OffsetMm,root.Y+ny*w.OffsetMm);
                 foreach(var side in w.Side==ViewWeldSide.Both?new[]{-1,1}:new[]{(int)w.Side})
-                    result.Add(new WeldCutPatch{WeldId=w.Id,Points=new List<Point2>{p,new Point2(p.X+tx*w.LegMm,p.Y+ty*w.LegMm),new Point2(p.X+nx*side*w.LegMm,p.Y+ny*side*w.LegMm)}});
+                    result.Add(new WeldCutPatch{WeldId=w.Id,Root=p,Points=new List<Point2>{p,new Point2(p.X+tx*w.LegMm,p.Y+ty*w.LegMm),new Point2(p.X+nx*side*w.LegMm,p.Y+ny*side*w.LegMm)}});
+            }
+            return result;
+        }
+        public static List<WeldCutPatch> Display(IEnumerable<WeldCutPatch> physical,IEnumerable<ViewWeldOverlay> welds,double scale,double nodeMinimumPaperMm=0)
+        {
+            var settings=(welds??Enumerable.Empty<ViewWeldOverlay>()).GroupBy(w=>w.Id).ToDictionary(g=>g.Key,g=>g.First());
+            var result=new List<WeldCutPatch>();
+            foreach(var patch in physical??Enumerable.Empty<WeldCutPatch>())
+            {
+                double paper=settings.TryGetValue(patch.WeldId,out var weld)?weld.MinimumSectionSizePaperMm??nodeMinimumPaperMm:nodeMinimumPaperMm;
+                // This option is for triangular leg symbols, not four-vertex T1
+                // profiles. Physical patches and all their validations stay intact.
+                if(paper<=0||patch.Root==null||patch.Points.Count!=3){result.Add(patch);continue;}
+                double leg=patch.Points.Select(p=>Math.Sqrt((p.X-patch.Root.X)*(p.X-patch.Root.X)+(p.Y-patch.Root.Y)*(p.Y-patch.Root.Y))).Where(d=>d>1e-7).DefaultIfEmpty(0).Min();
+                if(leg<=0){result.Add(patch);continue;}
+                double factor=Math.Max(1,paper*scale/leg);
+                result.Add(new WeldCutPatch{WeldId=patch.WeldId,Root=new Point2(patch.Root.X,patch.Root.Y),
+                    Points=patch.Points.Select(p=>new Point2(patch.Root.X+(p.X-patch.Root.X)*factor,patch.Root.Y+(p.Y-patch.Root.Y)*factor)).ToList()});
             }
             return result;
         }
@@ -224,7 +243,7 @@ namespace KotNode.Core
             var result=new List<WeldCutPatch>();frame.Validate();
             foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
             {
-                if(w.SectionOnly||w.ShowInSections==false||!TryEdge(w.SourceKey,out var edge))continue;
+                if(w.StartBoundary!=null||w.EndBoundary!=null||w.SectionOnly||w.ShowInSections==false||!TryEdge(w.SourceKey,out var edge))continue;
                 var inst=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId&&ArrayExclusions.IsActive(mark,i.Id));
                 var part=inst==null?null:mark.Parts.FirstOrDefault(p=>p.Id==inst.PartId);
                 if(part?.Kind!=PartKind.CurvedPlate)continue;
@@ -268,7 +287,8 @@ namespace KotNode.Core
                 if(hits.Count<3)continue;
                 double cx=hits.Average(p=>p.X),cy=hits.Average(p=>p.Y);
                 hits=hits.OrderBy(p=>Math.Atan2(p.Y-cy,p.X-cx)).ToList();
-                result.Add(new WeldCutPatch{WeldId=w.Id,Points=hits});
+                var rd=new Vector3(root.X-frame.Origin.X,root.Y-frame.Origin.Y,root.Z-frame.Origin.Z);
+                result.Add(new WeldCutPatch{WeldId=w.Id,Root=new Point2(rd.Dot(frame.AxisX),rd.Dot(frame.AxisY)),Points=hits});
             }
             return result;
         }

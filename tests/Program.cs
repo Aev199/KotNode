@@ -78,6 +78,7 @@ class Program
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
   LeaderAndSnapTests.Run();
+  WeldBoundaryAndDisplayTests.Run();
   SheetAndRoleTests.Run();
   ParametricProjectionTests.Run();
   SectionHatchBoundaryTests.Run();

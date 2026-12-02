@@ -256,7 +256,7 @@ namespace KotNode.Core
                 if(patch!=null&&patch.Points.Count>0)return new Point2(patch.Points.Average(p=>p.X),patch.Points.Average(p=>p.Y));
                 var group=(welds??Enumerable.Empty<ViewWeldOverlay>()).Where(x=>x.Id==anchor.WeldId||x.GroupId==anchor.WeldId).ToList();
                 if(group.Count==0)return null;
-                var strokes=ViewWelds.Build(curves,group,scale,out var unmatched);
+                var strokes=ViewWelds.Build(curves,group,scale,out var unmatched,mark);
                 if(unmatched>0||strokes.Count==0)return null;
                 var mid=strokes[strokes.Count/2];
                 return new Point2((mid.X0+mid.X1)/2,(mid.Y0+mid.Y1)/2);

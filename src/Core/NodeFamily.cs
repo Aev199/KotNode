@@ -56,7 +56,9 @@ namespace KotNode.Core
                     !(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0),"Цепочки и гребенчатые выноски требуют семейства версии 3.");
                 foreach(var d in v.Dimensions??new List<ViewDimension>())ViewAnnotations.ValidateDimension(d);
                 foreach(var l in v.Leaders??new List<ViewLeader>())ViewAnnotations.ValidateLeader(l);
+                foreach(var w in v.Welds??new List<ViewWeldOverlay>())ViewWelds.Validate(w);
                 var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(ArrayAnnotations.Anchors)
+                    .Concat((v.Welds??new List<ViewWeldOverlay>()).SelectMany(w=>new[]{w.StartBoundary?.Edge,w.EndBoundary?.Edge}))
                     .Concat((v.Breaks??new List<ViewBreak>()).SelectMany(b=>new[]{b.A,b.B}))
                     .Concat((v.Leaders??new List<ViewLeader>()).SelectMany(l=>new[]{l.Target}.Concat(l.ExtraTargets??new List<ViewAnchor>())))
                     .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
