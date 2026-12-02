@@ -61,6 +61,7 @@ namespace KotNode.Core
         public int GridColumns { get; set; }
         public List<Guid> GeneratedInstanceIds { get; set; }=new List<Guid>();
         public List<ArrayCell> ExcludedCells { get; set; }=new List<ArrayCell>();
+        public List<ArraySlotIdentity> DormantCells { get; set; }
     }
     public sealed class SolveReport
     {
@@ -368,6 +369,7 @@ namespace KotNode.Core
         // produce instances too, so references to their children must wait for the array.
         static List<PlacementRule> OrderRules(AssemblyMark mark)
         {
+            PlacementArrays.ValidateDormant(mark);
             var rules=mark.PlacementRules??new List<PlacementRule>();
             var placements=new Dictionary<Guid,PlacementRule>();
             var generated=new Dictionary<Guid,PlacementRule>();

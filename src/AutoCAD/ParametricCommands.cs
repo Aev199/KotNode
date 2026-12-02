@@ -58,6 +58,9 @@ namespace KotNode.AutoCAD
         internal static SolveReport ApplyParameterDraft(Database db,Transaction tr,AssemblyMark mark,AssemblyMark draft,Dictionary<Guid,BlockReference> refs)
         {
             AssemblyViews.UpgradeReferences(db,tr,mark,refs);
+            // The dialog can solve the draft before applying it, including its
+            // dormant array-slot history. Transfer the corresponding schema too.
+            mark.Schema=Math.Max(mark.Schema,draft.Schema);
             var removed=mark.Instances.Where(i=>!draft.Instances.Any(d=>d.Id==i.Id)).Select(i=>i.Id).ToList();
             mark.Instances.RemoveAll(i=>removed.Contains(i.Id));
             mark.Parameters=draft.Parameters;

@@ -28,7 +28,7 @@ namespace KotNode.Core
         {
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -63,6 +63,7 @@ namespace KotNode.Core
             Guard.Require(Schema>=9||!SupportFacePlacement.HasRules(this),"Размещение по опорной поверхности требует версии модели 9.");
             SupportFacePlacement.Validate(this);
             ArrayExclusions.Validate(this);
+            PlacementArrays.ValidateDormant(this);
             Guard.Require(Schema>=13||!RebarPathFormulas.HasBindings(this),"Формулы оси стержня требуют версии модели 13 (Knot 0.3.10).");
             RebarPathFormulas.Validate(this);
             Guard.Require(Schema>=14||!(PlacementRules??new List<PlacementRule>()).Any(r=>r.Kind==PlacementRuleKind.RectangularArray),"Прямоугольные массивы требуют версии модели 14 (Knot 0.3.11).");

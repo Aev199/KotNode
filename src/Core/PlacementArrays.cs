@@ -5,8 +5,32 @@ using System.Linq;
 namespace KotNode.Core
 {
 
+public sealed class ArraySlotIdentity
+{
+    public int Column { get; set; }
+    public int Row { get; set; }
+    public Guid InstanceId { get; set; }
+}
+
 public static class PlacementArrays
 {
+    public static void ValidateDormant(AssemblyMark mark)
+    {
+        var ids=new HashSet<Guid>();var active=new HashSet<Guid>(mark.Instances.Select(i=>i.Id));
+        foreach(var rule in mark.PlacementRules??new List<PlacementRule>())
+        {
+            var cells=rule.DormantCells;if(cells==null||cells.Count==0)continue;
+            Guard.Require(mark.Schema>=23&&IsArray(rule.Kind)&&cells.Count<=39999,"История мест массива требует версии модели 23.");
+            var slots=new HashSet<string>();
+            foreach(var cell in cells)
+            {
+                Guard.Require(cell!=null&&cell.Column>=0&&cell.Column<200&&cell.Row>=0&&cell.Row<200&&
+                    (cell.Column!=0||cell.Row!=0)&&cell.InstanceId!=Guid.Empty&&
+                    ids.Add(cell.InstanceId)&&!active.Contains(cell.InstanceId)&&slots.Add(cell.Column+":"+cell.Row),"Повреждена история идентификаторов массива.");
+            }
+        }
+    }
+
 	public static bool IsArray(PlacementRuleKind kind)
 	{
 		if (kind != PlacementRuleKind.LinearArray && kind != PlacementRuleKind.CircularArray)
@@ -32,6 +56,7 @@ public static class PlacementArrays
 		{
 			dictionary[(i + 1) % num + "," + (i + 1) / num] = list[i];
 		}
+        var dormant=rule.DormantCells??new List<ArraySlotIdentity>();
 		List<Guid> list2 = new List<Guid>();
 		for (int j = 0; j < rows; j++)
 		{
@@ -57,7 +82,12 @@ public static class PlacementArrays
 				}
 				if (!flag || !mark.Instances.Any((PartInstance partInstance) => partInstance.Id == id))
 				{
-					id = Guid.NewGuid();
+                    if(!flag)
+                    {
+                        var old=dormant.SingleOrDefault(c=>c.Column==k&&c.Row==j);
+                        id=old?.InstanceId??Guid.NewGuid();
+                        if(old!=null)dormant.Remove(old);
+                    }
 					mark.Instances.Add(new PartInstance
 					{
 						Id = id,
@@ -72,6 +102,16 @@ public static class PlacementArrays
 		List<Guid> removed = list.Except(list2).ToList();
 		Guard.Require(!mark.PlacementRules.Any((PlacementRule r) => r.Id != rule.Id && (removed.Contains(r.TargetInstanceId) || removed.Contains(r.ReferenceInstanceId))), "Удаляемые элементы используются другими правилами. Сначала измените зависимые правила.");
 		Guard.Require(!(mark.EndPlaneLinks ?? new List<EndPlaneLink>()).Any((EndPlaneLink l) => removed.Contains(l.MemberInstanceId) || removed.Contains(l.PlateInstanceId)), "Удаляемые элементы используются связями торцов. Сначала измените эти связи.");
+        foreach(var id in removed)
+        {
+            int slot=list.IndexOf(id)+1;
+            int x=rule.Kind==PlacementRuleKind.RectangularArray?slot%num:slot;
+            int y=rule.Kind==PlacementRuleKind.RectangularArray?slot/num:0;
+            dormant.RemoveAll(c=>c.Column==x&&c.Row==y);
+            dormant.Add(new ArraySlotIdentity{Column=x,Row=y,InstanceId=id});
+        }
+        rule.DormantCells=dormant.Count==0?null:dormant;
+        if(dormant.Count>0)mark.Schema=Math.Max(mark.Schema,23);
 		mark.Instances.RemoveAll((PartInstance partInstance) => removed.Contains(partInstance.Id));
 		report.RemovedInstances.AddRange(removed);
 		rule.GeneratedInstanceIds = list2;
@@ -138,6 +178,7 @@ public static class PlacementArrays
 		Guard.Require(list4.Count + 1 <= 200, "В сетке допускается не более 200 элементов.");
 		Guard.Require(list4.All((Guid guid) => mark.Instances.Any((PartInstance i) => i.Id == guid)), "Сначала примените существующие массивы, затем объедините их в сетку.");
 		PlacementRule placementRule2 = mark.PlacementRules.Single((PlacementRule r) => r.Id == ruleId);
+        placementRule2.DormantCells=null;
 		placementRule2.Kind = PlacementRuleKind.RectangularArray;
 		placementRule2.ExprCountY = list2[0].ExprCount;
 		placementRule2.ExprY = list2[0].ExprY;
