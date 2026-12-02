@@ -68,6 +68,7 @@ namespace KotNode.AutoCAD
             new ToolAction("NAWELDGROUPDELETE","Виды","Удалить группу швов",true),
             new ToolAction("NAWELDRESET","Виды","Сбросить швы выбранного вида",true),
             new ToolAction("NAEXPORTCUT","Виды","Экспортировать контуры сечения",true),
+            new ToolAction("NACOLORS","Оформление","Применить пастельные цвета ко всем узлам DWG",false),
             new ToolAction("NADIM","Оформление","Добавить ассоциативный размер",true),
             new ToolAction("NAANGDIM","Оформление","Угловой размер по вершине и двум лучам",true),
             new ToolAction("NABREAK","Оформление","Условный S-образный обрыв трубы",true),

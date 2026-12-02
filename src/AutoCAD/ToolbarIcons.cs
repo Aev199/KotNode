@@ -53,6 +53,7 @@ namespace KotNode.AutoCAD
             "NAWELDGROUPDELETE",
             "NALINERESET",
             "NAWELDRESET",
+            "NACOLORS",
             "NADIM",
             "NAANGDIM",
             "NABREAK",
@@ -207,6 +208,8 @@ namespace KotNode.AutoCAD
                         R(steel,1,2,2,13); P(steel,2,13,13,2,15,4,4,15); R(amber,5,6,2,5); R(amber,7,9,3,2); break;
                     case "NABREAK":
                         R(steel,1,1,2,14); R(steel,13,1,2,14); P(amber,2,5,6,3,10,9,14,7,14,10,9,12,5,6,2,8); break;
+                    case "NACOLORS":
+                        R(steel,1,2,6,5); R(amber,9,2,6,5); R(amber,1,9,6,5); R(steel,9,9,6,5); break;
                     case "NADIM":
                         R(steel,1,1,2,14); R(steel,13,1,2,14); P(steel,3,8,7,5,7,7,9,7,9,5,13,8,9,11,9,9,7,9,7,11); break;
                     case "NAPOS":

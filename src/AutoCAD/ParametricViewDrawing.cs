@@ -121,7 +121,7 @@ namespace KotNode.AutoCAD
             foreach(var chain in chains)
                 using(var curve=CreateEntity(chain))
                 {
-                    var layer=chain.Hidden?AssemblyViews.HiddenLayer:chain.Cut?AssemblyViews.CutLayer:AssemblyViews.VisibleLayer;
+                    var layer=CadPalette.CurveLayer(mark,chain.InstanceId,chain.Hidden,chain.Cut);
                     double ltScale=chain.Hidden?ViewLineOverrides.HiddenLineScale(chain.TotalLength,scale,globalScale,period):1;
                     var curveId=AssemblyViews.StoreCurve(block,tr,db,curve,layer,ltScale);
                     var entity=(Entity)tr.GetObject(curveId,OpenMode.ForWrite);
@@ -142,7 +142,7 @@ namespace KotNode.AutoCAD
                 using(var poly=new Polyline(points.Count))
                 {
                     for(int i=0;i<points.Count;i++)poly.AddVertexAt(i,new Point2d(points[i].X,points[i].Y),0,0,0);
-                    var breakId=AssemblyViews.StoreCurve(block,tr,db,poly,AssemblyViews.VisibleLayer,1);
+                    var breakId=AssemblyViews.StoreCurve(block,tr,db,poly,CadPalette.CurveLayer(mark,item.A.InstanceId),1);
                     ((Entity)tr.GetObject(breakId,OpenMode.ForWrite)).LinetypeId=continuous;
                 }
             }
@@ -184,23 +184,23 @@ namespace KotNode.AutoCAD
                 foreach(var s in callouts.ThickLines)
                     using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
                     {
-                        var lid=AssemblyViews.StoreCurve(block,tr,db,line,ViewAnnotationDrawing.AnnoLayer,1);
+                        var lid=AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
                         var e=(Entity)tr.GetObject(lid,OpenMode.ForWrite);
                         e.LineWeight=LineWeight.LineWeight050;
                     }
                 foreach(var s in callouts.ThinLines)
                     using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
-                        AssemblyViews.StoreCurve(block,tr,db,line,ViewAnnotationDrawing.AnnoLayer,1);
+                        AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
                 foreach(var tri in callouts.Arrows)
                 {
                     var solid=new Solid(new Point3d(tri.Item1.X,tri.Item1.Y,0),new Point3d(tri.Item2.X,tri.Item2.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0));
-                    solid.SetDatabaseDefaults(db);solid.Layer=ViewAnnotationDrawing.AnnoLayer;solid.ColorIndex=256;
+                    solid.SetDatabaseDefaults(db);solid.Layer=CadPalette.SectionMarks;solid.ColorIndex=256;
                     block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
                 }
                 foreach(var lbl in callouts.Labels)
                 {
-                    var txt=new DBText{TextString=lbl.Item3,Position=new Point3d(lbl.Item1.X,lbl.Item1.Y,0),Height=lbl.Item2,TextStyleId=textStyle,Layer=ViewAnnotationDrawing.AnnoLayer};
-                    txt.SetDatabaseDefaults(db);txt.Layer=ViewAnnotationDrawing.AnnoLayer;
+                    var txt=new DBText{TextString=lbl.Item3,Position=new Point3d(lbl.Item1.X,lbl.Item1.Y,0),Height=lbl.Item2,TextStyleId=textStyle,Layer=CadPalette.SectionMarks};
+                    txt.SetDatabaseDefaults(db);txt.Layer=CadPalette.SectionMarks;txt.ColorIndex=256;
                     block.AppendEntity(txt);tr.AddNewlyCreatedDBObject(txt,true);
                 }
             }

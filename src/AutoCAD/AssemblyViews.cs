@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=29;
+        internal const int Revision=30;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -50,6 +50,7 @@ namespace KotNode.AutoCAD
                     LineWeight=name==CutLayer?LineWeight.LineWeight035:name==VisibleLayer?LineWeight.LineWeight025:name==WeldLayer?LineWeight.LineWeight018:LineWeight.LineWeight013};
                 layers.Add(layer);tr.AddNewlyCreatedDBObject(layer,true);
             }
+            CadPalette.Ensure(db,tr);
         }
         internal static bool IsStale(ViewData data,string hash)=>(!data.ManualSnapshot&&data.GeneratorRevision!=Revision)||data.SourceHash!=hash;
         public sealed class ViewData
