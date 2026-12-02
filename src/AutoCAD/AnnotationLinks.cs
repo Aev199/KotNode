@@ -72,8 +72,8 @@ namespace KotNode.AutoCAD
             }
             foreach(var weld in data.Welds??new List<ViewWeldOverlay>())
             {
-                if(weld.StartBoundary!=null)add(weld.Id,"Шов, ограничивающая кромка начала",weld.StartBoundary.Edge,a=>weld.StartBoundary.Edge=a,()=>data.Welds.Remove(weld));
-                if(weld.EndBoundary!=null)add(weld.Id,"Шов, ограничивающая кромка конца",weld.EndBoundary.Edge,a=>weld.EndBoundary.Edge=a,()=>data.Welds.Remove(weld));
+                if(weld.StartBoundary!=null)add(weld.Id,weld.ReverseBoundaryLabels?"Шов, ограничивающая кромка конца":"Шов, ограничивающая кромка начала",weld.StartBoundary.Edge,a=>weld.StartBoundary.Edge=a,()=>data.Welds.Remove(weld));
+                if(weld.EndBoundary!=null)add(weld.Id,(weld.ReverseBoundaryLabels?"Шов, ограничивающая кромка начала":"Шов, ограничивающая кромка конца"),weld.EndBoundary.Edge,a=>weld.EndBoundary.Edge=a,()=>data.Welds.Remove(weld));
             }
             foreach(var l in data.Leaders??new List<ViewLeader>())
             {

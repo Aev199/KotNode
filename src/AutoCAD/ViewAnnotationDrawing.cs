@@ -172,19 +172,30 @@ namespace KotNode.AutoCAD
             for(int i=0;i<tips.Count;i++)
             {
                 var tip=ToWorld(xform,tips[i]);int line=leader.AddLeaderLine(group);
-                leader.AddFirstVertex(line,tip);
                 var joint=ToWorld(xform,new Point2(tips[i].X+landing.X-tips[0].X,landing.Y));
-                if(i>0&&joint.DistanceTo(elbow)>1e-6)leader.AddLastVertex(line,joint);
-                leader.AddLastVertex(line,elbow);lines.Add(line);
+                Diagnostics.Step("Гребёнка: ветвь "+(i+1)+"/"+tips.Count+", построение от общей полки к стрелке");
+                // In a shared cluster AutoCAD 2021 can reject AddLastVertex
+                // with eInvalidContext. Build the identical path backwards by
+                // inserting new heads; never append another cluster tail.
+                int initial=leader.VerticesCount(line);
+                Diagnostics.Step("Гребёнка: исходных вершин в ветви "+initial);
+                if(initial==0)leader.AddFirstVertex(line,elbow);
+                else
+                {
+                    while(leader.VerticesCount(line)>1)leader.RemoveFirstVertex(line);
+                    leader.SetFirstVertex(line,elbow);
+                }
+                if(i>0&&joint.DistanceTo(elbow)>1e-6)leader.AddFirstVertex(line,joint);
+                leader.AddFirstVertex(line,tip);lines.Add(line);
             }
             leader.SetDogleg(group,landing.X<tips[0].X?-Vector3d.XAxis:Vector3d.XAxis);
             leader.SetDoglegLength(group,scale*5);leader.LandingGap=0;
             // Native content changes can adjust the common endpoint. Restore the
             // complete path after the text/dogleg have been configured.
+            leader.SetLastVertex(lines[0],elbow);
             for(int i=0;i<lines.Count;i++)
             {
                 leader.SetFirstVertex(lines[i],ToWorld(xform,tips[i]));
-                leader.SetLastVertex(lines[i],elbow);
                 if(leader.VerticesCount(lines[i])>2)
                     leader.SetVertex(lines[i],1,ToWorld(xform,new Point2(tips[i].X+landing.X-tips[0].X,landing.Y)));
             }
