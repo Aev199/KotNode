@@ -6,6 +6,7 @@ using System.Linq;
 namespace KotNode.Core
 {
     public enum ViewLineMode { Auto=0, Visible=1, Hidden=2, Suppressed=3 }
+    public enum ViewLineScope { Legacy=0, Fragment=1, Segment=2, Edge=3 }
     public sealed class ViewLineOverride
     {
         public Guid InstanceId { get; set; }
@@ -14,6 +15,9 @@ namespace KotNode.Core
         public double To { get; set; }=1;
         public ViewLineMode Mode { get; set; }
         public Guid BatchId { get; set; }
+        public ViewLineScope Scope { get; set; }
+        public bool SelectedHidden { get; set; }
+        public bool SelectedCut { get; set; }
     }
     public sealed class CurveChain
     {
@@ -296,7 +300,7 @@ namespace KotNode.Core
             if(whole)
             {
                 if(preview!=null)preview.AddRange(chain.Segments);
-                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=0,To=1,Mode=mode,BatchId=batch};
+                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=0,To=1,Mode=mode,BatchId=batch,Scope=ViewLineScope.Edge};
                 Validate(r);return new List<ViewLineOverride>{r};
             }
             var intervals=new List<Tuple<double,double>>();
@@ -305,7 +309,7 @@ namespace KotNode.Core
             var result=new List<ViewLineOverride>();
             foreach(var iv in merged)
             {
-                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=iv.Item1,To=iv.Item2,Mode=mode,BatchId=batch};
+                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=iv.Item1,To=iv.Item2,Mode=mode,BatchId=batch,Scope=ViewLineScope.Segment,SelectedHidden=chain.Hidden,SelectedCut=chain.Cut};
                 Validate(r);result.Add(r);
             }
             if(result.Count==0)throw new InvalidDataException("Для линии пока нет устойчивой исходной кромки.");
@@ -333,7 +337,7 @@ namespace KotNode.Core
             var result=new List<ViewLineOverride>();
             foreach(var iv in merged)
             {
-                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=iv.Item1,To=iv.Item2,Mode=mode,BatchId=batch};
+                var r=new ViewLineOverride{InstanceId=chain.InstanceId,SourceKey=chain.SourceKey,From=iv.Item1,To=iv.Item2,Mode=mode,BatchId=batch,Scope=ViewLineScope.Fragment};
                 Validate(r);result.Add(r);
             }
             if(result.Count==0)throw new InvalidDataException("Границы совпадают. Для всей линии используйте Segment или Edge.");
@@ -370,7 +374,7 @@ namespace KotNode.Core
         {
             if(r==null||r.InstanceId==Guid.Empty||string.IsNullOrWhiteSpace(r.SourceKey)||
                 !Guard.Finite(r.From)||!Guard.Finite(r.To)||r.From< -E||r.To>1+E||r.To-r.From<=E||
-                !Enum.IsDefined(typeof(ViewLineMode),r.Mode))
+                !Enum.IsDefined(typeof(ViewLineMode),r.Mode)||!Enum.IsDefined(typeof(ViewLineScope),r.Scope))
                 throw new InvalidDataException("Повреждена запись ручной корректировки линии.");
         }
         public static List<ParametricProjection.Curve2> Apply(IEnumerable<ParametricProjection.Curve2> curves,
@@ -378,18 +382,45 @@ namespace KotNode.Core
         {
             var journal=(rules??Enumerable.Empty<ViewLineOverride>()).ToList();
             foreach(var r in journal)Validate(r);
-            var applied=new bool[journal.Count];var result=new List<ParametricProjection.Curve2>();
-            foreach(var c in curves)
+            var raw=curves.ToList();
+            var resolved=new List<Tuple<int,ViewLineOverride>>();
+            for(int index=0;index<journal.Count;index++)
+            {
+                var rule=journal[index];
+                if(rule.Scope!=ViewLineScope.Segment){resolved.Add(Tuple.Create(index,rule));continue;}
+                // The selected displayed segment is defined AFTER preceding edits.
+                // Otherwise a prior Hidden/Visible fragment could be crossed and
+                // a later Segment operation would incorrectly expand to the whole edge.
+                var source=raw.Where(c=>c.InstanceId==rule.InstanceId&&c.SourceKey==rule.SourceKey).ToList();
+                var previous=resolved.Where(pair=>pair.Item2.InstanceId==rule.InstanceId&&pair.Item2.SourceKey==rule.SourceKey).ToList();
+                var current=ApplyResolved(source,previous,journal.Count,true,out _);
+                foreach(var chain in Chain(current).Where(ch=>ch.InstanceId==rule.InstanceId&&ch.SourceKey==rule.SourceKey&&
+                    ch.Hidden==rule.SelectedHidden&&ch.Cut==rule.SelectedCut))
+                {
+                    bool overlaps=chain.Segments.Any(seg=>Math.Min(Math.Max(seg.SourceFrom,seg.SourceTo),rule.To)-
+                        Math.Max(Math.Min(seg.SourceFrom,seg.SourceTo),rule.From)>E);
+                    if(!overlaps)continue;
+                    foreach(var range in CreateForChain(chain,rule.Mode,false,rule.BatchId))resolved.Add(Tuple.Create(index,range));
+                }
+            }
+            var result=ApplyResolved(raw,resolved,journal.Count,showHidden,out var applied);
+            unmatched=applied.Count(value=>!value);return result;
+        }
+        static List<ParametricProjection.Curve2> ApplyResolved(List<ParametricProjection.Curve2> raw,
+            List<Tuple<int,ViewLineOverride>> resolved,int ruleCount,bool showHidden,out bool[] applied)
+        {
+            applied=new bool[ruleCount];var result=new List<ParametricProjection.Curve2>();
+            foreach(var c in raw)
             {
                 if(!HasSource(c)){if(showHidden||!c.Hidden)result.Add(c);continue;}
                 double d=c.SourceTo-c.SourceFrom;
                 double lo=Math.Min(c.SourceFrom,c.SourceTo),hi=Math.Max(c.SourceFrom,c.SourceTo);
                 var relevant=new List<int>();var cuts=new List<double>{0,1};
-                for(int k=0;k<journal.Count;k++)
+                for(int k=0;k<resolved.Count;k++)
                 {
-                    var r=journal[k];
+                    var r=resolved[k].Item2;
                     if(c.InstanceId!=r.InstanceId||!string.Equals(c.SourceKey,r.SourceKey,StringComparison.Ordinal)||Math.Min(hi,r.To)-Math.Max(lo,r.From)<=E)continue;
-                    relevant.Add(k);applied[k]=true;
+                    relevant.Add(k);applied[resolved[k].Item1]=true;
                     foreach(double p in new[]{r.From,r.To}){double t=(p-c.SourceFrom)/d;if(t>E&&t<1-E)cuts.Add(t);}
                 }
                 if(relevant.Count==0){if(showHidden||!c.Hidden)result.Add(c);continue;}
@@ -399,7 +430,7 @@ namespace KotNode.Core
                     double a=cuts[k-1],b=cuts[k];if(b-a<=E)continue;
                     double p=c.SourceFrom+d*(a+b)/2;
                     var mode=ViewLineMode.Auto;
-                    foreach(int idx in relevant)if(journal[idx].From<=p&&journal[idx].To>=p)mode=journal[idx].Mode;
+                    foreach(int idx in relevant)if(resolved[idx].Item2.From<=p&&resolved[idx].Item2.To>=p)mode=resolved[idx].Item2.Mode;
                     if(mode==ViewLineMode.Suppressed)continue;
                     var piece=c.Piece(a,b);
                     if(mode==ViewLineMode.Visible){piece.Hidden=false;piece.Cut=false;}
@@ -407,7 +438,7 @@ namespace KotNode.Core
                     if(showHidden||!piece.Hidden||mode==ViewLineMode.Hidden)result.Add(piece);
                 }
             }
-            unmatched=applied.Count(a=>!a);return result;
+            return result;
         }
     }
 }

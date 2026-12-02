@@ -8,6 +8,7 @@ namespace KotNode.Core
     public sealed class WeldDefinition
     {
         public Guid Id { get; set; }=Guid.NewGuid();
+        public string Name { get; set; }="";
         public double LegMm { get; set; }=6;
         public ViewWeldStyle Style { get; set; }=ViewWeldStyle.Site;
         public void Validate()
@@ -20,6 +21,7 @@ namespace KotNode.Core
         public static Guid Register(AssemblyMark mark,ViewWeldOverlay w)
         {
             ViewWelds.Validate(w);
+            if(w.IsHidden)mark.Schema=Math.Max(mark.Schema,19);
             if(w.SecondSectionAnchor!=null)mark.Schema=Math.Max(mark.Schema,w.TeeAutomaticT1?18:w.EndSectionAnchor!=null?17:w.AllowCornerExtension?16:15);
             if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
             if(w.DefinitionId==Guid.Empty)w.DefinitionId=w.GroupId==Guid.Empty?w.Id:w.GroupId;
@@ -33,12 +35,14 @@ namespace KotNode.Core
         public static ViewWeldOverlay Effective(AssemblyMark mark,ViewWeldOverlay w)
         {
             var copy=Json.Copy(w);
+            if(w.Style==ViewWeldStyle.Hidden)copy.IsHidden=true;
             if(copy.DefinitionId!=Guid.Empty)
             {
                 var definition=mark.WeldDefinitions?.SingleOrDefault(d=>d.Id==copy.DefinitionId);
                 Guard.Require(definition!=null,"Отсутствует общее определение сварного шва.");
                 definition.Validate();copy.LegMm=definition.LegMm;copy.Style=definition.Style;
             }
+            if(copy.Style==ViewWeldStyle.Hidden){copy.Style=ViewWeldStyle.Factory;copy.IsHidden=true;}
             return copy;
         }
         public static void Set(AssemblyMark mark,Guid id,double leg,ViewWeldStyle style)

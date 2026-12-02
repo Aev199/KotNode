@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=26;
+        internal const int Revision=28;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -79,6 +79,7 @@ namespace KotNode.AutoCAD
             public int UnmatchedLineOverrides { get; set; }
             public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
             public int UnmatchedWelds { get; set; }
+            public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
             public List<ViewDimension> Dimensions { get; set; }=new List<ViewDimension>();
             public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
             public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
@@ -509,8 +510,11 @@ namespace KotNode.AutoCAD
             if(!entry.Reference.IsWriteEnabled)entry.Reference.UpgradeOpen();
             entry.Reference.RecordGraphicsModified(true);
             entry.Data.GeneratedStamp=ViewShell.Stamp(tr,geometry);
-            entry.Data.SourceHash=Signature(mark);entry.Data.GeneratorRevision=Revision;entry.Data.ManualSnapshot=false;
+            entry.Data.GeneratorRevision=Revision;entry.Data.ManualSnapshot=false;
             if(entry.Data.ParametricPrototype)ViewAnnotationDrawing.Sync(db,tr,mark,entry,rawCurves,captureAnnotationOffsets);
+            // Capturing a native arrow override can promote the model schema.
+            // Stamp the resulting model, not its pre-capture version.
+            entry.Data.SourceHash=Signature(mark);
             Save(entry.Reference,tr,entry.Data);
         }
         internal static void Migrate(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,Point3d backupAt)

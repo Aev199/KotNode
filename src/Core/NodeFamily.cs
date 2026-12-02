@@ -26,6 +26,7 @@ namespace KotNode.Core
         public double OffsetY { get; set; }
         public List<ViewLineOverride> LineOverrides { get; set; }=new List<ViewLineOverride>();
         public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
+        public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
         public List<ViewDimension> Dimensions { get; set; }=new List<ViewDimension>();
         public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
         public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
@@ -51,7 +52,8 @@ namespace KotNode.Core
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
-                var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(d=>new[]{d.AnchorA,d.AnchorB})
+                var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(d=>new[]{d.AnchorA,d.AnchorB,d.Vertex})
+                    .Concat((v.Breaks??new List<ViewBreak>()).SelectMany(b=>new[]{b.A,b.B}))
                     .Concat((v.Leaders??new List<ViewLeader>()).Select(l=>l.Target))
                     .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
                     .Concat((v.SectionCallouts??new List<ViewSectionCallout>()).SelectMany(c=>new[]{c.Start,c.End}));
@@ -99,6 +101,8 @@ namespace KotNode.Core
                     var old=v.Id;v.Id=Guid.NewGuid();
                     if(old!=Guid.Empty)viewIds.Add(old,v.Id);
                 }
+                foreach(var v in copy.Views)
+                    foreach(var leader in v.Leaders??new List<ViewLeader>()){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
                 foreach(var v in copy.Views)
                     foreach(var callout in v.SectionCallouts??new List<ViewSectionCallout>())
                     {

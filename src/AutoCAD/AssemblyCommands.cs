@@ -1052,12 +1052,16 @@ namespace KotNode.AutoCAD
                     return;
                 }
 
-                var styleOpt=new PromptKeywordOptions("\nТип шва [Site/Factory/Hidden] <Site>: "){AllowNone=true};
-                foreach(var k in new[]{"Site","Factory","Hidden"})styleOpt.Keywords.Add(k);
+                var styleOpt=new PromptKeywordOptions("\nТип шва [Site/Factory] <Site>: "){AllowNone=true};
+                foreach(var k in new[]{"Site","Factory"})styleOpt.Keywords.Add(k);
                 styleOpt.Keywords.Default="Site";
                 var styleAns=ed.GetKeywords(styleOpt);
                 if(styleAns.Status!=PromptStatus.OK&&styleAns.Status!=PromptStatus.None)return;
-                var style=styleAns.StringResult=="Factory"?ViewWeldStyle.Factory:styleAns.StringResult=="Hidden"?ViewWeldStyle.Hidden:ViewWeldStyle.Site;
+                var style=styleAns.StringResult=="Factory"?ViewWeldStyle.Factory:ViewWeldStyle.Site;
+                var visibility=new PromptKeywordOptions("\nВидимость шва [Visible/Hidden] <Visible>: "){AllowNone=true};
+                visibility.Keywords.Add("Visible");visibility.Keywords.Add("Hidden");visibility.Keywords.Default="Visible";
+                var visibilityAnswer=ed.GetKeywords(visibility);if(visibilityAnswer.Status!=PromptStatus.OK&&visibilityAnswer.Status!=PromptStatus.None)return;
+                bool hiddenWeld=visibilityAnswer.StringResult=="Hidden";
 
                 var scopeOpt=new PromptKeywordOptions("\nОбласть [Segment/Fragment/Edge] <Segment>: "){AllowNone=true};
                 foreach(var k in new[]{"Segment","Fragment","Edge"})scopeOpt.Keywords.Add(k);
@@ -1077,9 +1081,9 @@ namespace KotNode.AutoCAD
                 EditableViewCache selected=null;
                 while(true)
                 {
-                    var prompt="\n["+WeldStyleLabel(style)+" k="+legMm.ToString("0.#")+" | "+ScopeLabel(whole,partial)+"] Укажите кромку вида (Enter — применить, Esc — отменить) [Site/Factory/Hidden/Segment/Fragment/Edge/Leg/Undo]: ";
+                    var prompt="\n["+WeldStyleLabel(style)+(hiddenWeld?" невидимый":" видимый")+" k="+legMm.ToString("0.#")+" | "+ScopeLabel(whole,partial)+"] Укажите кромку вида (Enter — применить, Esc — отменить) [Site/Factory/Visible/Hidden/Segment/Fragment/Edge/Leg/Undo]: ";
                     var opt=new PromptPointOptions(prompt){AllowNone=true};
-                    foreach(var k in new[]{"Site","Factory","Hidden","Segment","Fragment","Edge","Leg","Undo"})opt.Keywords.Add(k);
+                    foreach(var k in new[]{"Site","Factory","Visible","Hidden","Segment","Fragment","Edge","Leg","Undo"})opt.Keywords.Add(k);
                     var hitPt=ed.GetPoint(opt);
                     if(hitPt.Status==PromptStatus.None)break;
                     if(hitPt.Status==PromptStatus.Keyword)
@@ -1088,7 +1092,8 @@ namespace KotNode.AutoCAD
                         {
                             case "Site": style=ViewWeldStyle.Site;break;
                             case "Factory": style=ViewWeldStyle.Factory;break;
-                            case "Hidden": style=ViewWeldStyle.Hidden;break;
+                            case "Hidden": hiddenWeld=true;break;
+                            case "Visible": hiddenWeld=false;break;
                             case "Segment": whole=false;partial=false;break;
                             case "Fragment": whole=false;partial=true;break;
                             case "Edge": whole=true;partial=false;break;
@@ -1187,11 +1192,12 @@ namespace KotNode.AutoCAD
                     }
                     catch(System.IO.InvalidDataException ex){ed.WriteMessage("\n"+ex.Message);continue;}
 
+                    foreach(var item in step.Welds)item.IsHidden=hiddenWeld;
                     var previewStrokes=ViewWelds.Build(hitView.RawCurves,step.Welds,hitView.AnnotationScale,out _);
                     step.Transients.AddRange(AddWeldPreviewTransients(previewStrokes,hitView.ToWorld));
                     steps.Add(step);
                     selected=hitView;
-                    ed.WriteMessage("\n["+WeldStyleLabel(style)+" k="+legMm.ToString("0.#")+"] Добавлен шов. Всего швов в серии: "+steps.Sum(s=>s.Welds.Count));
+                    ed.WriteMessage("\n["+WeldStyleLabel(style)+(hiddenWeld?" невидимый":" видимый")+" k="+legMm.ToString("0.#")+"] Добавлен шов. Всего швов в серии: "+steps.Sum(s=>s.Welds.Count));
                 }
 
                 var allWelds=steps.SelectMany(s=>s.Welds).ToList();

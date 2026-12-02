@@ -53,7 +53,8 @@ namespace KotNode.AutoCAD
         static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
             var result=new List<ViewAnchor>();
-            foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.Add(dim.AnchorA);result.Add(dim.AnchorB);}
+            foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.Add(dim.AnchorA);result.Add(dim.AnchorB);result.Add(dim.Vertex);}
+            foreach(var item in d.Breaks??new List<ViewBreak>()){result.Add(item.A);result.Add(item.B);}
             foreach(var leader in d.Leaders??new List<ViewLeader>())result.Add(leader.Target);
             foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
@@ -89,6 +90,7 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
@@ -132,15 +134,24 @@ namespace KotNode.AutoCAD
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(entity.ExtensionDictionary,OpenMode.ForRead),LineSourceTag,chain.Segments[0],tr);
                     }
                 }
+            foreach(var item in data.Breaks??new List<ViewBreak>())
+            {
+                var points=ViewBreaks.Build(item,rawCurves,mark);
+                if(points.Count==0){data.UnmatchedAnnotations++;continue;}
+                using(var poly=new Polyline(points.Count))
+                {
+                    for(int i=0;i<points.Count;i++)poly.AddVertexAt(i,new Point2d(points[i].X,points[i].Y),0,0,0);
+                    var breakId=AssemblyViews.StoreCurve(block,tr,db,poly,AssemblyViews.VisibleLayer,1);
+                    ((Entity)tr.GetObject(breakId,OpenMode.ForWrite)).LinetypeId=continuous;
+                }
+            }
             foreach(var stroke in weldStrokes)
                 using(var line=new Line(new Point3d(stroke.X0,stroke.Y0,0),new Point3d(stroke.X1,stroke.Y1,0)))
                 {
-                    double len=Math.Sqrt((stroke.X1-stroke.X0)*(stroke.X1-stroke.X0)+(stroke.Y1-stroke.Y0)*(stroke.Y1-stroke.Y0));
-                    double ltScale=stroke.Hidden&&len>1e-6?ViewLineOverrides.HiddenLineScale(len,scale,globalScale,period):1;
-                    var lineId=AssemblyViews.StoreCurve(block,tr,db,line,AssemblyViews.WeldLayer,ltScale);
+                    var lineId=AssemblyViews.StoreCurve(block,tr,db,line,AssemblyViews.WeldLayer,1);
                     var entity=(Entity)tr.GetObject(lineId,OpenMode.ForWrite);
-                    entity.LinetypeId=stroke.Hidden?dashed:continuous;
-                    entity.LinetypeScale=ltScale;
+                    entity.LinetypeId=continuous;
+                    entity.LinetypeScale=1;
                 }
             foreach(var patch in sectionWelds)
                 for(int i=1;i<patch.Points.Count-1;i++)

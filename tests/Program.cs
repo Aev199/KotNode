@@ -55,6 +55,8 @@ class Program
   Check(ViewGeometryStamp.Record((string)null)!=ViewGeometryStamp.Record(""),"view stamp null distinct");
   StabilizationTests.Run();
   WeldEditingTests.Run();
+  DraftingToolsTests.Run();
+  LineScopeTests.Run();
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
   PolygonFormulaTests.Run();

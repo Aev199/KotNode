@@ -42,12 +42,18 @@ namespace KotNode.AutoCAD
             "NAUPDATEVIEW",
             "NAUPDATEVIEWS",
             "NALINEEDIT",
+            "NALINEFIX",
             "NAWELD",
             "NAWELDEDIT",
             "NAWELDSECTION",
+            "NAWELDDELETE",
+            "NAWELDGROUP",
+            "NAWELDGROUPDELETE",
             "NALINERESET",
             "NAWELDRESET",
             "NADIM",
+            "NAANGDIM",
+            "NABREAK",
             "NAPOS",
             "NAWELDLEADER",
             "NAAXIS",
@@ -173,6 +179,8 @@ namespace KotNode.AutoCAD
                         R(steel,1,1,9,2); R(steel,1,4,9,2); R(steel,1,7,9,2); P(green,10,7,14,7,14,5,16,9,14,12,14,10,12,10,12,14,5,14,5,16,1,12,5,9,5,11,10,11); break;
                     case "NALINEEDIT":
                         R(steel,1,3,14,2); R(steel,1,8,4,2); R(steel,7,8,4,2); R(steel,13,8,2,2); P(amber,8,14,13,9,15,11,10,16,8,16); break;
+                    case "NALINEFIX":
+                        R(steel,1,7,14,2); R(green,1,2,2,12); R(green,13,2,2,12); P(green,5,12,7,10,9,12,13,7,15,9,9,15); break;
                     case "NAWELD":
                         R(steel,1,12,14,3); R(steel,12,1,3,11); P(amber,4,12,12,4,12,12); break;
                     case "NAWELDEDIT":
@@ -183,6 +191,16 @@ namespace KotNode.AutoCAD
                         R(steel,1,3,14,2); R(steel,1,8,4,2); R(steel,7,8,4,2); R(steel,13,8,2,2); P(red,9,10,10,9,12,11,14,9,15,10,13,12,15,14,14,15,12,13,10,15,9,14,11,12); break;
                     case "NAWELDRESET":
                         R(steel,1,12,13,3); R(steel,11,5,3,7); P(steel,5,12,11,6,11,12); P(red,1,2,2,1,4,3,6,1,7,2,5,4,7,6,6,7,4,5,2,7,1,6,3,4); break;
+                    case "NAWELDDELETE":
+                        R(steel,1,4,3,8); R(steel,6,4,3,8); P(red,10,8,12,6,15,9,16,8,16,12,14,12,12,10,10,12,8,10); break;
+                    case "NAWELDGROUP":
+                        R(steel,2,3,2,8); R(steel,6,3,2,8); R(steel,10,3,2,8); R(green,1,13,13,2); R(green,1,10,2,5); R(green,12,10,2,5); break;
+                    case "NAWELDGROUPDELETE":
+                        R(steel,1,2,2,8); R(steel,5,2,2,8); R(steel,9,2,2,8); R(red,1,12,14,3); break;
+                    case "NAANGDIM":
+                        R(steel,1,2,2,13); P(steel,2,13,13,2,15,4,4,15); R(amber,5,6,2,5); R(amber,7,9,3,2); break;
+                    case "NABREAK":
+                        R(steel,1,1,2,14); R(steel,13,1,2,14); P(amber,2,5,6,3,10,9,14,7,14,10,9,12,5,6,2,8); break;
                     case "NADIM":
                         R(steel,1,1,2,14); R(steel,13,1,2,14); P(steel,3,8,7,5,7,7,9,7,9,5,13,8,9,11,9,9,7,9,7,11); break;
                     case "NAPOS":
