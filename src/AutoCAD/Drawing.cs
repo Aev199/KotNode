@@ -70,6 +70,7 @@ namespace KotNode.AutoCAD
                 if(lt.Has(name)) continue;
                 if(!lt.IsWriteEnabled)lt.UpgradeOpen();var l=new LayerTableRecord{Name=name,Color=Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci,(short)(name=="NP_AXIS"?3:7))};lt.Add(l);tr.AddNewlyCreatedDBObject(l,true);
             }
+            CadPalette.Ensure(db,tr);
             var styles=(TextStyleTable)tr.GetObject(db.TextStyleTableId,OpenMode.ForRead);
             if(!styles.Has("NP_ISOCPEUR")) { styles.UpgradeOpen();var s=new TextStyleTableRecord{Name="NP_ISOCPEUR",FileName="isocpeur.ttf"};styles.Add(s);tr.AddNewlyCreatedDBObject(s,true); }
         }
@@ -156,7 +157,7 @@ namespace KotNode.AutoCAD
                     if(manualText)text=Pt(Drafting.KeepOffset(Xy(d.TextPosition),oldOrigin+oldText,p.TextAt==null?Xy(World(view,p.Line)):Xy(World(view,p.TextAt))));
                 }
                 if(newObject){if(d!=null){Upgrade(d);d.Erase();}d=MakeDimension(db,tr,view,p);d.SetDatabaseDefaults(db);Add(space,d,tr);}else Upgrade(d);
-                d.DimensionStyle=DimStyle(db,tr);d.Layer="NP_ANNOTATION";d.Dimscale=link.AnnotationScale;d.Dimtxt=2.5;d.Dimasz=1.875;d.Dimlfac=1;d.Dimdec=p.Precision;d.DimensionText=p.Text??"";d.Annotative=AnnotativeStates.False;
+                d.DimensionStyle=DimStyle(db,tr);CadPalette.Dimension(d);d.Dimscale=link.AnnotationScale;d.Dimtxt=2.5;d.Dimasz=1.875;d.Dimlfac=1;d.Dimdec=p.Precision;d.DimensionText=p.Text??"";d.Annotative=AnnotativeStates.False;
                 DimensionGeometry(d,view,p,line);
                 if(manualText||p.TextAt!=null)d.TextPosition=text;else d.UsingDefaultTextPosition=true;
                 d.RecomputeDimensionBlock(true);
@@ -173,9 +174,9 @@ namespace KotNode.AutoCAD
                 var item=children.SingleOrDefault(e=>e.Item2.Role=="leader:"+p.Key);
                 if(item==null&&p.Key=="weld-main")item=children.SingleOrDefault(e=>e.Item2.Role=="leader");
                 var ml=item?.Item1 as MLeader;bool fresh=ml==null;
-                if(fresh){ml=new MLeader();ml.SetDatabaseDefaults(db);ml.ContentType=ContentType.MTextContent;ml.Layer="NP_ANNOTATION";ml.Annotative=AnnotativeStates.False;ml.TextHeight=link.AnnotationScale*2.5;ml.ArrowSize=link.AnnotationScale*2.5;ml.DoglegLength=link.AnnotationScale*5;Add(space,ml,tr);}else Upgrade(ml);
+                if(fresh){ml=new MLeader();ml.SetDatabaseDefaults(db);ml.ContentType=ContentType.MTextContent;ml.Layer="NP_ANNOTATION";ml.Annotative=AnnotativeStates.False;ml.TextHeight=link.AnnotationScale*2.5;ml.ArrowSize=link.AnnotationScale*2.5;ml.DoglegLength=link.AnnotationScale*5;Add(space,ml,tr);}else Upgrade(ml);CadPalette.Leader(ml);
                 using(var text=fresh?new MText():ml.MText)
-                {text.Contents=p.Text;if(fresh){text.TextHeight=link.AnnotationScale*2.5;text.TextStyleId=TextStyle(db,tr);}ml.MText=text;}
+                {text.ColorIndex=0;text.Contents=p.Text;if(fresh){text.TextHeight=link.AnnotationScale*2.5;text.TextStyleId=TextStyle(db,tr);}ml.MText=text;}
                 var tag=Child(link,"leader:"+p.Key);var lines=item?.Item2.LeaderLines;
                 if(lines==null)lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(i=>ml.GetLeaderLineIndexes(i).Cast<int>()).Take(p.Tips.Count).ToArray();
                 var indexes=new List<int>();
@@ -296,7 +297,7 @@ namespace KotNode.AutoCAD
             }
             if(fresh){t.Rows[0].Height=h*3;t.Cells[0,0].TextHeight=h*1.2;Add(space,t,tr);}
             Diagnostics.Step("Таблица: GenerateLayout");
-            t.GenerateLayout();return t;
+            CadPalette.Table(t);t.GenerateLayout();return t;
         }
         static Table LocalSpec(Database db,Transaction tr,BlockTableRecord space,Project project,NodeMark mark,Point3d at,double scale,Table old)
         {

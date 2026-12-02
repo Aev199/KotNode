@@ -103,6 +103,7 @@ namespace KotNode.AutoCAD
                 t.Cells[0,0].TextHeight=h*1.2;
                 space.AppendEntity(t);tr.AddNewlyCreatedDBObject(t,true);
             }
+            CadPalette.Table(t);
             t.GenerateLayout();
             return t;
         }

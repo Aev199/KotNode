@@ -55,6 +55,7 @@ namespace KotNode.AutoCAD
                 var l=new LayerTableRecord{Name=AnnoLayer,Color=Color.FromColorIndex(ColorMethod.ByAci,7),LinetypeObjectId=types["Continuous"],LineWeight=LineWeight.LineWeight018};
                 layers.Add(l);tr.AddNewlyCreatedDBObject(l,true);
             }
+            CadPalette.Ensure(db,tr);
             var styles=(TextStyleTable)tr.GetObject(db.TextStyleTableId,OpenMode.ForRead);
             if(!styles.Has("NA_ISOCPEUR"))
             {
@@ -310,7 +311,7 @@ namespace KotNode.AutoCAD
                 }
                 else dim.UpgradeOpen();
                 dim.DimensionStyle=dimStyle;
-                dim.Layer=AnnoLayer;
+                CadPalette.Dimension(dim);
                 dim.Dimscale=scale;
                 dim.Dimtxt=2.5;dim.Dimasz=1.875;dim.Dimtsz=1.25;dim.Dimdle=1.25;dim.Dimsd1=false;dim.Dimsd2=false;dim.Dimlfac=1;dim.Dimdec=rd.Source.Precision;
                 dim.DimensionText=rd.Source.TextOverride??"";
@@ -364,6 +365,7 @@ namespace KotNode.AutoCAD
                     space.AppendEntity(ml);tr.AddNewlyCreatedDBObject(ml,true);
                 }
                 else ml.UpgradeOpen();
+                CadPalette.Leader(ml);
                 ml.TextHeight=scale*2.5;ml.ArrowSize=scale*2.5;ml.DoglegLength=scale*5;
                 ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position,rl.Source.Kind==ViewLeaderKind.Weld);
                 if(rl.Source.HasArrowOverride)
@@ -386,6 +388,7 @@ namespace KotNode.AutoCAD
                 {
                     // Force a font that contains the right-angle weld leg sign; do not change the drawing text style.
                     mtext.Contents=rl.Source.Kind==ViewLeaderKind.Weld?rl.Text.Replace("◺","{\\fSegoe UI Symbol|b0|i0;◺}"):rl.Text;
+                    mtext.ColorIndex=0;
                     mtext.TextHeight=scale*2.5;
                     if(fresh)mtext.TextStyleId=textStyle;
                     ml.MText=mtext;

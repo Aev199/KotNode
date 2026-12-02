@@ -123,7 +123,7 @@ namespace KotNode.AutoCAD
             }
             foreach(var instance in mark.Instances)
                 if(result.TryGetValue(instance.Id,out var reference))
-                    instance.Placement=Placement(reference);
+                    {instance.Placement=Placement(reference);CadPalette.Part(db,tr,reference,mark.Parts.Single(p=>p.Id==instance.PartId));}
             if(!restoreMissing)
                 mark.RemoveMissingInstances(result.Keys);
             mark.Validate();
@@ -416,7 +416,7 @@ namespace KotNode.AutoCAD
                 foreach(var solid in solids)
                 {
                     var body=(Solid3d)solid.Clone();
-                    body.SetDatabaseDefaults(db);body.Layer="0";
+                    body.SetDatabaseDefaults(db);body.Layer="0";body.ColorIndex=0;
                     block.AppendEntity(body);tr.AddNewlyCreatedDBObject(body,true);
                 }
                 return id;
@@ -432,6 +432,7 @@ namespace KotNode.AutoCAD
             reference.TransformBy(Transform(instance.Placement));
             space.AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
             Tag(reference,tr,mark,instance);
+            CadPalette.Part(db,tr,reference,mark.Parts.Single(p=>p.Id==instance.PartId));
             return reference;
         }
         internal static void Move(BlockReference reference,RigidPlacement placement)
