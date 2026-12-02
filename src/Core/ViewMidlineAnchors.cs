@@ -54,6 +54,55 @@ namespace KotNode.Core
             }
             return result;
         }
+        // An end-centre is a separate semantic reference, not a nearest point
+        // on a single edge. It is offered for a slender, axis-aligned projected
+        // rectangular plate even if the end edge coincides with a support.
+        public static List<AnchorSnap> PlateEndCandidates(AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> raw,double x,double y,double tolerance)
+        {
+            var result=new List<AnchorSnap>();
+            if(mark==null||!Guard.Positive(tolerance))return result;
+            var plates=new HashSet<Guid>(mark.Parts.Where(p=>p.Kind==PartKind.RectangularPlate).Select(p=>p.Id));
+            var instances=new HashSet<Guid>(mark.Instances.Where(i=>plates.Contains(i.PartId)&&ArrayExclusions.IsActive(mark,i.Id)).Select(i=>i.Id));
+            foreach(var group in raw.Where(c=>instances.Contains(c.InstanceId)&&ViewLineOverrides.HasSource(c)).GroupBy(c=>c.InstanceId))
+            {
+                var curves=group.ToList();
+                if(curves.Any(c=>c.Circular||Math.Abs(c.X1-c.X0)>1e-5&&Math.Abs(c.Y1-c.Y0)>1e-5))continue;
+                var pts=curves.SelectMany(c=>new[]{c.At(0),c.At(1)}).ToList();
+                double minX=pts.Min(p=>p.X),maxX=pts.Max(p=>p.X),minY=pts.Min(p=>p.Y),maxY=pts.Max(p=>p.Y);
+                double dx=maxX-minX,dy=maxY-minY;
+                if(dx<1e-6||dy<1e-6||Math.Min(dx,dy)*3>Math.Max(dx,dy))continue;
+                // Both long sides must be represented. A coincident or
+                // suppressed short end does not prevent a centre reference.
+                bool vertical=dy>dx;
+                Func<ParametricProjection.Curve2,double,bool> side=(c,k)=>vertical
+                    ?Math.Abs(c.X0-k)<1e-5&&Math.Abs(c.X1-k)<1e-5&&Math.Abs(c.Y1-c.Y0)>1e-5
+                    :Math.Abs(c.Y0-k)<1e-5&&Math.Abs(c.Y1-k)<1e-5&&Math.Abs(c.X1-c.X0)>1e-5;
+                if(!curves.Any(c=>side(c,vertical?minX:minY))||!curves.Any(c=>side(c,vertical?maxX:maxY)))continue;
+                foreach(int sign in new[]{-1,1})
+                {
+                    double end=vertical?(sign<0?minY:maxY):(sign<0?minX:maxX);
+                    double along=vertical?y:x,across=vertical?x:y;
+                    double lo=vertical?minX:minY,hi=vertical?maxX:maxY;
+                    if(Math.Abs(along-end)>tolerance||across<lo-tolerance||across>hi+tolerance)continue;
+                    var p=vertical?new Point2((minX+maxX)/2,end):new Point2(end,(minY+maxY)/2);
+                    result.Add(new AnchorSnap{Anchor=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=group.Key,Axis=vertical?1:0,Sign=sign},Point=p,Distance=Distance(p,x,y),Label="Центр торца ребра (ось детали)"});
+                }
+            }
+            return result;
+        }
+        public static List<AnchorSnap> AnnotationCandidates(IList<CurveChain> displayed,IList<ParametricProjection.Curve2> raw,AssemblyMark mark,double x,double y,double tolerance,bool preferCenter,bool circlesOnly)
+        {
+            var result=ViewAnnotations.SnapCandidates(displayed,x,y,tolerance,preferCenter,circlesOnly,true);
+            if(preferCenter||circlesOnly)return result;
+            // The displayed chains can have a manually suppressed side. The
+            // model's raw projection is still available for associative axes.
+            foreach(var s in SnapCandidates(raw,x,y,tolerance))
+                if(!result.Any(r=>r.Anchor.Kind==ViewAnchorKind.EdgeMidline&&r.Anchor.InstanceId==s.Anchor.InstanceId&&
+                    r.Anchor.SourceKey==s.Anchor.SourceKey&&r.Anchor.Secondary.SourceKey==s.Anchor.Secondary.SourceKey&&Distance(r.Point,s.Point.X,s.Point.Y)<1e-6))
+                    result.Add(s);
+            result.AddRange(PlateEndCandidates(mark,raw,x,y,tolerance));
+            return result.OrderBy(s=>s.Distance).ThenBy(s=>s.Anchor.InstanceId).ToList();
+        }
         public static Point2 Resolve(ViewAnchor anchor,IList<ParametricProjection.Curve2> curves,AssemblyMark mark)
         {
             var a=Json.Copy(anchor);a.Kind=ViewAnchorKind.EdgePoint;a.Secondary=null;

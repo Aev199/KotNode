@@ -90,7 +90,7 @@ namespace KotNode.AutoCAD
                 var local=world.TransformBy(v.ToLocal);
                 var candidates=circlesOnly?v.RawCurves.Where(ViewLineOverrides.HasSource)
                     .GroupBy(c=>new{c.InstanceId,c.SourceKey}).Select(g=>new CurveChain{InstanceId=g.Key.InstanceId,SourceKey=g.Key.SourceKey,Segments=g.ToList()}).ToList():v.Chains;
-                hits.AddRange(ViewAnnotations.SnapCandidates(candidates,local.X,local.Y,tol,preferCenter,circlesOnly,true).Select(s=>Tuple.Create(v,s)));
+                hits.AddRange(ViewMidlineAnchors.AnnotationCandidates(candidates,v.RawCurves,v.Mark,local.X,local.Y,tol,preferCenter,circlesOnly).Select(s=>Tuple.Create(v,s)));
             }
             if(hits.Count==0){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
             hits=hits.OrderBy(h=>h.Item2.Distance).ToList();
@@ -128,6 +128,7 @@ namespace KotNode.AutoCAD
         }
         static string SnapEdgeLabel(ViewSnapContext view,ViewAnchor anchor)
         {
+            if(anchor.Kind==ViewAnchorKind.PartExtremum)return anchor.Axis==1?(anchor.Sign>0?"верхний торец":"нижний торец"):(anchor.Sign>0?"правый торец":"левый торец");
             var c=view.RawCurves.FirstOrDefault(p=>p.InstanceId==anchor.InstanceId&&p.SourceKey==anchor.SourceKey);
             if(c==null)return anchor.SourceKey??"";
             string direction=c.Circular?"дуга":Math.Abs(c.X1-c.X0)<1e-6?"вертикальная":Math.Abs(c.Y1-c.Y0)<1e-6?"горизонтальная":"наклонная";

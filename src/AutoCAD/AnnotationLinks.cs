@@ -23,6 +23,7 @@ namespace KotNode.AutoCAD
                 form.Choice("Привязать к","mode",new Dictionary<string,string>{{"instance","Конкретному экземпляру"},{"array","Роли / ячейке массива"}},"instance");
                 form.Choice("Столбец / элемент","column",Roles(),"Cell");form.Number("Индекс столбца (с 1)","x",index%columns+1);
                 bool grid=rule.Kind==PlacementRuleKind.RectangularArray;
+                form.Height=grid?270:215;
                 if(grid){form.Choice("Ряд","row",Roles(),"Cell");form.Number("Индекс ряда (с 1)","y",index/columns+1);}
                 Action enabled=()=>{
                     bool array=form.Get("mode")=="array";form.EnabledField("column",array);form.EnabledField("x",array&&form.Get("column")=="Cell");

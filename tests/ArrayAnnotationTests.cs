@@ -87,6 +87,30 @@ static class ArrayAnnotationTests
         before=Json.Copy(repeatMark);repeatMark.PlacementRules.Last().ExprCount="4";ParametricEngine.Solve(repeatMark);
         ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader});
         Check(repeatWelds.Count==4&&repeatWelds.Last().Id==added&&ArrayWeldAnnotations.Targets(repeatLeader,repeatMark,repeatWelds).Count==4,"regrowth restores identical weld ID without duplication");
+        // Real side projection: local plate thickness projects along world X.
+        var ribMark=new AssemblyMark();
+        var rib=ribMark.AddPart(new PartDefinition{Name="Ребро",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=80,Width=120,Thickness=8}},
+            new RigidPlacement{AxisX=new Vector3(0,0,-1),AxisY=new Vector3(0,1,0)});
+        ribMark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.LinearArray,TargetInstanceId=rib.Id,ExprX="100",ExprCount="3"});
+        ParametricEngine.Solve(ribMark);
+        var ribRule=ribMark.PlacementRules.Last();var lastRib=ArrayAnchors.Cells(ribRule).Last();
+        var ribCurves=ParametricProjection.BuildStable(ribMark,new RigidPlacement(),false,true).Curves;
+        var ribSnaps=ViewMidlineAnchors.AnnotationCandidates(ViewLineOverrides.Chain(ribCurves),ribCurves,ribMark,204,120,6,false,false);
+        var endCenter=ribSnaps.Single(c=>c.Anchor.InstanceId==lastRib&&c.Anchor.Kind==ViewAnchorKind.PartExtremum);
+        Check(Math.Abs(endCenter.Point.X-204)<1e-6&&Math.Abs(endCenter.Point.Y-120)<1e-6,"real third rib has an explicit projected end centre");
+        var axisSnap=ribSnaps.First(c=>c.Anchor.InstanceId==lastRib&&c.Anchor.Kind==ViewAnchorKind.EdgeMidline);
+        var roleCenter=ArrayAnchors.Bind(endCenter.Anchor,ribRule,ArrayAnchorRole.Last,ArrayAnchorRole.First,2,0);
+        var roleAxis=ArrayAnchors.Bind(axisSnap.Anchor,ribRule,ArrayAnchorRole.Last,ArrayAnchorRole.First,2,0);
+        Check(Math.Abs(ViewAnnotations.ResolveAnchor(roleAxis,ribCurves,null,20,out _,null,ribMark).X-204)<1e-6,"array role resolves both semantic midline edges");
+        // Even if one side is missing from the displayed chains, raw geometry
+        // provides the same candidate; the ordinary corner still works.
+        var visibleRibs=ribCurves.Where(c=>c.InstanceId!=lastRib||Math.Abs(c.X0-208)>1e-6||Math.Abs(c.X1-208)>1e-6).ToList();
+        Check(ViewMidlineAnchors.AnnotationCandidates(ViewLineOverrides.Chain(visibleRibs),ribCurves,ribMark,204,120,6,false,false)
+            .Any(c=>c.Anchor.InstanceId==lastRib&&c.Anchor.Kind==ViewAnchorKind.EdgeMidline),"raw geometry restores axis candidate when a displayed side is suppressed");
+        ribMark.PlacementRules.Last().ExprCount="4";ribMark.Parts[0].Plate.Thickness=12;ParametricEngine.Solve(ribMark);
+        ribCurves=ParametricProjection.BuildStable(ribMark,new RigidPlacement(),false,true).Curves;
+        Check(Math.Abs(ViewAnnotations.ResolveAnchor(Json.Copy(roleCenter),ribCurves,null,20,out _,null,ribMark).X-306)<1e-6,"last rib end centre follows count and thickness after serialization");
+        Check(Math.Abs(ViewAnnotations.ResolveAnchor(Json.Copy(roleAxis),ribCurves,null,20,out _,null,ribMark).X-306)<1e-6,"both midline edges follow new last rib after resize");
         var scene=ViewComposition.Scene(m,null);var projected=ParametricProjection.BuildStable(scene,new RigidPlacement(),false,true).Curves;
         var actual=new ViewDimension{Kind=ViewDimensionKind.Horizontal,AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=bolt.Id,Axis=0,Sign=1},
             Chain=new ViewDimensionChain{ArrayRuleId=rule.Id},OffsetY=-100};
