@@ -17,6 +17,7 @@ namespace KotNode.AutoCAD
             "NAACTIVEPICK",
             "NAFAMILYSAVE",
             "NANODERENAME",
+            "NANODESETTINGS",
             "NAMOVENODE",
             "NANODESELECT",
             "NAPIPE",
@@ -55,9 +56,11 @@ namespace KotNode.AutoCAD
             "NAWELDRESET",
             "NACOLORS",
             "NADIM",
+            "NADIMCHAIN",
             "NAANGDIM",
             "NABREAK",
             "NAPOS",
+            "NACOMBLEADER",
             "NAWELDLEADER",
             "NAAXIS",
             "NASECTIONMARK",
@@ -210,6 +213,12 @@ namespace KotNode.AutoCAD
                         R(steel,1,1,2,14); R(steel,13,1,2,14); P(amber,2,5,6,3,10,9,14,7,14,10,9,12,5,6,2,8); break;
                     case "NACOLORS":
                         R(steel,1,2,6,5); R(amber,9,2,6,5); R(amber,1,9,6,5); R(steel,9,9,6,5); break;
+                    case "NADIMCHAIN":
+                        R(steel,1,7,14,2); R(amber,1,4,2,8); R(amber,7,4,2,8); R(amber,13,4,2,8); break;
+                    case "NACOMBLEADER":
+                        R(steel,1,4,14,2); P(amber,2,14,6,6,8,6,4,14); P(amber,9,14,13,6,15,6,11,14); break;
+                    case "NANODESETTINGS":
+                        R(steel,1,3,14,2); R(steel,1,11,14,2); R(amber,4,1,3,6); R(amber,10,9,3,6); break;
                     case "NADIM":
                         R(steel,1,1,2,14); R(steel,13,1,2,14); P(steel,3,8,7,5,7,7,9,7,9,5,13,8,9,11,9,9,7,9,7,11); break;
                     case "NAPOS":

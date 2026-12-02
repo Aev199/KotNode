@@ -66,7 +66,7 @@ namespace KotNode.AutoCAD
                             var data=new AssemblyViews.ViewData
                             {
                                 Id=vt.Id,Name=vt.Name,IsSection=vt.IsSection,FullCut=vt.FullCut,
-                                Hidden=vt.Hidden,NoHatch=vt.NoHatch,AnnotationScale=vt.AnnotationScale,
+                                Hidden=vt.Hidden,NoHatch=vt.NoHatch,AnnotationScale=mark.AnnotationScale??vt.AnnotationScale,
                                 ParametricPrototype=true,Frame=vt.Frame,
                                 FrameAnchorId=vt.FrameAnchorId,IncludedPartIds=vt.IncludedPartIds,
                                 RelativeFrame=vt.RelativeFrame,
@@ -91,21 +91,22 @@ namespace KotNode.AutoCAD
                         }
                     }
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
+                    double tableScale=mark.AnnotationScale??20;
                     double tableX=maxViewX+600;
                     double nextTableY=maxViewY;
                     var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
                     if(chosen.IncludeSpecTable)
                     {
-                        var spec=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),20,AssemblyReporting.BuildMarkSpec(mark));
+                        var spec=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkSpec(mark));
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(spec.ExtensionDictionary.IsNull?CreateExt(spec):spec.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=20,SelfHandle=spec.Handle.ToString()},tr);
-                        nextTableY=AssemblyTableDrawing.PositionBelow(spec,20).Y;
+                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=tableScale,SelfHandle=spec.Handle.ToString()},tr);
+                        nextTableY=AssemblyTableDrawing.PositionBelow(spec,tableScale).Y;
                     }
                     if(chosen.IncludeVrsTable)
                     {
-                        var vrs=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),20,AssemblyReporting.BuildMarkVrs(mark));
+                        var vrs=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkVrs(mark));
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(vrs.ExtensionDictionary.IsNull?CreateExt(vrs):vrs.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="vrs",AnnotationScale=20,SelfHandle=vrs.Handle.ToString()},tr);
+                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="vrs",AnnotationScale=tableScale,SelfHandle=vrs.Handle.ToString()},tr);
                     }
                     AssemblyDrawing.Save(doc.Database,tr,mark);
                     tr.Commit();
@@ -166,7 +167,7 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
-                        Schema=2,
+                        Schema=3,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views

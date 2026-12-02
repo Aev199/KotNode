@@ -53,9 +53,9 @@ namespace KotNode.AutoCAD
         internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
             var result=new List<ViewAnchor>();
-            foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.Add(dim.AnchorA);result.Add(dim.AnchorB);result.Add(dim.Vertex);}
+            foreach(var dim in d.Dimensions??new List<ViewDimension>()){result.AddRange(ArrayAnnotations.Anchors(dim));}
             foreach(var item in d.Breaks??new List<ViewBreak>()){result.Add(item.A);result.Add(item.B);}
-            foreach(var leader in d.Leaders??new List<ViewLeader>())result.Add(leader.Target);
+            foreach(var leader in d.Leaders??new List<ViewLeader>()){result.Add(leader.Target);result.AddRange(leader.ExtraTargets??new List<ViewAnchor>());}
             foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());

@@ -54,6 +54,13 @@ namespace KotNode.AutoCAD
             Action<Guid,string,ViewAnchor,Action<ViewAnchor>,Action> add=(id,label,anchor,set,remove)=>links.Add(new AnnotationLink{OwnerId=id,Label=label+" ["+id.ToString("N").Substring(0,6)+"]",Anchor=anchor,Set=set,Remove=remove});
             foreach(var d in data.Dimensions??new List<ViewDimension>())
             {
+                if(d.Chain!=null)
+                {
+                    add(d.Id,"Цепочка, шаблон точки массива",d.AnchorA,a=>d.AnchorA=a,()=>data.Dimensions.Remove(d));
+                    if(d.Chain.Start!=null)add(d.Id,"Цепочка, первая кромка",d.Chain.Start,a=>d.Chain.Start=a,()=>data.Dimensions.Remove(d));
+                    if(d.Chain.End!=null)add(d.Id,"Цепочка, вторая кромка",d.Chain.End,a=>d.Chain.End=a,()=>data.Dimensions.Remove(d));
+                    continue;
+                }
                 if(d.Kind==ViewDimensionKind.Angular)add(d.Id,"Угол, вершина",d.Vertex,a=>d.Vertex=a,()=>data.Dimensions.Remove(d));
                 add(d.Id,"Размер "+d.Kind+", точка 1",d.AnchorA,a=>d.AnchorA=a,()=>data.Dimensions.Remove(d));
                 if(d.Kind!=ViewDimensionKind.Diameter&&d.Kind!=ViewDimensionKind.Radius)add(d.Id,"Размер "+d.Kind+", точка 2",d.AnchorB,a=>d.AnchorB=a,()=>data.Dimensions.Remove(d));
@@ -63,7 +70,15 @@ namespace KotNode.AutoCAD
                 add(item.Id,"Обрыв, начало",item.A,a=>item.A=a,()=>data.Breaks.Remove(item));
                 add(item.Id,"Обрыв, конец",item.B,a=>item.B=a,()=>data.Breaks.Remove(item));
             }
-            foreach(var l in data.Leaders??new List<ViewLeader>())add(l.Id,"Выноска "+l.Kind,l.Target,a=>l.Target=a,()=>data.Leaders.Remove(l));
+            foreach(var l in data.Leaders??new List<ViewLeader>())
+            {
+                add(l.Id,"Выноска "+l.Kind,l.Target,a=>l.Target=a,()=>data.Leaders.Remove(l));
+                foreach(var target in (l.ExtraTargets??new List<ViewAnchor>()).ToList())
+                {
+                    var old=target;
+                    add(l.Id,"Гребёнка, ответвление "+(l.ExtraTargets.IndexOf(old)+2),old,a=>l.ExtraTargets[l.ExtraTargets.IndexOf(old)]=a,()=>l.ExtraTargets.Remove(old));
+                }
+            }
             foreach(var a in data.Axes??new List<ViewAxisMark>())add(a.Id,"Ось",a.Center,p=>a.Center=p,()=>data.Axes.Remove(a));
             foreach(var c in data.SectionCallouts??new List<ViewSectionCallout>())
             {
@@ -103,8 +118,27 @@ namespace KotNode.AutoCAD
                 else
                 {
                     bool circle=entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius))||entry.Data.Axes.Any(a=>a.Id==link.OwnerId);
-                    if(!PickAnchor(doc.Editor,views,"Укажите новую привязку на этом виде: ",circle,ref view,out var snap,circle))return;
-                    snap.Anchor.WeldId=link.Anchor?.WeldId??Guid.Empty;link.Set(snap.Anchor);
+                    AnchorSnap snap;
+                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint)
+                    {
+                        if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;
+                        snap=new AnchorSnap{Anchor=anchor};
+                    }
+                    else
+                    {
+                        if(!PickAnchor(doc.Editor,views,"Укажите новую привязку на этом виде: ",circle,ref view,out snap,circle))return;
+                        snap.Anchor.WeldId=link.Anchor?.WeldId??Guid.Empty;
+                    }
+                    var chain=entry.Data.Dimensions.FirstOrDefault(d=>d.Id==link.OwnerId&&d.Chain!=null&&ReferenceEquals(d.AnchorA,link.Anchor));
+                    var comb=entry.Data.Leaders.FirstOrDefault(l=>l.Id==link.OwnerId&&l.TargetArrayId!=Guid.Empty&&ReferenceEquals(l.Target,link.Anchor));
+                    if(chain!=null||comb!=null)
+                    {
+                        var owner=ArrayAnchors.Owner(mark,snap.Anchor.InstanceId);
+                        if(owner==null)throw new InvalidOperationException("Выберите элемент массива.");
+                        if(chain!=null)chain.Chain.ArrayRuleId=owner.Id;
+                        if(comb!=null)comb.TargetArrayId=owner.Id;
+                    }
+                    link.Set(snap.Anchor);
                 }
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
