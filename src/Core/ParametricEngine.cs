@@ -10,6 +10,7 @@ namespace KotNode.Core
     {
         public string Name { get; set; }="";
         public string Label { get; set; }="";
+        public string Group { get; set; }="";
         public double Value { get; set; }
         public string Formula { get; set; }="";
         public string Unit { get; set; }="мм";
@@ -39,7 +40,7 @@ namespace KotNode.Core
         public List<VertexExpr> Outer { get; set; }=new List<VertexExpr>();
         public List<RoundHoleExpr> RoundHoles { get; set; }=new List<RoundHoleExpr>();
     }
-    public enum PlacementRuleKind { OffsetFromPart=0, OnPipeSurface=1, CircularArray=2, LinearArray=3, OnSupportFace=4 }
+    public enum PlacementRuleKind { OffsetFromPart=0, OnPipeSurface=1, CircularArray=2, LinearArray=3, OnSupportFace=4, RectangularArray=5 }
     public sealed class PlacementRule
     {
         public Guid Id { get; set; }=Guid.NewGuid();
@@ -55,6 +56,9 @@ namespace KotNode.Core
         public string ExprRotZDeg { get; set; }="0";
         public string ExprAngleDeg { get; set; }="0";
         public string ExprCount { get; set; }="1";
+        public string ExprCountY { get; set; }="1";
+        // Previous grid width preserves surviving cell identities when resized.
+        public int GridColumns { get; set; }
         public List<Guid> GeneratedInstanceIds { get; set; }=new List<Guid>();
     }
     public sealed class SolveReport
@@ -372,7 +376,7 @@ namespace KotNode.Core
                 Guard.Require(r!=null&&r.Id!=Guid.Empty&&ids.Add(r.Id)&&Enum.IsDefined(typeof(PlacementRuleKind),r.Kind),"Повреждено или повторено правило положения.");
                 Guard.Require(mark.Instances.Any(i=>i.Id==r.TargetInstanceId),"Целевой экземпляр правила положения отсутствует.");
                 Guard.Require(r.ReferenceInstanceId==Guid.Empty||mark.Instances.Any(i=>i.Id==r.ReferenceInstanceId),"Опорный экземпляр правила положения отсутствует.");
-                if(r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray)
+                if(PlacementArrays.IsArray(r.Kind))
                 {
                     foreach(var id in r.GeneratedInstanceIds??new List<Guid>())
                     {
@@ -403,7 +407,7 @@ namespace KotNode.Core
                     if(placements.TryGetValue(r.ReferenceInstanceId,out var parent))visit(parent);
                     if(generated.TryGetValue(r.ReferenceInstanceId,out var array))visit(array);
                 }
-                if(r.Kind==PlacementRuleKind.CircularArray||r.Kind==PlacementRuleKind.LinearArray)
+                if(PlacementArrays.IsArray(r.Kind))
                 {
                     if(placements.TryGetValue(r.TargetInstanceId,out var source))visit(source);
                     if(generated.TryGetValue(r.TargetInstanceId,out var array))visit(array);
@@ -523,29 +527,20 @@ namespace KotNode.Core
                         target.Placement=rel.InParent(refFrame);
                         report.UpdatedInstances++;
                     }
-                    else if(rule.Kind==PlacementRuleKind.CircularArray||rule.Kind==PlacementRuleKind.LinearArray)
+                    else if(PlacementArrays.IsArray(rule.Kind))
                     {
-                        int totalCount=(int)Math.Round(FormulaEngine.Evaluate(rule.ExprCount,report.Values));
-                        Guard.Require(totalCount>=1&&totalCount<=200,"Число элементов массива должно быть от 1 до 200.");
-                        int extra=totalCount-1;
-                        if(rule.GeneratedInstanceIds==null)rule.GeneratedInstanceIds=new List<Guid>();
-                        rule.GeneratedInstanceIds.RemoveAll(id=>!draft.Instances.Any(i=>i.Id==id));
-                        while(rule.GeneratedInstanceIds.Count>extra)
+                        int columns=PlacementArrays.Count(rule.ExprCount,report.Values);
+                        int rows=rule.Kind==PlacementRuleKind.RectangularArray?PlacementArrays.Count(rule.ExprCountY,report.Values):1;
+                        Guard.Require(columns*rows<=200,"В массиве допускается не более 200 элементов (с учётом исходного).");
+                        if(rule.Kind==PlacementRuleKind.RectangularArray)
                         {
-                            var remId=rule.GeneratedInstanceIds[rule.GeneratedInstanceIds.Count-1];
-                            rule.GeneratedInstanceIds.RemoveAt(rule.GeneratedInstanceIds.Count-1);
-                            draft.Instances.RemoveAll(i=>i.Id==remId);
-                            report.RemovedInstances.Add(remId);
+                            Guard.Require(Math.Abs(EvalOrZero(rule.ExprZ,report.Values))<1e-9,"Прямоугольная сетка строится в XY опоры: шаг Z должен быть 0.");
+                            Guard.Require(columns==1||Math.Abs(EvalOrZero(rule.ExprX,report.Values))>1e-9,"Для нескольких столбцов сетки задайте ненулевой шаг X.");
+                            Guard.Require(rows==1||Math.Abs(EvalOrZero(rule.ExprY,report.Values))>1e-9,"Для нескольких рядов сетки задайте ненулевой шаг Y.");
                         }
-                        while(rule.GeneratedInstanceIds.Count<extra)
-                        {
-                            var copy=new PartInstance{Id=Guid.NewGuid(),PartId=target.PartId,Placement=Json.Copy(target.Placement)};
-                            draft.Instances.Add(copy);
-                            rule.GeneratedInstanceIds.Add(copy.Id);
-                            report.AddedInstances.Add(copy.Id);
-                        }
-                        double sx=rule.Kind==PlacementRuleKind.LinearArray?EvalOrZero(rule.ExprX,report.Values):0;
-                        double sy=rule.Kind==PlacementRuleKind.LinearArray?EvalOrZero(rule.ExprY,report.Values):0;
+                        PlacementArrays.Resize(draft,rule,target,columns,rows,report);
+                        double sx=rule.Kind!=PlacementRuleKind.CircularArray?EvalOrZero(rule.ExprX,report.Values):0;
+                        double sy=rule.Kind!=PlacementRuleKind.CircularArray?EvalOrZero(rule.ExprY,report.Values):0;
                         double sz=rule.Kind==PlacementRuleKind.LinearArray?EvalOrZero(rule.ExprZ,report.Values):0;
                         // Express linear step in reference part frame (or WCS if none) so rotated beams step cleanly along their axis.
                         var refZ=refFrame.AxisX.Cross(refFrame.AxisY);
@@ -557,20 +552,27 @@ namespace KotNode.Core
                         if(rule.Kind==PlacementRuleKind.CircularArray)
                         {
                             double degrees=EvalOrZero(rule.ExprAngleDeg,report.Values)+EvalOrZero(rule.ExprRotZDeg,report.Values);
-                            stepAng=Math.Abs(degrees)<1e-12?2*Math.PI/totalCount:degrees*Math.PI/180.0;
+                            stepAng=Math.Abs(degrees)<1e-12?2*Math.PI/columns:degrees*Math.PI/180.0;
                         }
-                        for(int k=0;k<extra;k++)
+                        for(int k=0;k<rule.GeneratedInstanceIds.Count;k++)
                         {
                             var child=draft.Instances.Single(i=>i.Id==rule.GeneratedInstanceIds[k]);
+                            child.PartId=target.PartId;
                             child.PartId=target.PartId;
                             if(rule.Kind==PlacementRuleKind.CircularArray)
                                 child.Placement=RotateAroundAxis(target.Placement,refFrame,stepAng*(k+1));
                             else
                             {
                                 var o=target.Placement.Origin;
+                                int cell=k+1;
+                                var step=rule.Kind==PlacementRuleKind.RectangularArray
+                                    ?new Vector3(refFrame.AxisX.X*sx*(cell%columns)+refFrame.AxisY.X*sy*(cell/columns),
+                                        refFrame.AxisX.Y*sx*(cell%columns)+refFrame.AxisY.Y*sy*(cell/columns),
+                                        refFrame.AxisX.Z*sx*(cell%columns)+refFrame.AxisY.Z*sy*(cell/columns))
+                                    :new Vector3(worldStep.X*cell,worldStep.Y*cell,worldStep.Z*cell);
                                 child.Placement=new RigidPlacement
                                 {
-                                    Origin=new Vector3(o.X+worldStep.X*(k+1),o.Y+worldStep.Y*(k+1),o.Z+worldStep.Z*(k+1)),
+                                    Origin=new Vector3(o.X+step.X,o.Y+step.Y,o.Z+step.Z),
                                     AxisX=Json.Copy(target.Placement.AxisX),
                                     AxisY=Json.Copy(target.Placement.AxisY)
                                 };
@@ -592,6 +594,7 @@ namespace KotNode.Core
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
             if(RebarPathFormulas.HasBindings(draft))draft.Schema=Math.Max(draft.Schema,13);
+            if(draft.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))draft.Schema=Math.Max(draft.Schema,14);
             draft.Validate();
             // Commit validated draft back into mark
             mark.Schema=draft.Schema;

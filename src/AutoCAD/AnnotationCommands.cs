@@ -13,10 +13,11 @@ using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
 namespace KotNode.AutoCAD
 {
     // Stage 5: Associative view annotations (dimensions, position/weld leaders, axes, section marks).
-    public sealed class AnnotationCommands
+    public sealed partial class AnnotationCommands
     {
         sealed class ViewSnapContext
         {
+            public AssemblyMark Mark;
             public Guid ViewId;
             public string Name;
             public double AnnotationScale;
@@ -25,6 +26,7 @@ namespace KotNode.AutoCAD
             public List<CurveChain> Chains;
             public List<ParametricProjection.Curve2> RawCurves;
             public List<ViewWeldOverlay> Welds;
+            public Dictionary<Guid,string> PartLabels;
         }
         static double PickTol()
         {
@@ -58,12 +60,13 @@ namespace KotNode.AutoCAD
                     var world=entry.Reference.BlockTransform;
                     list.Add(new ViewSnapContext
                     {
-                        ViewId=entry.Data.Id,Name=entry.Data.Name,
+                        Mark=m,ViewId=entry.Data.Id,Name=entry.Data.Name,
                         AnnotationScale=entry.Data.AnnotationScale>0?entry.Data.AnnotationScale:20,
                         ToWorld=world,ToLocal=world.Inverse(),
                         RawCurves=ParametricViewDrawing.ComputeRawCurves(m,entry.Data),
                         Chains=ParametricViewDrawing.ComputeChains(m,entry.Data),
-                        Welds=entry.Data.Welds??new List<ViewWeldOverlay>()
+                        Welds=entry.Data.Welds??new List<ViewWeldOverlay>(),
+                        PartLabels=m.Instances.ToDictionary(i=>i.Id,i=>{var part=m.Parts.Single(p=>p.Id==i.PartId);return part.Name+(string.IsNullOrWhiteSpace(part.Position)?"":" (поз. "+part.Position+")");})
                     });
                 }
                 if(upgraded)AssemblyDrawing.Save(doc.Database,tr,m);
@@ -73,7 +76,7 @@ namespace KotNode.AutoCAD
             if(list.Count==0)throw new InvalidOperationException("Нет актуальных параметрических видов. Создайте или обновите вид (NAUPDATEVIEWS).");
             return list;
         }
-        static bool PickAnchor(Editor ed,List<ViewSnapContext> views,string prompt,bool preferCenter,ref ViewSnapContext locked,out AnchorSnap snap)
+        static bool PickAnchor(Editor ed,List<ViewSnapContext> views,string prompt,bool preferCenter,ref ViewSnapContext locked,out AnchorSnap snap,bool circlesOnly=false)
         {
             snap=null;
             var p=ed.GetPoint("\n"+prompt);
@@ -85,12 +88,16 @@ namespace KotNode.AutoCAD
             {
                 if(locked!=null&&v.ViewId!=locked.ViewId)continue;
                 var local=world.TransformBy(v.ToLocal);
-                var s=ViewAnnotations.SnapAnchor(v.Chains,local.X,local.Y,tol,preferCenter);
+                var candidates=circlesOnly?v.RawCurves.Where(ViewLineOverrides.HasSource)
+                    .GroupBy(c=>new{c.InstanceId,c.SourceKey}).Select(g=>new CurveChain{InstanceId=g.Key.InstanceId,SourceKey=g.Key.SourceKey,Segments=g.ToList()}).ToList():v.Chains;
+                var s=ViewAnnotations.SnapAnchor(candidates,local.X,local.Y,tol,preferCenter,circlesOnly);
                 if(s!=null&&(bestSnap==null||s.Distance<bestSnap.Distance)){bestSnap=s;bestView=v;}
             }
             if(bestSnap==null){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
             locked=bestView;snap=bestSnap;
-            ed.WriteMessage("\nПривязка: "+snap.Label+" (вид «"+locked.Name+"»)");
+            if(!ChooseArrayRole(locked,snap))return false;
+            locked.PartLabels.TryGetValue(snap.Anchor.InstanceId,out var detail);
+            ed.WriteMessage("\nПривязка: "+snap.Label+", "+detail+" (вид «"+locked.Name+"»)");
             return true;
         }
         static void CommitViewMutation(Document doc,Guid viewId,Action<AssemblyViews.ViewData> mutate)
@@ -102,8 +109,9 @@ namespace KotNode.AutoCAD
                 var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
                 var entry=AssemblyViews.Find(doc.Database,tr,m).SingleOrDefault(e=>e.Data.Id==viewId);
                 if(entry==null)throw new InvalidOperationException("Представление не найдено.");
+                ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 mutate(entry.Data);
-                AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
+                AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,m);
                 tr.Commit();
             }
@@ -142,7 +150,7 @@ namespace KotNode.AutoCAD
             ViewSnapContext view=null;
             if(kind==ViewDimensionKind.Diameter||kind==ViewDimensionKind.Radius)
             {
-                if(!PickAnchor(ed,views,"Укажите окружность или центр трубы/отверстия на виде: ",true,ref view,out var snap))return;
+                if(!PickAnchor(ed,views,"Укажите окружность или центр трубы/отверстия на виде: ",true,ref view,out var snap,true))return;
                 var lp=ed.GetPoint("\nПоложение размерной линии: ");
                 if(lp.Status!=PromptStatus.OK)return;
                 var local=lp.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(view.ToLocal);
@@ -165,14 +173,26 @@ namespace KotNode.AutoCAD
         public void AddPositionLeader()=>RunSafe("NAPOS",doc=>{
             var views=PrepareViews(doc);
             var ed=doc.Editor;
+            var choice=new PromptKeywordOptions("\nСодержание выноски [Position/Description/Text] <Position>: "){AllowNone=true};
+            foreach(var k in new[]{"Position","Description","Text"})choice.Keywords.Add(k);
+            choice.Keywords.Default="Position";
+            var answer=ed.GetKeywords(choice);
+            if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
+            string custom="";
+            if(answer.StringResult=="Text")
+            {
+                var input=ed.GetString(new PromptStringOptions("\nТекст выноски: "){AllowSpaces=true});
+                if(input.Status!=PromptStatus.OK||string.IsNullOrWhiteSpace(input.StringResult))return;
+                custom=input.StringResult;
+            }
             ViewSnapContext view=null;
-            if(!PickAnchor(ed,views,"Укажите кромку детали на виде для выноски позиции: ",false,ref view,out var snap))return;
-            var land=ed.GetPoint("\nПоложение полки выноски: ");
+            if(!PickAnchor(ed,views,"Укажите кромку нужной детали на плоском виде (для трубы — окружность): ",false,ref view,out var snap))return;
+            var land=ed.GetPoint("\nУкажите начало горизонтальной полки (перегиб выноски): ");
             if(land.Status!=PromptStatus.OK)return;
             var local=land.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(view.ToLocal);
-            var leader=new ViewLeader{Kind=ViewLeaderKind.Position,Target=snap.Anchor,LandingOffsetX=local.X-snap.Point.X,LandingOffsetY=local.Y-snap.Point.Y};
+            var leader=new ViewLeader{Kind=answer.StringResult=="Description"||answer.StringResult=="Text"?ViewLeaderKind.Note:ViewLeaderKind.Position,CustomText=custom,Target=snap.Anchor,LandingOffsetX=local.X-snap.Point.X,LandingOffsetY=local.Y-snap.Point.Y};
             CommitViewMutation(doc,view.ViewId,d=>{if(d.Leaders==null)d.Leaders=new List<ViewLeader>();d.Leaders.Add(leader);});
-            ed.WriteMessage("\nАссоциативная выноска позиции добавлена.");
+            ed.WriteMessage("\nАссоциативная выноска детали добавлена.");
         });
         [CommandMethod("NAWELDLEADER",CommandFlags.Modal)]
         public void AddWeldLeader()=>RunSafe("NAWELDLEADER",doc=>{
@@ -189,14 +209,27 @@ namespace KotNode.AutoCAD
                 var entry=hit.Displayed;var raw=ParametricViewDrawing.ComputeRawCurves(mark,entry.Data);
                 var all=WeldContext.Effective(mark,WeldContext.Sources(doc.Database,tr,mark,entry));
                 var patches=WeldContext.Patches(mark,entry.Data,raw,all);
-                var anchor=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=hit.Source.Weld.Id};
-                var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches);
+                var pick=p.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(entry.Reference.BlockTransform.Inverse());
+                var selected=hit.Source.Weld;
+                var candidates=ViewLineOverrides.Chain(raw.Where(c=>c.InstanceId==selected.InstanceId&&c.SourceKey==selected.SourceKey));
+                var snap=ViewAnnotations.SnapAnchor(candidates,pick.X,pick.Y,PickTol());
+                var anchor=snap?.Anchor??new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint};
+                anchor.WeldId=selected.Id;
+                var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
-                var point=doc.Editor.GetPoint("\nПоложение полки катета: ");
+                string designation=selected.EndSectionAnchor!=null?"Т1":"Т3-Рш",standard=selected.EndSectionAnchor!=null?"ГОСТ 11534-75":"ГОСТ 5264-80*";
+                using(var form=new Fields("Обозначение сварного шва"))
+                {
+                    form.TextField("Тип / способ шва (как в проекте)","symbol",designation);
+                    form.TextField("Стандарт (как в проекте)","standard",standard);
+                    if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
+                    designation=form.Get("symbol");standard=form.Get("standard");
+                }
+                var point=doc.Editor.GetPoint("\nУкажите начало горизонтальной полки шва (перегиб): ");
                 if(point.Status!=PromptStatus.OK)return;
                 var local=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(entry.Reference.BlockTransform.Inverse());
                 if(entry.Data.Leaders==null)entry.Data.Leaders=new List<ViewLeader>();
-                entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,Target=anchor,LandingOffsetX=local.X-at.X,LandingOffsetY=local.Y-at.Y});
+                entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,FullWeldLabel=true,WeldDesignation=designation,WeldStandard=standard,Target=anchor,LandingOffsetX=local.X-at.X,LandingOffsetY=local.Y-at.Y});
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry);
                 AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
@@ -243,6 +276,107 @@ namespace KotNode.AutoCAD
             CommitViewMutation(doc,view.ViewId,d=>{if(d.SectionCallouts==null)d.SectionCallouts=new List<ViewSectionCallout>();d.SectionCallouts.Add(callout);});
             ed.WriteMessage("\nОбозначение разреза «"+label+"» добавлено.");
         });
+        [CommandMethod("NAANNOEDIT",CommandFlags.Modal)]
+        public void EditAnnotation()=>RunSafe("NAANNOEDIT",doc=>ManageAnnotation(doc,false));
+        [CommandMethod("NAANNODELETE",CommandFlags.Modal)]
+        public void DeleteAnnotation()=>RunSafe("NAANNODELETE",doc=>ManageAnnotation(doc,true));
+        static void ManageAnnotation(Document doc,bool delete)
+        {
+            var views=PrepareViews(doc);var ed=doc.Editor;
+            var picked=ed.GetEntity(delete?"\nВыберите один размер или выноску для удаления: ":"\nВыберите размер или выноску для редактирования: ");
+            if(picked.Status!=PromptStatus.OK)return;
+            using(var tr=doc.Database.TransactionManager.StartTransaction())
+            {
+                var entity=tr.GetObject(picked.ObjectId,OpenMode.ForRead) as Entity;
+                var tag=ViewAnnotationDrawing.ReadTag(entity,tr);
+                if(tag==null)throw new InvalidOperationException("Выберите сам размер или выноску Knot, а не блок вида.");
+                var mark=AssemblyDrawing.Load(doc.Database,tr);
+                if(mark==null)throw new InvalidOperationException("В DWG нет марки.");
+                var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
+                var entry=AssemblyViews.Find(doc.Database,tr,mark).SingleOrDefault(e=>e.Data.Id==tag.ViewId);
+                if(entry==null)throw new InvalidOperationException("Оформление относится к другому узлу.");
+                ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
+                var data=entry.Data;
+                var dim=tag.Kind=="dim"?data.Dimensions?.SingleOrDefault(d=>d.Id==tag.AnnotationId):null;
+                var leader=tag.Kind=="leader"?data.Leaders?.SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
+                if(dim==null&&leader==null)throw new InvalidOperationException("Запись оформления не найдена.");
+                if(delete)
+                {
+                    if(dim!=null)data.Dimensions.Remove(dim);
+                    if(leader!=null)data.Leaders.Remove(leader);
+                }
+                else
+                {
+                    bool arrow=false,landing=false;
+                    using(var form=new Fields(dim!=null?"Изменить размер":"Изменить выноску"))
+                    {
+                        form.TextField("Текст (пусто — автоматически)","text",dim!=null?dim.TextOverride:leader.CustomText);
+                        if(leader!=null)
+                        {
+                            if(leader.Kind==ViewLeaderKind.Weld)
+                            {
+                                form.Check("Полное обозначение шва","full",leader.FullWeldLabel);
+                                form.TextField("Тип / способ шва","symbol",leader.WeldDesignation??"Т3-Рш");
+                                form.TextField("Стандарт","standard",leader.WeldStandard??"ГОСТ 5264-80*");
+                            }
+                            else form.Choice("Содержание", "kind",new Dictionary<string,string>{{"position","Позиция детали"},{"description","Описание детали / трубы"}},leader.Kind==ViewLeaderKind.Position?"position":"description");
+                            form.Check("Указать новую точку стрелки","arrow",false);
+                        }
+                        form.Check(dim!=null?"Переместить размер / текст":"Переместить полку","landing",false);
+                        if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
+                        if(dim!=null)dim.TextOverride=form.Get("text");
+                        else
+                        {
+                            leader.CustomText=form.Get("text");arrow=form.Checked("arrow");
+                            if(leader.Kind==ViewLeaderKind.Weld)
+                            {
+                                leader.FullWeldLabel=form.Checked("full");leader.WeldDesignation=form.Get("symbol");leader.WeldStandard=form.Get("standard");
+                            }
+                            else leader.Kind=form.Get("kind")=="position"?ViewLeaderKind.Position:ViewLeaderKind.Note;
+                        }
+                        landing=form.Checked("landing");
+                    }
+                    var view=views.Single(v=>v.ViewId==tag.ViewId);
+                    Point2 land=null;
+                    if(leader!=null&&entity is MLeader ml)
+                    {
+                        var pt=ViewAnnotationDrawing.LeaderElbow(ml).TransformBy(view.ToLocal);land=new Point2(pt.X,pt.Y);
+                    }
+                    if(arrow)
+                    {
+                        var weldId=leader.Target.WeldId;
+                        if(!PickAnchor(ed,views,"Новая точка стрелки на кромке детали этого вида: ",false,ref view,out var snap))return;
+                        leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                    }
+                    if(landing)
+                    {
+                        var p=ed.GetPoint(dim!=null?"\nНовое положение размерной линии / текста: ":"\nНовое начало горизонтальной полки (перегиб): ");
+                        if(p.Status!=PromptStatus.OK)return;
+                        var pt=p.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(view.ToLocal);land=new Point2(pt.X,pt.Y);
+                    }
+                    var welds=WeldContext.Effective(mark,WeldContext.Sources(doc.Database,tr,mark,entry));
+                    var patches=WeldContext.Patches(mark,data,view.RawCurves,welds);
+                    if(leader!=null&&land!=null)
+                    {
+                        var tip=ViewAnnotations.ResolveAnchor(leader.Target,view.RawCurves,welds,view.AnnotationScale,out _,patches,mark);
+                        if(tip==null)throw new InvalidOperationException("Новая привязка не найдена.");
+                        leader.LandingOffsetX=land.X-tip.X;leader.LandingOffsetY=land.Y-tip.Y;
+                    }
+                    if(dim!=null&&landing)
+                    {
+                        var resolved=ViewAnnotations.ResolveDimensions(new[]{dim},view.RawCurves,welds,view.AnnotationScale,out _,patches,mark).SingleOrDefault();
+                        if(resolved==null)throw new InvalidOperationException("Привязка размера не найдена.");
+                        var origin=resolved.Center??new Point2((resolved.A.X+resolved.B.X)/2,(resolved.A.Y+resolved.B.Y)/2);
+                        dim.OffsetX=land.X-origin.X;dim.OffsetY=land.Y-origin.Y;
+                        dim.TextOffsetX=null;dim.TextOffsetY=null;
+                    }
+                }
+                AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);
+                AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
+            }
+            doc.TransactionManager.QueueForGraphicsFlush();ed.Regen();AssemblyCommands.RefreshPalette(doc);
+            ed.WriteMessage(delete?"\nУдалён выбранный элемент оформления.":"\nЭлемент оформления изменён.");
+        }
         [CommandMethod("NAANNORESET",CommandFlags.Modal)]
         public void ResetAnnotations()=>RunSafe("NAANNORESET",doc=>{
             var ed=doc.Editor;

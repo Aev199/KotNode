@@ -64,14 +64,15 @@ namespace KotNode.AutoCAD
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var frame=AssemblyViews.ResolveFrame(mark,data);
-            var result=ParametricProjection.BuildStable(mark,frame,data.IsSection,true);
+            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
+            var result=ParametricProjection.BuildStable(scene,frame,data.IsSection,true);
             var stable=result.Curves;
             var anchors=Anchors(data);
             if(ViewReferenceMigration.Needed(data.LineOverrides,data.Welds,anchors))
             {
                 // Reconstruct legacy reference geometry without unrelated new shape
                 // types that used to switch the whole scene to a different engine.
-                var legacy=KotNode.Core.Json.Copy(mark);
+                var legacy=KotNode.Core.Json.Copy(scene);
                 legacy.Instances.RemoveAll(i=>{var p=legacy.Parts.Single(x=>x.Id==i.PartId);return p.Kind!=PartKind.Pipe&&p.Kind!=PartKind.RectangularPlate;});
                 var old=ParametricProjection.Build(legacy,frame,data.IsSection,true).Curves;
                 var lines=ViewReferenceMigration.Lines(data.LineOverrides,old,stable);
@@ -101,10 +102,10 @@ namespace KotNode.AutoCAD
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
-            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds);
+            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark);
             data.UnmatchedWelds+=unmatchedLocalWelds;
-            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes);
-            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts);
+            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes,mark);
+            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
             data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};

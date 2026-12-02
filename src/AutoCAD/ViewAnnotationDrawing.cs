@@ -112,6 +112,51 @@ namespace KotNode.AutoCAD
             tag.SelfHandle=e.Handle.ToString();
             AssemblyDrawing.Write((DBDictionary)tr.GetObject(e.ExtensionDictionary,OpenMode.ForRead),TagKey,tag,tr);
         }
+        static ObjectId LeaderArrow(Database db,Transaction tr,bool dot,bool weld=false)
+        {
+            string name=dot?"NA_POSITION_DOT_2":weld?"NA_WELD_FILLED_ARROW_2":"NA_OPEN_ARROW_2";
+            var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+            if(blocks.Has(name))return blocks[name];
+            blocks.UpgradeOpen();
+            var block=new BlockTableRecord{Name=name};var id=blocks.Add(block);tr.AddNewlyCreatedDBObject(block,true);
+            if(dot)
+            {
+                for(int i=0;i<16;i++)
+                {
+                    double a=2*Math.PI*i/16,b=2*Math.PI*(i+1)/16;
+                    var solid=new Solid(Point3d.Origin,new Point3d(.16*Math.Cos(a),.16*Math.Sin(a),0),
+                        new Point3d(.16*Math.Cos(b),.16*Math.Sin(b),0),new Point3d(.16*Math.Cos(b),.16*Math.Sin(b),0));
+                    block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
+                }
+            }
+            else if(weld)
+            {
+                // A filled half-arrow: tip at origin, all geometry on one side of the axis.
+                // A new block name ensures existing DWGs do not reuse the open arrow.
+                var tail=new Point3d(-0.34,0,0);
+                var solid=new Solid(Point3d.Origin,new Point3d(-1.05,0.34,0),tail,tail);
+                solid.Layer="0";solid.ColorIndex=0;
+                block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
+            }
+            else foreach(double side in new[]{-1.0,1.0})
+            {
+                var line=new Line(Point3d.Origin,new Point3d(-1,side*.18,0));
+                block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+            }
+            // AutoCAD clips the native leader at the custom arrow's nominal length.
+            // The visible head (especially a dot) need not extend that far on its axis.
+            // Supply the missing axial segment inside the arrow block, with a tiny
+            // overlap at both ends. Keep the insertion point at the true anchor.
+            var stem=new Line(new Point3d(dot?-.14:weld?-.30:0,0,0),new Point3d(-1.05,0,0))
+            {Layer="0",ColorIndex=0,Linetype="ByBlock",LineWeight=LineWeight.ByBlock};
+            block.AppendEntity(stem);tr.AddNewlyCreatedDBObject(stem,true);
+            return id;
+        }
+        internal static Point3d LeaderElbow(MLeader leader)
+        {
+            var lines=leader.GetLeaderIndexes().Cast<int>().SelectMany(i=>leader.GetLeaderLineIndexes(i).Cast<int>()).ToList();
+            return lines.Count>0?leader.GetLastVertex(lines[0]):leader.TextLocation;
+        }
         static Point3d ToWorld(Matrix3d xform,Point2 p)=>new Point3d(p.X,p.Y,0).TransformBy(xform);
         static Dimension CreateDimension(Database db,Transaction tr,Matrix3d xform,ResolvedDimension rd)
         {
@@ -175,11 +220,11 @@ namespace KotNode.AutoCAD
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
                     else if(dim is AlignedDimension ad){actualPt=ad.DimLinePoint;reference=ad.XLine1Point+(ad.XLine2Point-ad.XLine1Point)*0.5;}
-                    else if(dim is RadialDimension radial){reference=radial.Center;actualPt=reference;}
-                    else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=reference;}
+                    else if(dim is RadialDimension radial){reference=radial.Center;actualPt=dim.TextPosition;}
+                    else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=dim.TextPosition;}
                     else continue;
                     var local=actualPt.TransformBy(toLocal);var localRef=reference.TransformBy(toLocal);
-                    if(dim is RotatedDimension||dim is AlignedDimension)
+                    if(dim is RotatedDimension||dim is AlignedDimension||!dim.UsingDefaultTextPosition)
                     {
                         var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                         modelDim.OffsetX=offset.X;modelDim.OffsetY=offset.Y;
@@ -198,13 +243,13 @@ namespace KotNode.AutoCAD
                     if(leader==null)continue;
                     var lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
                     if(lines.Count==0)continue;
-                    var local=ml.TextLocation.TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
+                    var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
                     var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                     leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
                 }
             }
         }
-        internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves)
+        internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves,bool captureOffsets=true)
         {
             EnsureStylesAndLayers(db,tr);
             var data=entry.Data;
@@ -222,13 +267,21 @@ namespace KotNode.AutoCAD
                 if(tag!=null&&tag.ViewId==data.Id)existing.Add(Tuple.Create(e,tag));
             }
 
-            CaptureOffsets(entry,existing);
+            if(captureOffsets)CaptureOffsets(entry,existing);
 
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
-            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches);
+            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches,mark);
             var resolvedLeaders=ViewAnnotations.ResolveLeaders(data.Leaders,mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
             data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders;
+            var drawing=AssemblyDrawing.LoadNodes(db,tr);drawing.Put(mark);
+            var positions=SheetNumbering.Positions(drawing,mark);
+            foreach(var leader in resolvedLeaders.Where(l=>l.Source.Kind==ViewLeaderKind.Position&&string.IsNullOrWhiteSpace(l.Source.CustomText)))
+            {
+                var target=ArrayAnchors.Current(mark,leader.Source.Target);
+                var part=target==null?null:mark.Instances.SingleOrDefault(i=>i.Id==target.InstanceId);
+                if(part!=null&&positions.TryGetValue(part.PartId,out var position))leader.Text=position;
+            }
 
             var keep=new HashSet<ObjectId>();
             var dimStyle=DimStyleId(db,tr);
@@ -260,7 +313,17 @@ namespace KotNode.AutoCAD
                     dim.TextPosition=ToWorld(xform,new Point2(origin.X+rd.Source.TextOffsetX.Value,origin.Y+rd.Source.TextOffsetY.Value));
                     dim.UsingDefaultTextPosition=false;
                 }
+                else if(rd.Center!=null)
+                {
+                    dim.TextPosition=ToWorld(xform,rd.LinePoint);
+                    dim.UsingDefaultTextPosition=false;
+                }
                 else dim.UsingDefaultTextPosition=true;
+                if(rd.Center!=null)
+                {
+                    dim.Dimtsz=0;dim.Dimdle=0;dim.Dimtmove=1;dim.Dimtoh=true;dim.Dimtih=true;
+                    dim.Dimblk=LeaderArrow(db,tr,false);dim.Dimsah=false;
+                }
                 dim.RecomputeDimensionBlock(true);
                 double refX=rd.Center!=null?rd.Center.X:(rd.A.X+rd.B.X)/2;
                 double refY=rd.Center!=null?rd.Center.Y:(rd.A.Y+rd.B.Y)/2;
@@ -293,14 +356,17 @@ namespace KotNode.AutoCAD
                 }
                 else ml.UpgradeOpen();
                 ml.TextHeight=scale*2.5;ml.ArrowSize=scale*2.5;ml.DoglegLength=scale*5;
-                if(rl.Source.Kind==ViewLeaderKind.Weld)
-                {
-                    ml.SetTextAttachmentType(TextAttachmentType.AttachmentBottomLine,LeaderDirectionType.LeftLeader);
-                    ml.SetTextAttachmentType(TextAttachmentType.AttachmentBottomLine,LeaderDirectionType.RightLeader);
-                }
+                ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position,rl.Source.Kind==ViewLeaderKind.Weld);
+                ml.EnableLanding=true;ml.EnableDogleg=true;ml.ExtendLeaderToText=true;ml.LandingGap=0;
+                var attachment=TextAttachmentType.AttachmentBottomLine;
+                if(rl.Source.Kind==ViewLeaderKind.Weld&&rl.Source.FullWeldLabel)
+                    attachment=TextAttachmentType.AttachmentBottomOfTopLine;
+                ml.SetTextAttachmentType(attachment,LeaderDirectionType.LeftLeader);
+                ml.SetTextAttachmentType(attachment,LeaderDirectionType.RightLeader);
                 using(var mtext=fresh?new MText():ml.MText)
                 {
-                    mtext.Contents=rl.Text;
+                    // Force a font that contains the right-angle weld leg sign; do not change the drawing text style.
+                    mtext.Contents=rl.Source.Kind==ViewLeaderKind.Weld?rl.Text.Replace("◺","{\\fSegoe UI Symbol|b0|i0;◺}"):rl.Text;
                     mtext.TextHeight=scale*2.5;
                     if(fresh)mtext.TextStyleId=textStyle;
                     ml.MText=mtext;
@@ -308,21 +374,26 @@ namespace KotNode.AutoCAD
                 var tipWorld=ToWorld(xform,rl.Tip);
                 var landWorld=ToWorld(xform,rl.Landing);
                 var present=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
-                int lineIdx;
+                int lineIdx,leaderIdx;
                 if(present.Count>0)
                 {
                     lineIdx=present[0];
-                    ml.SetFirstVertex(lineIdx,tipWorld);
-                    ml.TextLocation=landWorld;
+                    leaderIdx=ml.GetLeaderIndexes().Cast<int>().First(i=>ml.GetLeaderLineIndexes(i).Cast<int>().Contains(lineIdx));
                 }
                 else
                 {
-                    int leaderIdx=ml.AddLeader();
+                    leaderIdx=ml.AddLeader();
                     lineIdx=ml.AddLeaderLine(leaderIdx);
                     ml.AddFirstVertex(lineIdx,tipWorld);
                     ml.AddLastVertex(lineIdx,landWorld);
-                    ml.TextLocation=landWorld;
                 }
+                // TextLocation is the MTEXT insertion point, not the elbow. Native MLeader
+                // may shift the last vertex when content changes. Set the dogleg and elbow LAST.
+                ml.SetFirstVertex(lineIdx,tipWorld);
+                ml.SetDogleg(leaderIdx,landWorld.X<tipWorld.X?-Vector3d.XAxis:Vector3d.XAxis);
+                ml.SetDoglegLength(leaderIdx,scale*5);
+                ml.LandingGap=0;
+                ml.SetLastVertex(lineIdx,landWorld);
                 WriteTag(ml,tr,new AnnoTag
                 {
                     ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="leader",

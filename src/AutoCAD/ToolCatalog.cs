@@ -11,6 +11,9 @@ namespace KotNode.AutoCAD
     internal static class ToolCatalog
     {
         internal static readonly ToolAction[] All={
+            new ToolAction("NAPANELS","Узлы DWG","Показать панели инструментов",false),
+            new ToolAction("NAHIDEPANELS","Узлы DWG","Скрыть панели инструментов",false),
+            new ToolAction("NACATALOG","Узлы DWG","Поиск всех инструментов",false),
             new ToolAction("NACONSTRUCTOR","Узлы DWG","Открыть конструктор",false),
             new ToolAction("NANEW","Узлы DWG","Создать пустой узел",false),
             new ToolAction("NAFAMILY","Узлы DWG","Вставить из семейства",false),
@@ -60,10 +63,16 @@ namespace KotNode.AutoCAD
             new ToolAction("NAWELDRESET","Виды","Сбросить швы выбранного вида",true),
             new ToolAction("NAEXPORTCUT","Виды","Экспортировать контуры сечения",true),
             new ToolAction("NADIM","Оформление","Добавить ассоциативный размер",true),
-            new ToolAction("NAPOS","Оформление","Добавить выноску позиции",true),
+            new ToolAction("NAPOS","Оформление","Выноска: позиция, описание или текст",true),
             new ToolAction("NAWELDLEADER","Оформление","Добавить выноску катета",true),
             new ToolAction("NAAXIS","Оформление","Добавить ось",true),
             new ToolAction("NASECTIONMARK","Оформление","Добавить обозначение разреза",true),
+            new ToolAction("NAANNOEDIT","Оформление","Изменить размер или выноску",true),
+            new ToolAction("NAANNOLINKS","Оформление","Привязки и восстановление",true),
+            new ToolAction("NASHEET","Листы","Состав листа и общие позиции",true),
+            new ToolAction("NASHEETRENUMBER","Листы","Перенумеровать позиции листа",true),
+            new ToolAction("NASHEETSPEC","Листы","Общая спецификация листа",true),
+            new ToolAction("NAANNODELETE","Оформление","Удалить один размер или выноску",true),
             new ToolAction("NAANNORESET","Оформление","Сбросить оформление выбранного вида",true),
             new ToolAction("NASPEC","Ведомости","Спецификация активного узла",true),
             new ToolAction("NAVRS","Ведомости","Ведомость расхода стали активного узла",true),

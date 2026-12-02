@@ -318,10 +318,10 @@ static class ParametricProjectionTests
         plateMark.Parts[0].IncludeInSpec=true;plateMark.Parts[0].Position="7";
         var posLeader=new ViewLeader{Kind=ViewLeaderKind.Position,Target=snapEndB.Anchor,LandingOffsetX=30,LandingOffsetY=30};
         var resPos=ViewAnnotations.ResolveLeaders(new[]{posLeader},plateMark,plateView.Curves,null,20,out unmatchedA);
-        Check(unmatchedA==0&&resPos[0].Text=="Поз. 7","position leader pulls PartDefinition.Position dynamically");
+        Check(unmatchedA==0&&resPos[0].Text=="7","position leader pulls PartDefinition.Position dynamically");
         plateMark.Parts[0].Position="12";
         var resPos2=ViewAnnotations.ResolveLeaders(new[]{posLeader},plateMark,longerPlateView.Curves,null,20,out unmatchedA);
-        Check(unmatchedA==0&&resPos2[0].Text=="Поз. 12"&&Math.Abs(resPos2[0].Tip.X-400)<1e-6,"position leader updates both text and tip on part edit");
+        Check(unmatchedA==0&&resPos2[0].Text=="12"&&Math.Abs(resPos2[0].Tip.X-400)<1e-6,"position leader updates both text and tip on part edit");
         var weldLeader=new ViewLeader{Kind=ViewLeaderKind.Weld,Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=siteWelds[0].Id},LandingOffsetX=20,LandingOffsetY=-30};
         var resWL=ViewAnnotations.ResolveLeaders(new[]{weldLeader},plateMark,plateView.Curves,siteWelds,10,out unmatchedA);
         Check(unmatchedA==0&&resWL[0].Text=="8","SPDS weld leader uses numeric leg without text substitute for mounting symbol");

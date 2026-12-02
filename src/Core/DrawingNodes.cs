@@ -9,17 +9,20 @@ namespace KotNode.Core
     public sealed class DrawingNodes
     {
         public int Schema { get; set; }=1;
+        public List<DrawingSheet> Sheets { get; set; }=new List<DrawingSheet>();
         public Guid ActiveId { get; set; }
         public List<AssemblyMark> Nodes { get; set; }=new List<AssemblyMark>();
         public void Validate()
         {
-            Guard.Require(Schema==1&&Nodes!=null&&Nodes.All(n=>n!=null),"Повреждён список узлов DWG.");
+            Guard.Require((Schema==1||Schema==2)&&Nodes!=null&&Nodes.All(n=>n!=null),"Повреждён список узлов DWG.");
+            Guard.Require(Schema>=2||Sheets==null||Sheets.Count==0,"Листы требуют Knot 0.3.15 или новее.");
             var ids=new HashSet<Guid>();var codes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var mark in Nodes)
             {
                 mark.Validate();
                 Guard.Require(ids.Add(mark.Id)&&codes.Add(mark.Code.Trim()),"Повторный идентификатор или шифр узла в DWG.");
             }
+            SheetNumbering.Validate(this);
             Guard.Require(Nodes.Count==0?ActiveId==Guid.Empty:ids.Contains(ActiveId),"Активный узел DWG не найден.");
         }
         public AssemblyMark Active()
@@ -38,7 +41,7 @@ namespace KotNode.Core
             int index=draft.Nodes.FindIndex(n=>n.Id==copy.Id);
             if(index<0){draft.Nodes.Add(copy);draft.ActiveId=copy.Id;}
             else draft.Nodes[index]=copy;
-            draft.Validate();Nodes=draft.Nodes;ActiveId=draft.ActiveId;
+            draft.Validate();Nodes=draft.Nodes;ActiveId=draft.ActiveId;Sheets=draft.Sheets;Schema=draft.Schema;
         }
         public void Activate(Guid id)
         {Validate();Guard.Require(Nodes.Any(n=>n.Id==id),"Узел не найден в этом DWG.");ActiveId=id;}
@@ -46,8 +49,9 @@ namespace KotNode.Core
         {
             var draft=Json.Copy(this);
             Guard.Require(draft.Nodes.RemoveAll(n=>n.Id==id)==1,"Узел не найден в этом DWG.");
+            foreach(var sheet in draft.Sheets??new List<DrawingSheet>())sheet.NodeIds.Remove(id);
             if(draft.ActiveId==id)draft.ActiveId=draft.Nodes.FirstOrDefault()?.Id??Guid.Empty;
-            draft.Validate();Nodes=draft.Nodes;ActiveId=draft.ActiveId;
+            draft.Validate();Nodes=draft.Nodes;ActiveId=draft.ActiveId;Sheets=draft.Sheets;Schema=draft.Schema;
         }
     }
     public static class NodePlacement

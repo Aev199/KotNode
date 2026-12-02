@@ -86,6 +86,7 @@ namespace KotNode.AutoCAD
             layout.Controls.Add(summary,0,3);
             layout.Controls.Add(status,0,4);
             Controls.Add(layout);
+            KnotTheme.Surface(this);
         }
 
         void Tab(TabControl tabs,string name,DataGridView grid,Action<FlowLayoutPanel> buttons)

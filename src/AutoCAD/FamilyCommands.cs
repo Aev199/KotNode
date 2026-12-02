@@ -68,7 +68,7 @@ namespace KotNode.AutoCAD
                                 Id=vt.Id,Name=vt.Name,IsSection=vt.IsSection,FullCut=vt.FullCut,
                                 Hidden=vt.Hidden,NoHatch=vt.NoHatch,AnnotationScale=vt.AnnotationScale,
                                 ParametricPrototype=true,Frame=vt.Frame,
-                                FrameAnchorId=vt.FrameAnchorId,
+                                FrameAnchorId=vt.FrameAnchorId,IncludedPartIds=vt.IncludedPartIds,
                                 RelativeFrame=vt.RelativeFrame,
                                 LineOverrides=vt.LineOverrides??new List<ViewLineOverride>(),
                                 Welds=vt.Welds??new List<ViewWeldOverlay>(),
@@ -151,6 +151,7 @@ namespace KotNode.AutoCAD
                         Hidden=e.Data.Hidden,NoHatch=e.Data.NoHatch,
                         AnnotationScale=e.Data.AnnotationScale>0?e.Data.AnnotationScale:20,
                         Frame=ModelJson.Copy(e.Data.Frame),FrameAnchorId=e.Data.FrameAnchorId,
+                        IncludedPartIds=e.Data.IncludedPartIds==null?null:ModelJson.Copy(e.Data.IncludedPartIds),
                         RelativeFrame=e.Data.RelativeFrame==null?null:ModelJson.Copy(e.Data.RelativeFrame),
                         OffsetX=e.Reference.Position.X,OffsetY=e.Reference.Position.Y,
                         LineOverrides=ModelJson.Copy(e.Data.LineOverrides??new List<ViewLineOverride>()),
@@ -162,6 +163,7 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
+                        Schema=2,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views

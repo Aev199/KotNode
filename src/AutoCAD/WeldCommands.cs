@@ -24,6 +24,7 @@ namespace KotNode.AutoCAD
         }
         static void Finish(Document doc)
         {doc.TransactionManager.QueueForGraphicsFlush();doc.Editor.Regen();AssemblyCommands.RefreshPalette(doc);}
+        static string T1Info(GostT1Dimensions d)=>$"s = {d.Thickness:0.###} мм; s1 = {d.BaseThickness:0.###} мм\r\nβ = {d.Beta:0.###}°; b = {d.Gap:0.###} мм (допуск до {d.BMax:0.###})\r\ne ≤ {d.EMax:0.###} мм; g ном. = {d.GNominal:0.###} мм\r\nДля изображения принято e = e max. Только нерасчётный шов, ручная дуговая сварка.";
         [CommandMethod("NAWELDEDIT",CommandFlags.Modal)]
         public void Edit()
         {
@@ -39,7 +40,38 @@ namespace KotNode.AutoCAD
                     var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance());
                     if(hit==null)throw new InvalidOperationException("Шов не найден. Укажите его графику, при необходимости обновите виды.");
                     var weld=hit.Source.Weld;var effective=WeldCatalog.Effective(mark,weld);
-                    using(var form=new Fields("Сварной шов — общий катет для вида и сечения"))
+                    if(weld.TeeAutomaticT1)
+                    {
+                        var raw=ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data);
+                        if(!WeldSections.TryConstructiveT1(weld,raw,mark,out var d,out _))throw new InvalidOperationException("Т1: геометрия не соответствует области таблицы 10.");
+                        using(var form=new Fields("Конструктивный Т1 — ГОСТ 11534-75, таблица 10"))
+                        {
+                            form.ReadOnlyText("Автоматические размеры","info",T1Info(d));
+                            form.Choice("Тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
+                            if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                            weld.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                            WeldCatalog.Set(mark,weld.DefinitionId,effective.LegMm,weld.Style);
+                        }
+                    }
+                    else if(weld.EndSectionAnchor!=null)
+                    {
+                        using(var form=new Fields("Тавровый шов — размеры изображения"))
+                        {
+                            form.Number("Ширина между границами шва e, мм","e",weld.TeeWidthMm);
+                            form.Number("Выступ относительно боковой грани g, мм","g",weld.TeeProjectionMm);
+                            form.ValidateFields=()=>{
+                                var candidate=KotNode.Core.Json.Copy(weld);
+                                candidate.TeeWidthMm=form.Value("e");candidate.TeeProjectionMm=form.Value("g");
+                                ViewWelds.Validate(candidate);
+                                var raw=ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data);
+                                if(WeldSections.BuildLocal(raw,new[]{candidate},out _).Count==0)
+                                    throw new InvalidOperationException("Границы шва не попадают на реальные кромки.");
+                            };
+                            if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                            weld.TeeWidthMm=form.Value("e");weld.TeeProjectionMm=form.Value("g");
+                        }
+                    }
+                    else using(var form=new Fields("Сварной шов — общий катет для вида и сечения"))
                     {
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
                         form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"},{"Hidden","Скрытый"}},effective.Style.ToString());
@@ -47,6 +79,8 @@ namespace KotNode.AutoCAD
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
                         form.EnabledField("section",!weld.SectionOnly&&WeldSections.TryEdge(weld.SourceKey,out _));
+                        form.EnabledField("side",weld.SecondSectionAnchor==null);
+                        form.EnabledField("offset",weld.SecondSectionAnchor==null);
                         form.ValidateFields=()=>{
                             var candidate=KotNode.Core.Json.Copy(weld);candidate.LegMm=form.Value("leg");candidate.OffsetMm=form.Value("offset");ViewWelds.Validate(candidate);
                         };
@@ -56,8 +90,8 @@ namespace KotNode.AutoCAD
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
                         foreach(var w in hit.Source.Owner.Data.Welds.Where(w=>w.Id==group||w.GroupId==group))
                         {
-                            w.LegMm=form.Value("leg");w.Style=style;w.OffsetMm=form.Value("offset");
-                            w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));
+                            w.LegMm=form.Value("leg");w.Style=style;
+                            if(w.SecondSectionAnchor==null){w.OffsetMm=form.Value("offset");w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));}
                             w.ShowInSections=form.Checked("section");
                         }
                     }
@@ -80,38 +114,107 @@ namespace KotNode.AutoCAD
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=Load(doc,tr,out var refs);
-                    var point=doc.Editor.GetPoint("\nУкажите кромку/угол контакта на сечении для углового шва: ");
+                    var shape=new PromptKeywordOptions("\nФорма шва [Corner/Extended/T1/Tee/RightAngle] <Corner>: "){AllowNone=true};
+                    shape.Keywords.Add("Corner");shape.Keywords.Add("Extended");shape.Keywords.Add("T1");shape.Keywords.Add("Tee");shape.Keywords.Add("RightAngle");shape.Keywords.Default="Corner";
+                    var shapeAnswer=doc.Editor.GetKeywords(shape);
+                    if(shapeAnswer.Status!=PromptStatus.OK&&shapeAnswer.Status!=PromptStatus.None)return;
+                    bool cornerMode=shapeAnswer.StringResult!="RightAngle";
+                    bool autoT1=shapeAnswer.StringResult=="T1";
+                    bool teeMode=shapeAnswer.StringResult=="Tee"||autoT1;
+                    bool allowExtension=shapeAnswer.StringResult=="Extended"||teeMode;
+                    var point=doc.Editor.GetPoint(cornerMode?"\nПервая прямая кромка со стороны будущего катета (не вершина): ":"\nУкажите кромку/угол контакта на сечении для углового шва: ");
                     if(point.Status!=PromptStatus.OK)return;
                     var world=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
                     AssemblyViews.Entry selected=null;AnchorSnap snap=null;List<ParametricProjection.Curve2> raw=null;
-                    foreach(var view in AssemblyViews.Find(doc.Database,tr,mark).Where(v=>v.Data.IsSection&&v.Data.ParametricPrototype&&!v.Data.ManualSnapshot))
+                    foreach(var view in AssemblyViews.Find(doc.Database,tr,mark).Where(v=>(cornerMode||v.Data.IsSection)&&v.Data.ParametricPrototype&&!v.Data.ManualSnapshot))
                     {
                         if(AssemblyViews.IsStale(view.Data,AssemblyViews.Signature(mark)))continue;
                         var local=world.TransformBy(view.Reference.BlockTransform.Inverse());
                         var curves=ParametricViewDrawing.ComputeRawCurves(mark,view.Data);
-                        var candidate=ViewAnnotations.SnapAnchor(ViewLineOverrides.Chain(curves.Where(c=>c.Cut)),local.X,local.Y,Tolerance());
+                        var candidate=ViewAnnotations.SnapAnchor(ViewLineOverrides.Chain(curves.Where(c=>cornerMode?!c.Circular&&!c.Hidden:c.Cut)),local.X,local.Y,Tolerance());
                         if(candidate!=null&&candidate.Anchor.Kind==ViewAnchorKind.EdgePoint&&(snap==null||candidate.Distance<snap.Distance))
                         {selected=view;snap=candidate;raw=curves;}
                     }
-                    if(selected==null)throw new InvalidOperationException("Кромка среза не найдена. Укажите точку на актуальном разрезе/сечении; при необходимости выполните NAUPDATEVIEWS.");
-                    if(!WeldSections.TryLocalFrame(snap.Anchor,raw,out var origin,out var tangent))throw new InvalidOperationException("Не определено направление кромки.");
-                    var along=doc.Editor.GetPoint("\nУкажите направление первой стороны катета вдоль выбранной кромки: ");
-                    if(along.Status!=PromptStatus.OK)return;
-                    var a=along.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
-                    double dot=(a.X-origin.X)*tangent.X+(a.Y-origin.Y)*tangent.Y;
-                    if(Math.Abs(dot)<1e-6)throw new InvalidOperationException("Укажите точку вдоль кромки, отличную от точки контакта.");
-                    int sign=dot>0?1:-1;
-                    var side=doc.Editor.GetPoint("\nУкажите сторону размещения треугольника от кромки: ");
-                    if(side.Status!=PromptStatus.OK)return;
-                    var b=side.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
-                    double cross=tangent.X*sign*(b.Y-origin.Y)-tangent.Y*sign*(b.X-origin.X);
-                    if(Math.Abs(cross)<1e-6)throw new InvalidOperationException("Укажите точку сбоку от выбранной кромки.");
+                    if(selected==null)throw new InvalidOperationException("Кромка не найдена. Укажите актуальный параметрический вид; при необходимости выполните NAUPDATEVIEWS.");
+                    var weld=new ViewWeldOverlay{InstanceId=snap.Anchor.InstanceId,SourceKey=snap.Anchor.SourceKey,SectionOnly=true,
+                        SectionAnchor=KotNode.Core.Json.Copy(snap.Anchor),AllowCornerExtension=allowExtension,BatchId=Guid.NewGuid()};
+                    if(cornerMode)
+                    {
+                        var next=doc.Editor.GetPoint("\nВторая прямая кромка со стороны будущего катета (не вершина): ");
+                        if(next.Status!=PromptStatus.OK)return;
+                        var q=next.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
+                        var second=ViewAnnotations.SnapAnchor(ViewLineOverrides.Chain(raw.Where(c=>!c.Circular&&!c.Hidden&&
+                            (c.InstanceId!=snap.Anchor.InstanceId||c.SourceKey!=snap.Anchor.SourceKey))),q.X,q.Y,Tolerance());
+                        if(second==null||second.Anchor.Kind!=ViewAnchorKind.EdgePoint||!WeldSections.TryCorner(snap.Anchor,second.Anchor,raw,out var root,out var u,out var v,allowExtension))
+                            throw new InvalidOperationException(allowExtension?"Выберите две непараллельные прямые кромки одного вида.":"Выберите две пересекающиеся прямые кромки одного вида. Если пересекаются только продолжения, используйте Extended.");
+                        var p=world.TransformBy(selected.Reference.BlockTransform.Inverse());
+                        double du=(p.X-root.X)*u.X+(p.Y-root.Y)*u.Y,dv=(q.X-root.X)*v.X+(q.Y-root.Y)*v.Y;
+                        if(Math.Abs(du)<1e-6||Math.Abs(dv)<1e-6)throw new InvalidOperationException("Укажите точки на кромках в направлении катетов, не сам угол.");
+                        weld.SectionAlongSign=du>0?1:-1;
+                        weld.SecondSectionAnchor=KotNode.Core.Json.Copy(second.Anchor);
+                        weld.SecondSectionAlongSign=dv>0?1:-1;
+                    }
+                    else
+                    {
+                        if(!WeldSections.TryLocalFrame(snap.Anchor,raw,out var origin,out var tangent))throw new InvalidOperationException("Не определено направление кромки.");
+                        var along=doc.Editor.GetPoint("\nУкажите направление первой стороны катета вдоль выбранной кромки: ");
+                        if(along.Status!=PromptStatus.OK)return;
+                        var a=along.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
+                        double dot=(a.X-origin.X)*tangent.X+(a.Y-origin.Y)*tangent.Y;
+                        if(Math.Abs(dot)<1e-6)throw new InvalidOperationException("Укажите точку вдоль кромки, отличную от точки контакта.");
+                        weld.SectionAlongSign=dot>0?1:-1;
+                        var side=doc.Editor.GetPoint("\nУкажите сторону размещения треугольника от кромки: ");
+                        if(side.Status!=PromptStatus.OK)return;
+                        var b=side.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
+                        double cross=tangent.X*weld.SectionAlongSign*(b.Y-origin.Y)-tangent.Y*weld.SectionAlongSign*(b.X-origin.X);
+                        if(Math.Abs(cross)<1e-6)throw new InvalidOperationException("Укажите точку сбоку от выбранной кромки.");
+                        weld.Side=cross>0?ViewWeldSide.Left:ViewWeldSide.Right;
+                    }
+                    if(teeMode)
+                    {
+                        var end=doc.Editor.GetPoint("\nУкажите неподрезанную торцевую кромку наклонного листа: ");
+                        if(end.Status!=PromptStatus.OK)return;
+                        var q=end.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
+                        var endSnap=ViewAnnotations.SnapAnchor(ViewLineOverrides.Chain(raw.Where(x=>!x.Circular&&!x.Hidden&&
+                            x.InstanceId==weld.SecondSectionAnchor.InstanceId&&x.SourceKey!=weld.SecondSectionAnchor.SourceKey)),q.X,q.Y,Tolerance());
+                        if(endSnap==null||endSnap.Anchor.Kind!=ViewAnchorKind.EdgePoint)
+                            throw new InvalidOperationException("Торец второго листа не найден.");
+                        weld.EndSectionAnchor=KotNode.Core.Json.Copy(endSnap.Anchor);
+                        if(autoT1)
+                        {
+                            weld.TeeAutomaticT1=true;
+                            if(!WeldSections.TryConstructiveT1(weld,raw,mark,out var d,out _))
+                                throw new InvalidOperationException("Т1: нужны два листа, неподрезанный торец, тупой угол 91–175°, s 1–30 мм, s1 ≥ 0,7s, допустимый зазор и достаточная длина кромок. Проверьте выбранные стороны.");
+                            using(var form=new Fields("Конструктивный Т1 — ГОСТ 11534-75"))
+                            {
+                                form.ReadOnlyText("Размеры по таблице 10","info",T1Info(d));
+                                form.Choice("Тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},"Site");
+                                if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                                weld.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                            }
+                        }
+                        else using(var form=new Fields("Тавровый шов — ручной схематический профиль (не нормативный подбор)"))
+                        {
+                            form.Number("Ширина между границами шва e, мм","e",10);
+                            form.Number("Выступ относительно боковой грани g, мм","g",4);
+                            form.Choice("Тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},"Site");
+                            form.ValidateFields=()=>{
+                                weld.TeeWidthMm=form.Value("e");weld.TeeProjectionMm=form.Value("g");
+                                ViewWelds.Validate(weld);
+                                if(WeldSections.BuildLocal(raw,new[]{weld},out _).Count==0)
+                                    throw new InvalidOperationException("Проверьте ширину e, выступ g и контакт торца с основанием. Выберите открытую тупую сторону.");
+                            };
+                            if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
+                            weld.TeeWidthMm=form.Value("e");weld.TeeProjectionMm=form.Value("g");
+                            weld.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                        }
+                    }
+                    else
+                    {
                     var mode=new PromptKeywordOptions("\nКатет [New/Existing] <New>: "){AllowNone=true};
                     mode.Keywords.Add("New");mode.Keywords.Add("Existing");mode.Keywords.Default="New";
                     var choice=doc.Editor.GetKeywords(mode);
                     if(choice.Status!=PromptStatus.OK&&choice.Status!=PromptStatus.None)return;
-                    var weld=new ViewWeldOverlay{InstanceId=snap.Anchor.InstanceId,SourceKey=snap.Anchor.SourceKey,SectionOnly=true,
-                        SectionAnchor=KotNode.Core.Json.Copy(snap.Anchor),SectionAlongSign=sign,Side=cross>0?ViewWeldSide.Left:ViewWeldSide.Right,BatchId=Guid.NewGuid()};
                     if(choice.StringResult=="Existing")
                     {
                         var sourcePoint=doc.Editor.GetPoint("\nУкажите существующий шов на виде или сечении для общего катета: ");
@@ -132,8 +235,10 @@ namespace KotNode.AutoCAD
                             weld.LegMm=form.Value("leg");weld.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         }
                     }
+                    }
                     WeldCatalog.Register(mark,weld);
-                    var patch=WeldSections.BuildLocal(raw,new[]{WeldCatalog.Effective(mark,weld)},out _).First();
+                    var patch=WeldSections.BuildLocal(raw,new[]{WeldCatalog.Effective(mark,weld)},out _,mark).FirstOrDefault();
+                    if(patch==null)throw new InvalidOperationException(allowExtension?"Концы катетов должны лежать на реальных кромках, а продолжение каждой кромки должно быть короче катета. Проверьте геометрию и выбранное направление.":"Катет не помещается на выбранных кромках либо контакт потерян.");
                     var landing=doc.Editor.GetPoint(new PromptPointOptions("\nПоложение полки катета (Enter — без выноски): "){AllowNone=true});
                     if(landing.Status!=PromptStatus.OK&&landing.Status!=PromptStatus.None)return;
                     if(selected.Data.Welds==null)selected.Data.Welds=new List<ViewWeldOverlay>();
@@ -142,7 +247,7 @@ namespace KotNode.AutoCAD
                     {
                         var local=landing.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(selected.Reference.BlockTransform.Inverse());
                         if(selected.Data.Leaders==null)selected.Data.Leaders=new List<ViewLeader>();
-                        selected.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=weld.Id},
+                        selected.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,FullWeldLabel=teeMode,WeldDesignation=teeMode?"Т1":"Т3-Рш",WeldStandard=teeMode?"ГОСТ 11534-75":"ГОСТ 5264-80*",Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=weld.Id},
                             LandingOffsetX=local.X-patch.Points.Average(p=>p.X),LandingOffsetY=local.Y-patch.Points.Average(p=>p.Y)});
                     }
                     AssemblyViews.Rebuild(doc.Database,tr,mark,refs,selected);
