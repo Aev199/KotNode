@@ -59,6 +59,7 @@ namespace KotNode.Core
         public double LandingOffsetY { get; set; }
         public string CustomText { get; set; }="";
         public bool FullWeldLabel { get; set; }
+        public bool HideWeldLeg { get; set; }
         public bool HasArrowOverride { get; set; }
         public string ArrowBlockHandle { get; set; }
         public string WeldDesignation { get; set; }="Т3-Рш";
@@ -262,6 +263,20 @@ namespace KotNode.Core
             }
             return null;
         }
+        public static List<AnchorSnap> SnapCandidates(IList<CurveChain> chains,double x,double y,double tolerance,bool preferCenter=false,bool circlesOnly=false,bool preferIntersection=false)
+        {
+            var result=new List<AnchorSnap>();if(chains==null)return result;
+            foreach(var group in chains.GroupBy(c=>c.InstanceId))
+            {
+                var snap=SnapAnchor(group.ToList(),x,y,tolerance,preferCenter,circlesOnly,preferIntersection);
+                if(snap!=null)result.Add(snap);
+            }
+            // Intersections between DIFFERENT parts remain a deliberate option,
+            // alongside independent references to each of their physical edges.
+            var joint=preferIntersection?SnapAnchor(chains,x,y,tolerance,preferCenter,circlesOnly,true):null;
+            if(joint?.Anchor.Kind==ViewAnchorKind.EdgeIntersection&&joint.Anchor.Secondary?.InstanceId!=joint.Anchor.InstanceId)result.Add(joint);
+            return result.OrderBy(s=>s.Distance).ThenBy(s=>s.Anchor.InstanceId).ToList();
+        }
         public static AnchorSnap SnapAnchor(IList<CurveChain> chains,double x,double y,double tolerance,bool preferCenter=false,bool circlesOnly=false,bool preferIntersection=false)
         {
             if(chains==null||chains.Count==0||!Guard.Finite(x)||!Guard.Finite(y)||tolerance<=0)return null;
@@ -404,9 +419,9 @@ namespace KotNode.Core
                         (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());
                 }
                 string k=w.LegMm.ToString("0.#",CultureInfo.InvariantCulture);
-                if(!leader.FullWeldLabel)return k;
                 string top=(leader.WeldDesignation??"").Trim();
-                return (top.Length==0?"":top+"-")+"◺"+k+
+                if(!leader.FullWeldLabel)return leader.HideWeldLeg?top:k;
+                return (leader.HideWeldLeg?top:(top.Length==0?"":top+"-")+"◺"+k)+
                     (string.IsNullOrWhiteSpace(leader.WeldStandard)?"":"\\P"+leader.WeldStandard.Trim());
             }
             var instance=mark.Instances.FirstOrDefault(i=>i.Id==target.InstanceId);

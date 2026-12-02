@@ -160,6 +160,36 @@ namespace KotNode.AutoCAD
             return lines.Count>0?leader.GetLastVertex(lines[0]):leader.TextLocation;
         }
         static Point3d ToWorld(Matrix3d xform,Point2 p)=>new Point3d(p.X,p.Y,0).TransformBy(xform);
+        internal static int[] SetCombGeometry(MLeader leader,Matrix3d xform,IList<Point2> tips,Point2 landing,double scale)
+        {
+            // All teeth and rail segments belong to the SAME native entity.
+            // Each extra leader line bends onto the rail before reaching the
+            // shared elbow, so MOVE, grips and UNDO transform the whole comb.
+            foreach(int index in leader.GetLeaderIndexes().Cast<int>().ToArray())leader.RemoveLeader(index);
+            leader.LeaderLineType=LeaderType.StraightLeader;
+            int group=leader.AddLeader();var lines=new List<int>();
+            var elbow=ToWorld(xform,landing);
+            for(int i=0;i<tips.Count;i++)
+            {
+                var tip=ToWorld(xform,tips[i]);int line=leader.AddLeaderLine(group);
+                leader.AddFirstVertex(line,tip);
+                var joint=ToWorld(xform,new Point2(tips[i].X+landing.X-tips[0].X,landing.Y));
+                if(i>0&&joint.DistanceTo(elbow)>1e-6)leader.AddLastVertex(line,joint);
+                leader.AddLastVertex(line,elbow);lines.Add(line);
+            }
+            leader.SetDogleg(group,landing.X<tips[0].X?-Vector3d.XAxis:Vector3d.XAxis);
+            leader.SetDoglegLength(group,scale*5);leader.LandingGap=0;
+            // Native content changes can adjust the common endpoint. Restore the
+            // complete path after the text/dogleg have been configured.
+            for(int i=0;i<lines.Count;i++)
+            {
+                leader.SetFirstVertex(lines[i],ToWorld(xform,tips[i]));
+                leader.SetLastVertex(lines[i],elbow);
+                if(leader.VerticesCount(lines[i])>2)
+                    leader.SetVertex(lines[i],1,ToWorld(xform,new Point2(tips[i].X+landing.X-tips[0].X,landing.Y)));
+            }
+            return lines.ToArray();
+        }
         static Dimension CreateDimension(Database db,Transaction tr,Matrix3d xform,ResolvedDimension rd)
         {
             var style=DimStyleId(db,tr);
@@ -287,6 +317,7 @@ namespace KotNode.AutoCAD
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 
             if((data.Dimensions?.Any(d=>d.Chain!=null)??false)||(data.Leaders?.Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0)??false))mark.Schema=Math.Max(mark.Schema,22);
+            if(data.Leaders?.Any(l=>l.HideWeldLeg||l.CombLanding!=null||(l.ExtraTargets?.Count??0)>0||l.TargetArrayId!=Guid.Empty)==true)mark.Schema=Math.Max(mark.Schema,24);
             if(ParametricViewDrawing.Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection))mark.Schema=Math.Max(mark.Schema,21);
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
@@ -405,27 +436,29 @@ namespace KotNode.AutoCAD
                 }
                 var tipWorld=ToWorld(xform,rl.Tip);
                 var landWorld=ToWorld(xform,rl.Landing);
-                var present=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
-                int lineIdx,leaderIdx;
-                if(present.Count>0)
-                {
-                    lineIdx=present[0];
-                    leaderIdx=ml.GetLeaderIndexes().Cast<int>().First(i=>ml.GetLeaderLineIndexes(i).Cast<int>().Contains(lineIdx));
-                }
+                int[] lineIndexes;
+                if(rl.Source.CombLanding!=null||rl.Tips.Count>1)
+                    lineIndexes=SetCombGeometry(ml,xform,rl.Tips,rl.Landing,scale);
                 else
                 {
-                    leaderIdx=ml.AddLeader();
-                    lineIdx=ml.AddLeaderLine(leaderIdx);
-                    ml.AddFirstVertex(lineIdx,tipWorld);
-                    ml.AddLastVertex(lineIdx,landWorld);
+                    var present=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
+                    int lineIdx,leaderIdx;
+                    if(present.Count>0)
+                    {
+                        lineIdx=present[0];
+                        leaderIdx=ml.GetLeaderIndexes().Cast<int>().First(i=>ml.GetLeaderLineIndexes(i).Cast<int>().Contains(lineIdx));
+                    }
+                    else
+                    {
+                        leaderIdx=ml.AddLeader();lineIdx=ml.AddLeaderLine(leaderIdx);
+                        ml.AddFirstVertex(lineIdx,tipWorld);ml.AddLastVertex(lineIdx,landWorld);
+                    }
+                    ml.SetFirstVertex(lineIdx,tipWorld);
+                    ml.SetDogleg(leaderIdx,landWorld.X<tipWorld.X?-Vector3d.XAxis:Vector3d.XAxis);
+                    ml.SetDoglegLength(leaderIdx,scale*5);ml.LandingGap=0;
+                    ml.SetLastVertex(lineIdx,landWorld);
+                    lineIndexes=new[]{lineIdx};
                 }
-                // TextLocation is the MTEXT insertion point, not the elbow. Native MLeader
-                // may shift the last vertex when content changes. Set the dogleg and elbow LAST.
-                ml.SetFirstVertex(lineIdx,tipWorld);
-                ml.SetDogleg(leaderIdx,landWorld.X<tipWorld.X?-Vector3d.XAxis:Vector3d.XAxis);
-                ml.SetDoglegLength(leaderIdx,scale*5);
-                ml.LandingGap=0;
-                ml.SetLastVertex(lineIdx,landWorld);
                 WriteTag(ml,tr,new AnnoTag
                 {
                     ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="leader",
@@ -433,33 +466,10 @@ namespace KotNode.AutoCAD
                     LastRefX=rl.Tip.X,LastRefY=rl.Tip.Y,
                     LastOffsetX=rl.Source.LandingOffsetX,LastOffsetY=rl.Source.LandingOffsetY,
                     LastArrowHandle=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString(),
-                    LeaderLines=new[]{lineIdx}
+                    LeaderLines=lineIndexes
                 });
                 keep.Add(ml.ObjectId);
-                // A shared horizontal comb rail; each tooth uses the leader's
-                // current native arrow block, including a manually chosen head.
-                if(rl.Tips.Count>1)
-                {
-                    var joints=rl.Tips.Select(p=>new Point2(p.X+rl.Landing.X-rl.Tip.X,rl.Landing.Y)).ToList();
-                    Action<Entity> append=e=>{
-                        e.SetDatabaseDefaults(db);e.Layer=CadPalette.Leaders;e.ColorIndex=256;
-                        space.AppendEntity(e);tr.AddNewlyCreatedDBObject(e,true);
-                        WriteTag(e,tr,new AnnoTag{ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="comb"});keep.Add(e.ObjectId);
-                    };
-                    double min=joints.Min(p=>p.X),max=joints.Max(p=>p.X);
-                    if(max-min>1e-6)append(new Line(ToWorld(xform,new Point2(min,rl.Landing.Y)),ToWorld(xform,new Point2(max,rl.Landing.Y))));
-                    for(int i=1;i<rl.Tips.Count;i++)
-                    {
-                        var tip=rl.Tips[i];var joint=joints[i];
-                        append(new Line(ToWorld(xform,tip),ToWorld(xform,joint)));
-                        if(!ml.ArrowSymbolId.IsNull&&Math.Abs(tip.X-joint.X)+Math.Abs(tip.Y-joint.Y)>1e-6)
-                        {
-                            var head=new BlockReference(ToWorld(xform,tip),ml.ArrowSymbolId)
-                            {ScaleFactors=new Scale3d(ml.ArrowSize),Rotation=Math.Atan2(tip.Y-joint.Y,tip.X-joint.X)};
-                            append(head);
-                        }
-                    }
-                }
+
             }
 
             foreach(var item in existing)

@@ -68,18 +68,19 @@ namespace KotNode.AutoCAD
         [CommandMethod("NACOMBLEADER",CommandFlags.Modal)]
         public void AddCombLeader()=>RunSafe("NACOMBLEADER",doc=>{
             var views=PrepareViews(doc);var ed=doc.Editor;
-            string mode,scope,custom="",designation="",standard="";
+            string mode,scope,custom="",designation="",standard="";bool hideLeg=false;
             using(var form=new Fields("Гребенчатая выноска"))
             {
                 form.Choice("Содержание","kind",new Dictionary<string,string>{{"position","Позиция детали"},{"description","Описание детали"},{"text","Общий текст"},{"weld","Обозначение одинаковых швов"}},"position");
                 form.Choice("Ответвления","scope",new Dictionary<string,string>{{"picked","Указать места вручную"},{"array","Все элементы массива"}},"picked");
                 form.TextField("Текст (для общего текста)","text","");
+                form.Check("Показывать катет","showLeg",true);
                 form.TextField("Тип / способ шва","symbol","Т3-Рш");form.TextField("Стандарт шва","standard","ГОСТ 5264-80*");
-                Action enabled=()=>{bool weld=form.Get("kind")=="weld";form.EnabledField("scope",!weld);form.EnabledField("text",form.Get("kind")=="text");form.EnabledField("symbol",weld);form.EnabledField("standard",weld);};
+                Action enabled=()=>{bool weld=form.Get("kind")=="weld";form.EnabledField("scope",!weld);form.EnabledField("text",form.Get("kind")=="text");form.EnabledField("symbol",weld);form.EnabledField("standard",weld);form.EnabledField("showLeg",weld);};
                 form.Changed("kind",enabled);enabled();
                 form.ValidateFields=()=>{if(form.Get("kind")=="text"&&string.IsNullOrWhiteSpace(form.Get("text")))throw new InvalidOperationException("Введите общий текст.");};
                 if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
-                mode=form.Get("kind");scope=mode=="weld"?"picked":form.Get("scope");custom=form.Get("text");designation=form.Get("symbol");standard=form.Get("standard");
+                mode=form.Get("kind");scope=mode=="weld"?"picked":form.Get("scope");custom=form.Get("text");designation=form.Get("symbol");standard=form.Get("standard");hideLeg=mode=="weld"&&!form.Checked("showLeg");
             }
             ViewSnapContext view=null;ViewAnchor first;ViewWeldOverlay source=null;
             if(mode=="weld")
@@ -87,7 +88,7 @@ namespace KotNode.AutoCAD
             else
             {if(!PickAnchor(ed,views,"Первая точка выноски на детали: ",false,ref view,out var snap,false,false))return;first=snap.Anchor;}
             var leader=new ViewLeader{Target=first,Kind=mode=="position"?ViewLeaderKind.Position:mode=="weld"?ViewLeaderKind.Weld:ViewLeaderKind.Note,
-                CustomText=mode=="text"?custom:"",FullWeldLabel=mode=="weld",WeldDesignation=designation,WeldStandard=standard};
+                CustomText=mode=="text"?custom:"",FullWeldLabel=mode=="weld",HideWeldLeg=hideLeg,WeldDesignation=designation,WeldStandard=standard};
             if(scope=="array")
             {
                 var array=ArrayAnchors.Owner(view.Mark,first.InstanceId);

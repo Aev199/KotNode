@@ -83,22 +83,53 @@ namespace KotNode.AutoCAD
             if(p.Status!=PromptStatus.OK)return false;
             var world=p.Value.TransformBy(ed.CurrentUserCoordinateSystem);
             double tol=PickTol();
-            ViewSnapContext bestView=null;AnchorSnap bestSnap=null;
+            var hits=new List<Tuple<ViewSnapContext,AnchorSnap>>();
             foreach(var v in views)
             {
                 if(locked!=null&&v.ViewId!=locked.ViewId)continue;
                 var local=world.TransformBy(v.ToLocal);
                 var candidates=circlesOnly?v.RawCurves.Where(ViewLineOverrides.HasSource)
                     .GroupBy(c=>new{c.InstanceId,c.SourceKey}).Select(g=>new CurveChain{InstanceId=g.Key.InstanceId,SourceKey=g.Key.SourceKey,Segments=g.ToList()}).ToList():v.Chains;
-                var s=ViewAnnotations.SnapAnchor(candidates,local.X,local.Y,tol,preferCenter,circlesOnly,true);
-                if(s!=null&&(bestSnap==null||s.Distance<bestSnap.Distance)){bestSnap=s;bestView=v;}
+                hits.AddRange(ViewAnnotations.SnapCandidates(candidates,local.X,local.Y,tol,preferCenter,circlesOnly,true).Select(s=>Tuple.Create(v,s)));
             }
-            if(bestSnap==null){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
-            locked=bestView;snap=bestSnap;
+            if(hits.Count==0){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
+            hits=hits.OrderBy(h=>h.Item2.Distance).ToList();
+            double near=hits[0].Item2.Distance+Math.Max(.1,tol*.15);
+            hits=hits.Where(h=>h.Item2.Distance<=near).ToList();int chosen=0;
+            if(hits.Count>1)
+            {
+                var options=new Dictionary<string,string>();
+                for(int i=0;i<hits.Count;i++)
+                {
+                    var v=hits[i].Item1;var anchor=hits[i].Item2.Anchor;
+                    string name=SnapObjectLabel(v,anchor.InstanceId);
+                    if(anchor.Kind==ViewAnchorKind.EdgeIntersection&&anchor.Secondary.InstanceId!=anchor.InstanceId)
+                        name+=" + "+SnapObjectLabel(v,anchor.Secondary.InstanceId);
+                    options.Add(i.ToString(),name+" — "+hits[i].Item2.Label+"; вид «"+v.Name+"»");
+                }
+                using(var form=new Fields("Выбор объекта привязки"))
+                {
+                    form.Choice("К какому объекту привязать","target",options,"0");
+                    if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return false;
+                    chosen=int.Parse(form.Get("target"));
+                }
+            }
+            locked=hits[chosen].Item1;snap=hits[chosen].Item2;
             if(arrayRoles&&!ChooseArrayRole(locked,snap))return false;
             locked.PartLabels.TryGetValue(snap.Anchor.InstanceId,out var detail);
             ed.WriteMessage("\nПривязка: "+snap.Label+", "+detail+" (вид «"+locked.Name+"»)");
             return true;
+        }
+        static string SnapObjectLabel(ViewSnapContext view,Guid instance)
+        {
+            view.PartLabels.TryGetValue(instance,out var name);name=name??"Деталь";
+            var array=ArrayAnchors.Owner(view.Mark,instance);
+            if(array!=null)
+            {
+                int index=ArrayAnchors.Cells(array).IndexOf(instance),columns=ArrayAnchors.Columns(array);
+                name+=array.Kind==PlacementRuleKind.RectangularArray?" [столбец "+(index%columns+1)+", ряд "+(index/columns+1)+"]":" [место "+(index+1)+"]";
+            }
+            return name+" ["+instance.ToString("N").Substring(0,6)+"]";
         }
         static void CommitViewMutation(Document doc,Guid viewId,Action<AssemblyViews.ViewData> mutate)
         {
@@ -222,19 +253,21 @@ namespace KotNode.AutoCAD
                 anchor.WeldId=selected.Id;
                 var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
+                bool hideLeg=false;
                 string designation=selected.EndSectionAnchor!=null?"Т1":"Т3-Рш",standard=selected.EndSectionAnchor!=null?"ГОСТ 11534-75":"ГОСТ 5264-80*";
                 using(var form=new Fields("Обозначение сварного шва"))
                 {
                     form.TextField("Тип / способ шва (как в проекте)","symbol",designation);
                     form.TextField("Стандарт (как в проекте)","standard",standard);
+                    form.Check("Показывать катет","showLeg",true);
                     if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
-                    designation=form.Get("symbol");standard=form.Get("standard");
+                    designation=form.Get("symbol");standard=form.Get("standard");hideLeg=!form.Checked("showLeg");
                 }
                 var point=doc.Editor.GetPoint("\nУкажите начало горизонтальной полки шва (перегиб): ");
                 if(point.Status!=PromptStatus.OK)return;
                 var local=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(entry.Reference.BlockTransform.Inverse());
                 if(entry.Data.Leaders==null)entry.Data.Leaders=new List<ViewLeader>();
-                entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,FullWeldLabel=true,WeldDesignation=designation,WeldStandard=standard,Target=anchor,LandingOffsetX=local.X-at.X,LandingOffsetY=local.Y-at.Y});
+                entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,FullWeldLabel=true,HideWeldLeg=hideLeg,WeldDesignation=designation,WeldStandard=standard,Target=anchor,LandingOffsetX=local.X-at.X,LandingOffsetY=local.Y-at.Y});
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry);
                 AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
@@ -322,6 +355,7 @@ namespace KotNode.AutoCAD
                             if(leader.Kind==ViewLeaderKind.Weld)
                             {
                                 form.Check("Полное обозначение шва","full",leader.FullWeldLabel);
+                                form.Check("Показывать катет","showLeg",!leader.HideWeldLeg);
                                 form.TextField("Тип / способ шва","symbol",leader.WeldDesignation??"Т3-Рш");
                                 form.TextField("Стандарт","standard",leader.WeldStandard??"ГОСТ 5264-80*");
                             }
@@ -338,7 +372,7 @@ namespace KotNode.AutoCAD
                             if(form.Checked("resetArrow")){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
                             if(leader.Kind==ViewLeaderKind.Weld)
                             {
-                                leader.FullWeldLabel=form.Checked("full");leader.WeldDesignation=form.Get("symbol");leader.WeldStandard=form.Get("standard");
+                                leader.FullWeldLabel=form.Checked("full");leader.HideWeldLeg=!form.Checked("showLeg");leader.WeldDesignation=form.Get("symbol");leader.WeldStandard=form.Get("standard");
                             }
                             else leader.Kind=form.Get("kind")=="position"?ViewLeaderKind.Position:ViewLeaderKind.Note;
                         }
