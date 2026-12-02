@@ -86,7 +86,15 @@ namespace KotNode.AutoCAD
                 g.Clear(Color.Transparent);
                 g.ScaleTransform(size/16f,size/16f);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
-                void R(Brush b,float x,float y,float w,float h)=>g.FillRectangle(b,x,y,w,h);
+                // Pixel-aligned bars must have two fully covered pixels at 16px,
+                // not one opaque pixel plus translucent GDI+ antialiased edges.
+                void R(Brush b,float x,float y,float w,float h)
+                {
+                    var smoothing=g.SmoothingMode;
+                    g.SmoothingMode=SmoothingMode.None;
+                    try{g.FillRectangle(b,x,y,w,h);}
+                    finally{g.SmoothingMode=smoothing;}
+                }
                 void P(Brush b,params float[] coords)
                 {
                     var points=new PointF[coords.Length/2];

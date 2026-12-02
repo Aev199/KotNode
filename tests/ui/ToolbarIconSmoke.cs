@@ -27,7 +27,21 @@ static class ToolbarIconSmoke
                     pixels[index++]=c.A;pixels[index++]=c.R;pixels[index++]=c.G;pixels[index++]=c.B;
                 }
                 if(solid<size*size/12||transparent<size*size/20)
-                    throw new Exception(command+": insufficient silhouette or transparency");
+                    throw new Exception(command+" at "+size+"px: insufficient silhouette or transparency (solid="+solid+", transparent="+transparent+")");
+                if(command=="NAAXIS")
+                {
+                    int scale=size/16;
+                    // The two-pixel-wide dash must be fully opaque, with an
+                    // empty two-pixel gap. Test every pixel at both sizes.
+                    for(int y=0;y<5*scale;y++)
+                        for(int x=7*scale;x<9*scale;x++)
+                            if(image.GetPixel(x,y).A!=255)
+                                throw new Exception(command+" at "+size+"px: softened axis stroke");
+                    for(int y=5*scale;y<7*scale;y++)
+                        for(int x=7*scale;x<9*scale;x++)
+                            if(image.GetPixel(x,y).A!=0)
+                                throw new Exception(command+" at "+size+"px: axis gap filled");
+                }
                 if(!fingerprints.Add(Convert.ToBase64String(pixels)))
                     throw new Exception(command+": duplicate icon");
             }
