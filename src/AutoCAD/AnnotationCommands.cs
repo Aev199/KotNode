@@ -111,6 +111,7 @@ namespace KotNode.AutoCAD
                 if(entry==null)throw new InvalidOperationException("Представление не найдено.");
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 mutate(entry.Data);
+                if((entry.Data.Breaks?.Count??0)>0||(entry.Data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))m.Schema=Math.Max(m.Schema,19);
                 AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,m);
                 tr.Commit();
@@ -140,14 +141,18 @@ namespace KotNode.AutoCAD
         public void AddDimension()=>RunSafe("NADIM",doc=>{
             var views=PrepareViews(doc);
             var ed=doc.Editor;
-            var opt=new PromptKeywordOptions("\nТип размера [Horizontal/Vertical/Aligned/Diameter/Radius] <Horizontal>: "){AllowNone=true};
-            foreach(var k in new[]{"Horizontal","Vertical","Aligned","Diameter","Radius"})opt.Keywords.Add(k);
+            var opt=new PromptKeywordOptions("\nТип размера [Horizontal/Vertical/Aligned/Diameter/Radius/Angular] <Horizontal>: "){AllowNone=true};
+            foreach(var k in new[]{"Horizontal","Vertical","Aligned","Diameter","Radius","Angular"})opt.Keywords.Add(k);
             opt.Keywords.Default="Horizontal";
             var ans=ed.GetKeywords(opt);
             if(ans.Status!=PromptStatus.OK&&ans.Status!=PromptStatus.None)return;
-            var kind=ans.StringResult=="Vertical"?ViewDimensionKind.Vertical:ans.StringResult=="Aligned"?ViewDimensionKind.Aligned:ans.StringResult=="Diameter"?ViewDimensionKind.Diameter:ans.StringResult=="Radius"?ViewDimensionKind.Radius:ViewDimensionKind.Horizontal;
+            var kind=ans.StringResult=="Angular"?ViewDimensionKind.Angular:ans.StringResult=="Vertical"?ViewDimensionKind.Vertical:ans.StringResult=="Aligned"?ViewDimensionKind.Aligned:ans.StringResult=="Diameter"?ViewDimensionKind.Diameter:ans.StringResult=="Radius"?ViewDimensionKind.Radius:ViewDimensionKind.Horizontal;
 
             ViewSnapContext view=null;
+            if(kind==ViewDimensionKind.Angular)
+            {
+                CreateAngular(doc,views,ref view);return;
+            }
             if(kind==ViewDimensionKind.Diameter||kind==ViewDimensionKind.Radius)
             {
                 if(!PickAnchor(ed,views,"Укажите окружность или центр трубы/отверстия на виде: ",true,ref view,out var snap,true))return;
@@ -321,6 +326,7 @@ namespace KotNode.AutoCAD
                             }
                             else form.Choice("Содержание", "kind",new Dictionary<string,string>{{"position","Позиция детали"},{"description","Описание детали / трубы"}},leader.Kind==ViewLeaderKind.Position?"position":"description");
                             form.Check("Указать новую точку стрелки","arrow",false);
+                            form.Check("Вернуть стандартный наконечник","resetArrow",false);
                         }
                         form.Check(dim!=null?"Переместить размер / текст":"Переместить полку","landing",false);
                         if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
@@ -328,6 +334,7 @@ namespace KotNode.AutoCAD
                         else
                         {
                             leader.CustomText=form.Get("text");arrow=form.Checked("arrow");
+                            if(form.Checked("resetArrow")){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
                             if(leader.Kind==ViewLeaderKind.Weld)
                             {
                                 leader.FullWeldLabel=form.Checked("full");leader.WeldDesignation=form.Get("symbol");leader.WeldStandard=form.Get("standard");
@@ -382,8 +389,8 @@ namespace KotNode.AutoCAD
             var ed=doc.Editor;
             var picked=ed.GetEntity("\nВыберите вид для очистки ассоциативного оформления: ");
             if(picked.Status!=PromptStatus.OK)return;
-            var opt=new PromptKeywordOptions("\nОчистить [All/Dimensions/Leaders/Axes/Callouts] <All>: "){AllowNone=true};
-            foreach(var k in new[]{"All","Dimensions","Leaders","Axes","Callouts"})opt.Keywords.Add(k);
+            var opt=new PromptKeywordOptions("\nОчистить [All/Dimensions/Leaders/Axes/Callouts/Breaks] <All>: "){AllowNone=true};
+            foreach(var k in new[]{"All","Dimensions","Leaders","Axes","Callouts","Breaks"})opt.Keywords.Add(k);
             opt.Keywords.Default="All";
             var ans=ed.GetKeywords(opt);
             if(ans.Status!=PromptStatus.OK&&ans.Status!=PromptStatus.None)return;
@@ -399,6 +406,7 @@ namespace KotNode.AutoCAD
                 tr.Commit();
             }
             CommitViewMutation(doc,viewId,d=>{
+                if(mode=="All"||mode=="Breaks")d.Breaks?.Clear();
                 if(mode=="All"||mode=="Dimensions")d.Dimensions?.Clear();
                 if(mode=="All"||mode=="Leaders")d.Leaders?.Clear();
                 if(mode=="All"||mode=="Axes")d.Axes?.Clear();

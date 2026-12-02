@@ -25,6 +25,7 @@ namespace KotNode.AutoCAD
             public double LastViewY { get; set; }
             public double LastRefX { get; set; }
             public double LastRefY { get; set; }
+            public string LastArrowHandle { get; set; }
             public double LastOffsetX { get; set; }
             public double LastOffsetY { get; set; }
             public int[] LeaderLines { get; set; }
@@ -169,6 +170,7 @@ namespace KotNode.AutoCAD
                 case ViewDimensionKind.Vertical: return new RotatedDimension(Math.PI/2,a,b,line,text,style);
                 case ViewDimensionKind.Aligned: return new AlignedDimension(a,b,line,text,style);
                 case ViewDimensionKind.Diameter: return new DiametricDimension(a,b,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
+                case ViewDimensionKind.Angular: return new Point3AngularDimension(ToWorld(xform,rd.Center),a,b,line,text,style);
                 case ViewDimensionKind.Radius: return new RadialDimension(ToWorld(xform,rd.Center),a,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
                 default: throw new InvalidOperationException("Неизвестный тип размера.");
             }
@@ -179,6 +181,7 @@ namespace KotNode.AutoCAD
             if(d is RotatedDimension rot){rot.Rotation=rd.Source.Kind==ViewDimensionKind.Vertical?Math.PI/2:0;rot.XLine1Point=a;rot.XLine2Point=b;rot.DimLinePoint=line;}
             else if(d is AlignedDimension al){al.XLine1Point=a;al.XLine2Point=b;al.DimLinePoint=line;}
             else if(d is DiametricDimension dia){dia.ChordPoint=a;dia.FarChordPoint=b;dia.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
+            else if(d is Point3AngularDimension angular){angular.CenterPoint=ToWorld(xform,rd.Center);angular.XLine1Point=a;angular.XLine2Point=b;angular.ArcPoint=line;}
             else if(d is RadialDimension rad){rad.Center=ToWorld(xform,rd.Center);rad.ChordPoint=a;rad.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
         }
         internal static void EraseForView(Database db,Transaction tr,Guid viewId)
@@ -220,11 +223,12 @@ namespace KotNode.AutoCAD
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
                     else if(dim is AlignedDimension ad){actualPt=ad.DimLinePoint;reference=ad.XLine1Point+(ad.XLine2Point-ad.XLine1Point)*0.5;}
+                    else if(dim is Point3AngularDimension angular){reference=angular.CenterPoint;actualPt=angular.ArcPoint;}
                     else if(dim is RadialDimension radial){reference=radial.Center;actualPt=dim.TextPosition;}
                     else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=dim.TextPosition;}
                     else continue;
                     var local=actualPt.TransformBy(toLocal);var localRef=reference.TransformBy(toLocal);
-                    if(dim is RotatedDimension||dim is AlignedDimension||!dim.UsingDefaultTextPosition)
+                    if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||!dim.UsingDefaultTextPosition)
                     {
                         var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                         modelDim.OffsetX=offset.X;modelDim.OffsetY=offset.Y;
@@ -246,6 +250,8 @@ namespace KotNode.AutoCAD
                     var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
                     var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                     leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
+                    var arrow=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString();
+                    if(tag.LastArrowHandle==null||arrow!=tag.LastArrowHandle){leader.HasArrowOverride=true;leader.ArrowBlockHandle=arrow;}
                 }
             }
         }
@@ -268,6 +274,8 @@ namespace KotNode.AutoCAD
             }
 
             if(captureOffsets)CaptureOffsets(entry,existing);
+            if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
+               (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
@@ -313,7 +321,7 @@ namespace KotNode.AutoCAD
                     dim.TextPosition=ToWorld(xform,new Point2(origin.X+rd.Source.TextOffsetX.Value,origin.Y+rd.Source.TextOffsetY.Value));
                     dim.UsingDefaultTextPosition=false;
                 }
-                else if(rd.Center!=null)
+                else if(rd.Center!=null&&rd.Source.Kind!=ViewDimensionKind.Angular)
                 {
                     dim.TextPosition=ToWorld(xform,rd.LinePoint);
                     dim.UsingDefaultTextPosition=false;
@@ -357,6 +365,16 @@ namespace KotNode.AutoCAD
                 else ml.UpgradeOpen();
                 ml.TextHeight=scale*2.5;ml.ArrowSize=scale*2.5;ml.DoglegLength=scale*5;
                 ml.ArrowSymbolId=LeaderArrow(db,tr,rl.Source.Kind==ViewLeaderKind.Position,rl.Source.Kind==ViewLeaderKind.Weld);
+                if(rl.Source.HasArrowOverride)
+                {
+                    if(string.IsNullOrEmpty(rl.Source.ArrowBlockHandle))ml.ArrowSymbolId=ObjectId.Null;
+                    else try
+                    {
+                        var arrowId=db.GetObjectId(false,new Handle(long.Parse(rl.Source.ArrowBlockHandle,System.Globalization.NumberStyles.HexNumber)),0);
+                        if(!arrowId.IsErased&&tr.GetObject(arrowId,OpenMode.ForRead) is BlockTableRecord)ml.ArrowSymbolId=arrowId;
+                    }
+                    catch(Autodesk.AutoCAD.Runtime.Exception){ }
+                }
                 ml.EnableLanding=true;ml.EnableDogleg=true;ml.ExtendLeaderToText=true;ml.LandingGap=0;
                 var attachment=TextAttachmentType.AttachmentBottomLine;
                 if(rl.Source.Kind==ViewLeaderKind.Weld&&rl.Source.FullWeldLabel)
@@ -400,6 +418,7 @@ namespace KotNode.AutoCAD
                     LastViewX=viewPos.X,LastViewY=viewPos.Y,
                     LastRefX=rl.Tip.X,LastRefY=rl.Tip.Y,
                     LastOffsetX=rl.Source.LandingOffsetX,LastOffsetY=rl.Source.LandingOffsetY,
+                    LastArrowHandle=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString(),
                     LeaderLines=new[]{lineIdx}
                 });
                 keep.Add(ml.ObjectId);

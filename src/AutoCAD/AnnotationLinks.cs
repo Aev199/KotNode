@@ -54,8 +54,14 @@ namespace KotNode.AutoCAD
             Action<Guid,string,ViewAnchor,Action<ViewAnchor>,Action> add=(id,label,anchor,set,remove)=>links.Add(new AnnotationLink{OwnerId=id,Label=label+" ["+id.ToString("N").Substring(0,6)+"]",Anchor=anchor,Set=set,Remove=remove});
             foreach(var d in data.Dimensions??new List<ViewDimension>())
             {
+                if(d.Kind==ViewDimensionKind.Angular)add(d.Id,"Угол, вершина",d.Vertex,a=>d.Vertex=a,()=>data.Dimensions.Remove(d));
                 add(d.Id,"Размер "+d.Kind+", точка 1",d.AnchorA,a=>d.AnchorA=a,()=>data.Dimensions.Remove(d));
                 if(d.Kind!=ViewDimensionKind.Diameter&&d.Kind!=ViewDimensionKind.Radius)add(d.Id,"Размер "+d.Kind+", точка 2",d.AnchorB,a=>d.AnchorB=a,()=>data.Dimensions.Remove(d));
+            }
+            foreach(var item in data.Breaks??new List<ViewBreak>())
+            {
+                add(item.Id,"Обрыв, начало",item.A,a=>item.A=a,()=>data.Breaks.Remove(item));
+                add(item.Id,"Обрыв, конец",item.B,a=>item.B=a,()=>data.Breaks.Remove(item));
             }
             foreach(var l in data.Leaders??new List<ViewLeader>())add(l.Id,"Выноска "+l.Kind,l.Target,a=>l.Target=a,()=>data.Leaders.Remove(l));
             foreach(var a in data.Axes??new List<ViewAxisMark>())add(a.Id,"Ось",a.Center,p=>a.Center=p,()=>data.Axes.Remove(a));

@@ -29,13 +29,14 @@ namespace KotNode.Core
         public double Distance { get; set; }
         public string Label { get; set; }
     }
-    public enum ViewDimensionKind { Horizontal=0, Vertical=1, Aligned=2, Diameter=3, Radius=4 }
+    public enum ViewDimensionKind { Horizontal=0, Vertical=1, Aligned=2, Diameter=3, Radius=4, Angular=5 }
     public sealed class ViewDimension
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public ViewDimensionKind Kind { get; set; }
         public ViewAnchor AnchorA { get; set; }
         public ViewAnchor AnchorB { get; set; }
+        public ViewAnchor Vertex { get; set; }
         public double OffsetX { get; set; }
         public double OffsetY { get; set; }
         public string TextOverride { get; set; }="";
@@ -53,6 +54,8 @@ namespace KotNode.Core
         public double LandingOffsetY { get; set; }
         public string CustomText { get; set; }="";
         public bool FullWeldLabel { get; set; }
+        public bool HasArrowOverride { get; set; }
+        public string ArrowBlockHandle { get; set; }
         public string WeldDesignation { get; set; }="Т3-Рш";
         public string WeldStandard { get; set; }="ГОСТ 5264-80*";
     }
@@ -136,8 +139,9 @@ namespace KotNode.Core
             if(d.TextOffsetX.HasValue!=d.TextOffsetY.HasValue||(d.TextOffsetX.HasValue&&(!Guard.Finite(d.TextOffsetX.Value)||!Guard.Finite(d.TextOffsetY.Value))))
                 throw new InvalidDataException("Неверное ручное положение текста размера.");
             ValidateAnchor(d.AnchorA);
-            if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned)
+            if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned||d.Kind==ViewDimensionKind.Angular)
                 ValidateAnchor(d.AnchorB);
+            if(d.Kind==ViewDimensionKind.Angular)ValidateAnchor(d.Vertex);
         }
         public static void ValidateLeader(ViewLeader l)
         {
@@ -314,7 +318,17 @@ namespace KotNode.Core
             foreach(var d in dims)
             {
                 ValidateDimension(d);
-                if(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius)
+                if(d.Kind==ViewDimensionKind.Angular)
+                {
+                    var c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
+                    var a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
+                    var b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
+                    if(c==null||a==null||b==null||Dist(c,a)<1e-6||Dist(c,b)<1e-6||
+                       Math.Abs((a.X-c.X)*(b.Y-c.Y)-(a.Y-c.Y)*(b.X-c.X))<1e-8*Dist(c,a)*Dist(c,b))
+                    {unmatched++;continue;}
+                    result.Add(new ResolvedDimension{Source=d,A=a,B=b,Center=c,LinePoint=new Point2(c.X+d.OffsetX,c.Y+d.OffsetY)});
+                }
+                else if(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius)
                 {
                     var effective=ArrayAnchors.Current(mark,d.AnchorA);
                     if(effective==null){unmatched++;continue;}

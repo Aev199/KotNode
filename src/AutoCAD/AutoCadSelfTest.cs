@@ -229,6 +229,25 @@ namespace KotNode.AutoCAD
                         Assert(dotBlock.Name=="NA_POSITION_DOT_2"&&dotStem.StartPoint.X>=-.16&&dotStem.EndPoint.X<=-1&&
                             Math.Abs(dotStem.StartPoint.Y)<1e-8&&Math.Abs(dotStem.EndPoint.Y)<1e-8,
                             "Position dot connects to native leader without gap",log);
+                        // Simulate a native Properties change to the weld leader arrowhead.
+                        nativeWeld.UpgradeOpen();nativeWeld.ArrowSymbolId=nativePosition.ArrowSymbolId;
+                        var selectedArrow=nativeWeld.ArrowSymbolId;
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        Assert(nativeWeld.ArrowSymbolId==selectedArrow&&weldAnnotation.HasArrowOverride&&
+                            KotNode.Core.Json.Copy(weldAnnotation).ArrowBlockHandle==selectedArrow.Handle.ToString(),
+                            "Manual native arrow type survives repeated rebuilds and serialization",log);
+                        var angular=new ViewDimension{Kind=ViewDimensionKind.Angular,Vertex=snapCenter.Anchor,
+                            AnchorA=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=0},
+                            AnchorB=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=.125},OffsetX=80,OffsetY=40};
+                        topEntry.Data.Dimensions.Add(angular);
+                        var breakLine=new ViewBreak{A=angular.AnchorA,B=angular.AnchorB};topEntry.Data.Breaks.Add(breakLine);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        var nativeAngular=ms.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead))
+                            .OfType<Point3AngularDimension>().Single(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==angular.Id);
+                        Assert(nativeAngular!=null&&topEntry.Data.UnmatchedAnnotations==0,"Native associative angular dimension and S-break rebuilt",log);
+                        topEntry.Data.Dimensions.Remove(angular);topEntry.Data.Breaks.Remove(breakLine);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
                         var savedLanding=ViewAnnotationDrawing.LeaderElbow(nativeWeld);
                         var nativeTip=ViewAnnotations.ResolveAnchor(weldAnnotation.Target,ParametricViewDrawing.ComputeRawCurves(mark,topEntry.Data),weldList,20,out var nativeTipRadius);
                         var expectedElbow=new Point3d(nativeTip.X+weldAnnotation.LandingOffsetX,nativeTip.Y+weldAnnotation.LandingOffsetY,0).TransformBy(topEntry.Reference.BlockTransform);

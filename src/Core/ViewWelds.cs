@@ -31,6 +31,8 @@ namespace KotNode.Core
         public ViewWeldSide Side { get; set; }=ViewWeldSide.Left;
         public double LegMm { get; set; }=6;
         public double OffsetMm { get; set; }
+        // Visibility belongs to a presentation, not to its shared factory/site definition.
+        public bool IsHidden { get; set; }
         public bool? ShowInSections { get; set; }
     }
     public sealed class WeldStroke
@@ -155,6 +157,7 @@ namespace KotNode.Core
             double L=chain.TotalLength;
             if(L<=1e-6)return;
             int sideSign=(int)w.Side;
+            bool hidden=w.IsHidden||w.Style==ViewWeldStyle.Hidden;
             if(w.Style==ViewWeldStyle.Site)
             {
                 double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
@@ -166,24 +169,25 @@ namespace KotNode.Core
                 double off=sideSign*r*0.7071067811865476;
                 for(int i=0;i<count;i++)
                 {
+                    if(hidden&&i%6>=3)continue;
                     SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
                     double cx=px+nx*off,cy=py+ny*off;
                     double d1x=(tx+nx)*r*0.7071067811865476,d1y=(ty+ny)*r*0.7071067811865476;
                     double d2x=(tx-nx)*r*0.7071067811865476,d2y=(ty-ny)*r*0.7071067811865476;
-                    strokes.Add(new WeldStroke{X0=cx-d1x,Y0=cy-d1y,X1=cx+d1x,Y1=cy+d1y,Hidden=false,WeldId=w.Id});
-                    strokes.Add(new WeldStroke{X0=cx-d2x,Y0=cy-d2y,X1=cx+d2x,Y1=cy+d2y,Hidden=false,WeldId=w.Id});
+                    strokes.Add(new WeldStroke{X0=cx-d1x,Y0=cy-d1y,X1=cx+d1x,Y1=cy+d1y,Hidden=hidden,WeldId=w.Id});
+                    strokes.Add(new WeldStroke{X0=cx-d2x,Y0=cy-d2y,X1=cx+d2x,Y1=cy+d2y,Hidden=hidden,WeldId=w.Id});
                 }
             }
             else
             {
-                bool hidden=w.Style==ViewWeldStyle.Hidden;
-                double tickLen=Math.Min((hidden?0.95:1.1)*scale,Math.Max(0.8,L/2));
-                double step=Math.Max((hidden?1.2:0.75)*scale,1e-3);
+                double tickLen=Math.Min(1.1*scale,Math.Max(0.8,L/2));
+                double step=Math.Max(0.75*scale,1e-3);
                 int count=Math.Max(2,Math.Min(600,(int)Math.Floor(L/step)+1));
                 for(int i=0;i<count;i++)
                 {
+                    if(hidden&&i%6>=3)continue;
                     SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;

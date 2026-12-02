@@ -72,6 +72,7 @@ namespace KotNode.AutoCAD
                                 RelativeFrame=vt.RelativeFrame,
                                 LineOverrides=vt.LineOverrides??new List<ViewLineOverride>(),
                                 Welds=vt.Welds??new List<ViewWeldOverlay>(),
+                                Breaks=vt.Breaks??new List<ViewBreak>(),
                                 Dimensions=vt.Dimensions??new List<ViewDimension>(),
                                 Leaders=vt.Leaders??new List<ViewLeader>(),
                                 Axes=vt.Axes??new List<ViewAxisMark>(),
@@ -142,6 +143,7 @@ namespace KotNode.AutoCAD
                     {
                         ViewShell.RequireUnchanged(tr,entry);
                         ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
+                        if(entry.Data.Leaders?.Any(l=>l.HasArrowOverride)==true)m.Schema=Math.Max(m.Schema,19);
                     }
                     var views=entries.Select(e=>new FamilyViewTemplate
                     {
@@ -156,6 +158,7 @@ namespace KotNode.AutoCAD
                         OffsetX=e.Reference.Position.X,OffsetY=e.Reference.Position.Y,
                         LineOverrides=ModelJson.Copy(e.Data.LineOverrides??new List<ViewLineOverride>()),
                         Welds=ModelJson.Copy(e.Data.Welds??new List<ViewWeldOverlay>()),
+                        Breaks=ModelJson.Copy(e.Data.Breaks??new List<ViewBreak>()),
                         Dimensions=ModelJson.Copy(e.Data.Dimensions??new List<ViewDimension>()),
                         Leaders=ModelJson.Copy(e.Data.Leaders??new List<ViewLeader>()),
                         Axes=ModelJson.Copy(e.Data.Axes??new List<ViewAxisMark>()),

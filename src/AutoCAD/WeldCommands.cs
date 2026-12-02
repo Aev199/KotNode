@@ -11,7 +11,7 @@ using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
 [assembly: CommandClass(typeof(KotNode.AutoCAD.WeldCommands))]
 namespace KotNode.AutoCAD
 {
-    public sealed class WeldCommands
+    public sealed partial class WeldCommands
     {
         static double Tolerance()=>Math.Max(3,Convert.ToDouble(AcApp.GetSystemVariable("VIEWSIZE"))*.012);
         static AssemblyMark Load(Document doc,Transaction tr,out Dictionary<Guid,BlockReference> refs)
@@ -73,9 +73,12 @@ namespace KotNode.AutoCAD
                     }
                     else using(var form=new Fields("Сварной шов — общий катет для вида и сечения"))
                     {
+                        var definition=mark.WeldDefinitions.First(d=>d.Id==weld.DefinitionId);
+                        if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип и катет изменяются для всех её швов; видимость — только для выбранного изображения.");
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
-                        form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"},{"Hidden","Скрытый"}},effective.Style.ToString());
+                        form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
                         form.Choice("Сторона графики этого изображения","side",new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}},weld.Side.ToString());
+                        form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
                         form.EnabledField("section",!weld.SectionOnly&&WeldSections.TryEdge(weld.SourceKey,out _));
@@ -90,13 +93,14 @@ namespace KotNode.AutoCAD
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
                         foreach(var w in hit.Source.Owner.Data.Welds.Where(w=>w.Id==group||w.GroupId==group))
                         {
-                            w.LegMm=form.Value("leg");w.Style=style;
+                            w.LegMm=form.Value("leg");w.Style=style;w.IsHidden=form.Checked("hidden");
                             if(w.SecondSectionAnchor==null){w.OffsetMm=form.Value("offset");w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));}
                             w.ShowInSections=form.Checked("section");
                         }
                     }
                     AssemblyViews.Rebuild(doc.Database,tr,mark,refs,hit.Source.Owner);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
+                    if(weld.IsHidden)mark.Schema=Math.Max(mark.Schema,19);
                     AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
                 }
                 Finish(doc);doc.Editor.WriteMessage("\nОбщий катет, связанные изображения и выноски обновлены.");
@@ -252,6 +256,7 @@ namespace KotNode.AutoCAD
                     }
                     AssemblyViews.Rebuild(doc.Database,tr,mark,refs,selected);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
+                    if(weld.IsHidden)mark.Schema=Math.Max(mark.Schema,19);
                     AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
                 }
                 Finish(doc);doc.Editor.WriteMessage("\nШов на сечении создан. Катет изменяется через NAWELDEDIT, выноска — NAWELDLEADER.");
