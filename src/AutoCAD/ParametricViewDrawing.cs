@@ -48,7 +48,8 @@ namespace KotNode.AutoCAD
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var raw=ComputeRawCurves(mark,data);
-            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,data.LineOverrides,data.Hidden,out _,mark));
+            var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
+            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark));
         }
         internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
@@ -59,6 +60,7 @@ namespace KotNode.AutoCAD
             foreach(var leader in d.Leaders??new List<ViewLeader>()){result.Add(leader.Target);result.AddRange(leader.ExtraTargets??new List<ViewAnchor>());}
             foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
+            result.AddRange((d.AnnotationRules??new List<AnnotationRule>()).SelectMany(r=>r.Template.Anchors()));
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
             return result;
         }
@@ -92,6 +94,8 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,30);
+            var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             if(Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeMidline))mark.Schema=Math.Max(mark.Schema,29);
             if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
             if(data.Welds?.Any(w=>w.StartBoundary!=null||w.EndBoundary!=null||w.MinimumSectionSizePaperMm.HasValue)==true)mark.Schema=Math.Max(mark.Schema,25);
@@ -99,7 +103,7 @@ namespace KotNode.AutoCAD
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
-            result.Curves=ViewLineOverrides.Apply(rawCurves,data.LineOverrides,data.Hidden,out var unmatched,mark);
+            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark);
             data.UnmatchedLineOverrides=unmatched;
             if(result.Curves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
@@ -111,9 +115,9 @@ namespace KotNode.AutoCAD
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark);
             data.UnmatchedWelds+=unmatchedLocalWelds;
-            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes,mark);
-            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
-            data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts;
+            var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark);
+            var callouts=ViewAnnotations.BuildSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(rules.Callouts),rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
+            data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
             var id=table.Add(block);tr.AddNewlyCreatedDBObject(block,true);
@@ -139,7 +143,7 @@ namespace KotNode.AutoCAD
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(entity.ExtensionDictionary,OpenMode.ForRead),LineSourceTag,chain.Segments[0],tr);
                     }
                 }
-            foreach(var item in data.Breaks??new List<ViewBreak>())
+            foreach(var item in (data.Breaks??new List<ViewBreak>()).Concat(rules.Breaks))
             {
                 var points=ViewBreaks.Build(item,rawCurves,mark);
                 if(points.Count==0)

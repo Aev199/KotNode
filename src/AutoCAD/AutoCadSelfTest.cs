@@ -108,6 +108,36 @@ namespace KotNode.AutoCAD
                     Assert(entities().OfType<Dimension>().All(d=>Math.Abs(d.Dimscale-50)<1e-6)&&Math.Abs(leader.ArrowSize-125)<1e-6,"Node scale controls native dimensions and comb arrow sizes",log);
                     entry.Data.Dimensions.Clear();entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Assert(entities().Count==0,"Deleting rules removes native chain, label, rail and teeth",log);
+                    var repeated=new AnnotationRule{OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,
+                        Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id},
+                        Template=new AnnotationTemplate{Dimension=new ViewDimension{OffsetY=70,
+                            AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                            AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1}}}};
+                    entry.Data.AnnotationRules.Add(repeated);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==3,"Explicit annotation rule creates three native dimensions",log);
+                    var editedId=repeated.Members["1:0"].Id;
+                    var edited=entities().OfType<RotatedDimension>().Single(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==editedId);
+                    edited.UpgradeOpen();edited.DimLinePoint+=new Vector3d(0,31,0);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&repeated.Members["1:0"].Edits.Fields.Contains("OffsetY"),
+                        "Native dimension grip becomes an individual rule override",log);
+                    repeated.Members["2:0"].Suppressed=true;
+                    foreach(var count in new[]{2,4})
+                    {
+                        mark.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
+                        AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    }
+                    Assert(entities().OfType<Dimension>().Count()==3&&Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&
+                        !entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==repeated.Members["2:0"].Id),
+                        "Rule growth creates new native dimensions while retaining grips and deleted-cell exceptions",log);
+                    repeated.Template.Dimension.OffsetY=140;AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(Math.Abs(repeated.Members["0:0"].Content.Dimension.OffsetY-140)<1e-5&&Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5,
+                        "Common template edits preserve individual native overrides",log);
+                    var persisted=AssemblyViews.Find(db,tr,mark).Single(e=>e.Data.Id==entry.Data.Id).Data.AnnotationRules.Single();
+                    Assert(persisted.OwnerViewId==entry.Data.Id&&persisted.Members["1:0"].Id==editedId&&persisted.Members["2:0"].Suppressed,
+                        "Native DWG metadata preserves explicit rule ownership, IDs and exceptions",log);
+                    entry.Data.AnnotationRules.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().Count==0,"Removing an explicit rule erases all its native results",log);
                     tr.Commit();
                 }
             });

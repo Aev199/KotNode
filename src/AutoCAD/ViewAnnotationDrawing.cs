@@ -282,7 +282,7 @@ namespace KotNode.AutoCAD
                 var delta=new Point2(viewDelta.X,viewDelta.Y);
                 if(tag.Kind=="dim"&&e is Dimension dim)
                 {
-                    var modelDim=ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out var chainOwner);
+                    var modelDim=ArrayAnnotations.Find(RuleViewAnnotations.CachedDimensions(data),tag.AnnotationId,out var chainOwner);
                     if(modelDim==null)continue;
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
@@ -313,7 +313,7 @@ namespace KotNode.AutoCAD
                 }
                 else if(tag.Kind=="leader"&&e is MLeader ml)
                 {
-                    var leader=data.Leaders?.FirstOrDefault(x=>x.Id==tag.AnnotationId);
+                    var leader=RuleViewAnnotations.CachedLeaders(data).FirstOrDefault(x=>x.Id==tag.AnnotationId);
                     if(leader==null)continue;
                     var lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
                     if(lines.Count==0)continue;
@@ -325,6 +325,7 @@ namespace KotNode.AutoCAD
                     if(tag.LastArrowHandle==null||arrow!=tag.LastArrowHandle){leader.HasArrowOverride=true;leader.ArrowBlockHandle=arrow;}
                 }
             }
+            AnnotationRules.CaptureEdits(data.AnnotationRules);
         }
         internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves,bool captureOffsets=true)
         {
@@ -353,8 +354,9 @@ namespace KotNode.AutoCAD
             if(ParametricViewDrawing.Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection))mark.Schema=Math.Max(mark.Schema,21);
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
-            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches,mark);
-            var resolvedLeaders=ViewAnnotations.ResolveLeaders(data.Leaders,mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
+            var ruleAnnotations=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules);
+            var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark);
+            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
             data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders;
             var drawing=AssemblyDrawing.LoadNodes(db,tr);drawing.Put(mark);
             var positions=SheetNumbering.Positions(drawing,mark);

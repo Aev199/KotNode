@@ -28,6 +28,7 @@ namespace KotNode.Core
         public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
         public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
         public List<ViewDimension> Dimensions { get; set; }=new List<ViewDimension>();
+        public List<AnnotationRule> AnnotationRules { get; set; }=new List<AnnotationRule>();
         public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
         public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
         public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
@@ -46,12 +47,14 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2||Schema==3)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
+                Guard.Require((v.AnnotationRules?.Count??0)==0||Schema>=4&&Mark.Schema>=30,"Правила оформления требуют семейства версии 4 и модели версии 30.");
+                AnnotationRules.Validate(v.AnnotationRules,v.Id);
                 Guard.Require(Schema>=3||!(v.Dimensions??new List<ViewDimension>()).Any(d=>d.Chain!=null)&&
                     !(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0),"Цепочки и гребенчатые выноски требуют семейства версии 3.");
                 foreach(var d in v.Dimensions??new List<ViewDimension>())ViewAnnotations.ValidateDimension(d);
@@ -107,6 +110,7 @@ namespace KotNode.Core
                     var old=v.Id;v.Id=Guid.NewGuid();
                     if(old!=Guid.Empty)viewIds.Add(old,v.Id);
                 }
+                foreach(var v in copy.Views)AnnotationRules.RebindView(v.AnnotationRules,v.Id,viewIds);
                 foreach(var v in copy.Views)
                     foreach(var leader in v.Leaders??new List<ViewLeader>()){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
                 foreach(var v in copy.Views)

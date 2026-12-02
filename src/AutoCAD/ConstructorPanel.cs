@@ -382,6 +382,7 @@ namespace KotNode.AutoCAD
                             var label=(view.Data.FullCut?"Разрез: ":view.Data.IsSection?"Сечение: ":"Вид: ")+view.Data.Name
                                 +(view.Data.ManualSnapshot?" [FLATSHOT]":legacy?" [старый формат]":"")
                                 +(overrideCount>0?" [правок: "+overrideCount+"]":"")
+                                +((view.Data.AnnotationRules?.Count??0)>0?" [правил: "+view.Data.AnnotationRules.Count+"]":"")
                                 +(weldCount>0?" [швов: "+weldCount+"]":"")
                                 +(stale?" [обновить]":"")
                                 +(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations>0?" [неприменённых: "+(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations)+"]":"");

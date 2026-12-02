@@ -350,13 +350,18 @@ namespace KotNode.AutoCAD
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 var data=entry.Data;
                 ViewDimension chainOwner=null;
-                var dim=tag.Kind=="dim"?ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out chainOwner):null;
-                var leader=(tag.Kind=="leader"||tag.Kind=="comb")?data.Leaders?.SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
+                var dim=tag.Kind=="dim"?ArrayAnnotations.Find(RuleViewAnnotations.CachedDimensions(data),tag.AnnotationId,out chainOwner):null;
+                var leader=(tag.Kind=="leader"||tag.Kind=="comb")?RuleViewAnnotations.CachedLeaders(data).SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
                 if(dim==null&&leader==null)throw new InvalidOperationException("Запись оформления не найдена.");
+                var ruleMember=AnnotationRules.Members(data.AnnotationRules).FirstOrDefault(m=>m.Id==tag.AnnotationId);
                 if(delete)
                 {
-                    if(dim!=null)data.Dimensions.Remove(chainOwner);
-                    if(leader!=null)data.Leaders.Remove(leader);
+                    if(ruleMember!=null)ruleMember.Suppressed=true;
+                    else
+                    {
+                        if(dim!=null)data.Dimensions?.Remove(chainOwner);
+                        if(leader!=null)data.Leaders?.Remove(leader);
+                    }
                 }
                 else
                 {
@@ -436,6 +441,7 @@ namespace KotNode.AutoCAD
                         dim.TextOffsetX=null;dim.TextOffsetY=null;
                     }
                 }
+                AnnotationRules.CaptureEdits(data.AnnotationRules);
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
@@ -469,6 +475,7 @@ namespace KotNode.AutoCAD
                 if(mode=="All"||mode=="Leaders")d.Leaders?.Clear();
                 if(mode=="All"||mode=="Axes")d.Axes?.Clear();
                 if(mode=="All"||mode=="Callouts")d.SectionCallouts?.Clear();
+                d.AnnotationRules?.RemoveAll(r=>mode=="All"||mode=="Dimensions"&&r.Template.Dimension!=null||mode=="Leaders"&&r.Template.Leader!=null||mode=="Axes"&&r.Template.Axis!=null||mode=="Callouts"&&r.Template.Callout!=null||mode=="Breaks"&&r.Template.Break!=null);
             });
             ed.WriteMessage("\nАссоциативное оформление очищено ("+mode+").");
         });
