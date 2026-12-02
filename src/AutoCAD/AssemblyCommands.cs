@@ -1191,6 +1191,7 @@ namespace KotNode.AutoCAD
 
                     if(partial&&step.Welds.Count==1)
                     {
+                        step.Welds[0].ReverseBoundaryLabels=WeldBounds.SourceParameter(bestHit.Chain,rangeA)>WeldBounds.SourceParameter(bestHit.Chain,rangeB);
                         var binding=new PromptKeywordOptions("\nГраницы фрагмента [Fixed/Bind] <Fixed>: "){AllowNone=true};binding.Keywords.Add("Fixed");binding.Keywords.Add("Bind");binding.Keywords.Default="Fixed";
                         var answer=ed.GetKeywords(binding);if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
                         if(answer.StringResult=="Bind"&&!WeldCommands.ConfigurePresentation(doc,editingMark,step.Welds[0],hitView.RawCurves,hitView.ToLocal))return;

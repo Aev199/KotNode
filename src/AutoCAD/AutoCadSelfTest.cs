@@ -55,6 +55,11 @@ namespace KotNode.AutoCAD
                     var nativeComb=entities().OfType<MLeader>().Single();
                     Func<int[]> branches=()=>nativeComb.GetLeaderIndexes().Cast<int>().SelectMany(i=>nativeComb.GetLeaderLineIndexes(i).Cast<int>()).ToArray();
                     Assert(entities().OfType<Dimension>().Count()==1&&branches().Length==2&&entities().All(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.Kind!="comb"),"Comb teeth and rail are owned by one native MLeader with no external segments",log);
+                    Assert(nativeComb.VerticesCount(branches()[0])==2&&nativeComb.VerticesCount(branches()[1])==3,
+                        "Shared-cluster branches retain two-point primary and three-point comb paths",log);
+                    Assert(branches().All(line=>nativeComb.GetLastVertex(line).DistanceTo(new Point3d(-100,-100,0))<1e-5)&&
+                        nativeComb.GetVertex(branches()[1],1).DistanceTo(new Point3d(400,-100,0))<1e-5,
+                        "Comb bend and shared tail are restored after head-first construction",log);
                     var points=branches().SelectMany(line=>Enumerable.Range(0,nativeComb.VerticesCount(line)).Select(i=>nativeComb.GetVertex(line,i))).ToArray();
                     var textBefore=nativeComb.TextLocation;var move=new Vector3d(70,45,0);
                     nativeComb.UpgradeOpen();nativeComb.TransformBy(Matrix3d.Displacement(move));

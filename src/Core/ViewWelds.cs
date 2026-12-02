@@ -31,6 +31,7 @@ namespace KotNode.Core
         public ViewWeldSide Side { get; set; }=ViewWeldSide.Left;
         public double LegMm { get; set; }=6;
         public double OffsetMm { get; set; }
+        public bool ReverseBoundaryLabels { get; set; }
         public WeldBoundary StartBoundary { get; set; }
         public WeldBoundary EndBoundary { get; set; }
         public double? MinimumSectionSizePaperMm { get; set; }

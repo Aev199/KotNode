@@ -20,10 +20,14 @@ namespace KotNode.AutoCAD
             if(!weld.SectionOnly)
                 foreach(var key in new[]{"start","end"})
                 {
-                    var boundary=key=="start"?weld.StartBoundary:weld.EndBoundary;
+                    var boundary=WeldBounds.LogicalBoundary(weld,key=="start");
                     form.Choice(key=="start"?"Начало участка":"Конец участка",key,new Dictionary<string,string>{{"keep",boundary==null?"Точка на исходной кромке":"Сохранить привязку к кромке"},{"edge","Выбрать ограничивающую кромку"},{"fixed","Оставить текущую долю на исходной кромке"}},"keep");
                     form.Number("Отступ внутрь шва от "+(key=="start"?"начала":"конца")+", мм",key+"Gap",boundary?.ClearanceMm??0);
-                    var field=key;Action enabled=()=>form.EnabledField(field+"Gap",form.Get(field)=="edge"||form.Get(field)=="keep"&&boundary!=null);
+                    form.Check("Продолжить прямую кромку до линии шва",key+"Extend",boundary?.ExtendEdge??true);
+                    var field=key;Action enabled=()=>{
+                        bool bound=form.Get(field)=="edge"||form.Get(field)=="keep"&&boundary!=null;
+                        form.EnabledField(field+"Gap",bound);form.EnabledField(field+"Extend",bound);
+                    };
                     form.Changed(field,enabled);enabled();
                 }
             var previous=form.ValidateFields;
@@ -72,7 +76,7 @@ namespace KotNode.AutoCAD
                 var resolved=WeldBounds.TryResolve(weld,raw,mark,out var current)?current:null;
                 foreach(var key in new[]{"start","end"})
                 {
-                    var boundary=key=="start"?weld.StartBoundary:weld.EndBoundary;
+                    var boundary=WeldBounds.LogicalBoundary(weld,key=="start");
                     if(form.Get(key)=="edge")
                     {
                         doc.Editor.WriteMessage("\nОграничивающую кромку выбирайте на исходном виде, где нанесён участок шва.");
@@ -83,24 +87,35 @@ namespace KotNode.AutoCAD
                     if(form.Get(key)=="fixed")
                     {
                         if(boundary!=null&&resolved==null)throw new InvalidOperationException("Граница не разрешена. Сначала выберите новую кромку.");
-                        if(resolved!=null){if(key=="start")weld.From=resolved.From;else weld.To=resolved.To;}boundary=null;
+                        if(resolved!=null){if((key=="start")!=weld.ReverseBoundaryLabels)weld.From=resolved.From;else weld.To=resolved.To;}boundary=null;
                     }
-                    if(boundary!=null)boundary.ClearanceMm=form.Value(key+"Gap");
-                    if(key=="start")weld.StartBoundary=boundary;else weld.EndBoundary=boundary;
+                    if(boundary!=null){boundary.ClearanceMm=form.Value(key+"Gap");boundary.ExtendEdge=form.Checked(key+"Extend");}
+                    WeldBounds.SetLogicalBoundary(weld,key=="start",boundary);
                 }
-                if((weld.StartBoundary!=null||weld.EndBoundary!=null)&&!WeldBounds.TryResolve(weld,raw,mark,out _))
-                    throw new InvalidOperationException("Кромки не пересекаются в допустимом участке шва, границы перепутаны или отступы поглощают участок.");
+                if((weld.StartBoundary!=null||weld.EndBoundary!=null)&&!WeldBounds.TryResolve(weld,raw,mark,out _,out var reason))
+                {Diagnostics.Step("Проверка привязки шва: "+reason);throw new InvalidOperationException(reason);}
             }
             ViewWelds.Validate(weld);
             if(weld.StartBoundary!=null||weld.EndBoundary!=null||weld.MinimumSectionSizePaperMm.HasValue)mark.Schema=Math.Max(mark.Schema,25);
+            if(weld.ReverseBoundaryLabels||weld.StartBoundary?.ExtendEdge==true||weld.EndBoundary?.ExtendEdge==true)mark.Schema=Math.Max(mark.Schema,26);
             return true;
         }
         internal static bool ConfigurePresentation(Document doc,AssemblyMark mark,ViewWeldOverlay weld,IList<ParametricProjection.Curve2> raw,Matrix3d toLocal)
         {
+            while(true)
             using(var form=new Fields("Границы и изображение шва"))
             {
-                PresentationFields(form,weld);if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
-                return ReadPresentation(doc,form,mark,weld,raw,toLocal);
+                var candidate=KotNode.Core.Json.Copy(weld);
+                PresentationFields(form,candidate);if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
+                try
+                {
+                    if(!ReadPresentation(doc,form,mark,candidate,raw,toLocal))return false;
+                    weld.MinimumSectionSizePaperMm=candidate.MinimumSectionSizePaperMm;
+                    weld.From=candidate.From;weld.To=candidate.To;
+                    weld.StartBoundary=candidate.StartBoundary;weld.EndBoundary=candidate.EndBoundary;return true;
+                }
+                catch(InvalidOperationException ex)
+                {doc.Editor.WriteMessage("\nПривязка не применена: "+ex.Message+"\nПовторите выбор границы или нажмите Отмена.");}
             }
         }
     }

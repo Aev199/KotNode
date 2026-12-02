@@ -94,6 +94,7 @@ namespace KotNode.AutoCAD
             // Compute and validate everything before adding drawing objects.
             if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
             if(data.Welds?.Any(w=>w.StartBoundary!=null||w.EndBoundary!=null||w.MinimumSectionSizePaperMm.HasValue)==true)mark.Schema=Math.Max(mark.Schema,25);
+            if(data.Welds?.Any(w=>w.ReverseBoundaryLabels||w.StartBoundary?.ExtendEdge==true||w.EndBoundary?.ExtendEdge==true)==true)mark.Schema=Math.Max(mark.Schema,26);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
