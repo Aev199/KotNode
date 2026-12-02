@@ -56,6 +56,7 @@ class Program
   StabilizationTests.Run();
   WeldEditingTests.Run();
   DraftingToolsTests.Run();
+  LineScopeTests.Run();
   MemberEndCutTests.Run();
   PlateBlankTests.Run();
   PolygonFormulaTests.Run();

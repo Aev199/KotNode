@@ -169,7 +169,7 @@ namespace KotNode.Core
             var result=new List<ViewLineOverride>();
             foreach(var line in lines??Enumerable.Empty<ViewLineOverride>())
                 foreach(var r in Ranges(line.InstanceId,line.SourceKey,line.From,line.To,old,current))
-                {r.BatchId=line.BatchId;r.Mode=line.Mode;result.Add(r);}
+                {r.BatchId=line.BatchId;r.Mode=line.Mode;r.Scope=line.Scope;r.SelectedHidden=line.SelectedHidden;r.SelectedCut=line.SelectedCut;result.Add(r);}
             return result;
         }
         public static List<ViewWeldOverlay> Welds(IEnumerable<ViewWeldOverlay> welds,IList<ParametricProjection.Curve2> old,IList<ParametricProjection.Curve2> current)

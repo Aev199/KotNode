@@ -90,6 +90,7 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}

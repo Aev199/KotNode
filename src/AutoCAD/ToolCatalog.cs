@@ -56,6 +56,7 @@ namespace KotNode.AutoCAD
             new ToolAction("NAUPDATEVIEW","Виды","Обновить выбранный вид",true),
             new ToolAction("NAUPDATEVIEWS","Виды","Обновить виды активного узла",true),
             new ToolAction("NALINEEDIT","Виды","Редактировать видимость линий и участков",true),
+            new ToolAction("NALINEFIX","Виды","Уточнить область сохранённых правок линий",true),
             new ToolAction("NALINERESET","Виды","Сбросить правки линий",true),
             new ToolAction("NAWELD","Виды","Нанести швы по кромкам",true),
             new ToolAction("NAWELDEDIT","Виды","Редактировать общий катет и шов",true),

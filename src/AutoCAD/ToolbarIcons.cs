@@ -42,6 +42,7 @@ namespace KotNode.AutoCAD
             "NAUPDATEVIEW",
             "NAUPDATEVIEWS",
             "NALINEEDIT",
+            "NALINEFIX",
             "NAWELD",
             "NAWELDEDIT",
             "NAWELDSECTION",
@@ -178,6 +179,8 @@ namespace KotNode.AutoCAD
                         R(steel,1,1,9,2); R(steel,1,4,9,2); R(steel,1,7,9,2); P(green,10,7,14,7,14,5,16,9,14,12,14,10,12,10,12,14,5,14,5,16,1,12,5,9,5,11,10,11); break;
                     case "NALINEEDIT":
                         R(steel,1,3,14,2); R(steel,1,8,4,2); R(steel,7,8,4,2); R(steel,13,8,2,2); P(amber,8,14,13,9,15,11,10,16,8,16); break;
+                    case "NALINEFIX":
+                        R(steel,1,7,14,2); R(green,1,2,2,12); R(green,13,2,2,12); P(green,5,12,7,10,9,12,13,7,15,9,9,15); break;
                     case "NAWELD":
                         R(steel,1,12,14,3); R(steel,12,1,3,11); P(amber,4,12,12,4,12,12); break;
                     case "NAWELDEDIT":
