@@ -66,6 +66,12 @@ namespace KotNode.AutoCAD
                         foreach(var view in views)
                         {
                             view.Data.Welds?.RemoveAll(w=>ids.Contains(w.Id));
+                            foreach(var leader in view.Data.Leaders??new List<ViewLeader>())
+                            {
+                                leader.ExtraTargets?.RemoveAll(a=>ids.Contains(a.WeldId));
+                                if(leader.Target!=null&&ids.Contains(leader.Target.WeldId)&&(leader.ExtraTargets?.Count??0)>0)
+                                {leader.Target=leader.ExtraTargets[0];leader.ExtraTargets.RemoveAt(0);}
+                            }
                             view.Data.Leaders?.RemoveAll(l=>l.Target!=null&&ids.Contains(l.Target.WeldId));
                         }
                     }

@@ -41,6 +41,7 @@ namespace KotNode.Core
         public double OffsetX { get; set; }
         public double OffsetY { get; set; }
         public string TextOverride { get; set; }="";
+        public ViewDimensionChain Chain { get; set; }
         public double? TextOffsetX { get; set; }
         public double? TextOffsetY { get; set; }
         public int Precision { get; set; }
@@ -51,6 +52,9 @@ namespace KotNode.Core
         public Guid Id { get; set; }=Guid.NewGuid();
         public ViewLeaderKind Kind { get; set; }
         public ViewAnchor Target { get; set; }
+        public List<ViewAnchor> ExtraTargets { get; set; }=new List<ViewAnchor>();
+        public Guid TargetArrayId { get; set; }
+        public Point2 CombLanding { get; set; }
         public double LandingOffsetX { get; set; }
         public double LandingOffsetY { get; set; }
         public string CustomText { get; set; }="";
@@ -90,6 +94,7 @@ namespace KotNode.Core
     {
         public ViewLeader Source { get; set; }
         public Point2 Tip { get; set; }
+        public List<Point2> Tips { get; set; }=new List<Point2>();
         public Point2 Landing { get; set; }
         public string Text { get; set; }
     }
@@ -145,6 +150,7 @@ namespace KotNode.Core
             if(d.TextOffsetX.HasValue!=d.TextOffsetY.HasValue||(d.TextOffsetX.HasValue&&(!Guard.Finite(d.TextOffsetX.Value)||!Guard.Finite(d.TextOffsetY.Value))))
                 throw new InvalidDataException("Неверное ручное положение текста размера.");
             ValidateAnchor(d.AnchorA);
+            if(d.Chain!=null){ArrayAnnotations.Validate(d);return;}
             if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned||d.Kind==ViewDimensionKind.Angular)
                 ValidateAnchor(d.AnchorB);
             if(d.Kind==ViewDimensionKind.Angular)ValidateAnchor(d.Vertex);
@@ -154,7 +160,9 @@ namespace KotNode.Core
             if(l==null||l.Id==Guid.Empty||!Enum.IsDefined(typeof(ViewLeaderKind),l.Kind)||
                 !Guard.Finite(l.LandingOffsetX)||!Guard.Finite(l.LandingOffsetY))
                 throw new InvalidDataException("Повреждена запись ассоциативной выноски.");
+            if(l.CombLanding!=null&&(!Guard.Finite(l.CombLanding.X)||!Guard.Finite(l.CombLanding.Y)))throw new InvalidDataException("Повреждено положение общей полки.");
             ValidateAnchor(l.Target);
+            foreach(var target in l.ExtraTargets??new List<ViewAnchor>())ValidateAnchor(target);
         }
         public static bool TryLoopCenterAndRadius(IEnumerable<ParametricProjection.Curve2> curves,out Point2 center,out double radius)
         {
@@ -330,6 +338,12 @@ namespace KotNode.Core
             foreach(var d in dims)
             {
                 ValidateDimension(d);
+                if(d.Chain!=null)
+                {
+                    var children=ArrayAnnotations.Expand(d,mark,curves,weldList,scale,sectionPatches,out var lost);
+                    unmatched+=lost;
+                    result.AddRange(ResolveDimensions(children,curves,weldList,scale,out lost,sectionPatches,mark));unmatched+=lost;continue;
+                }
                 if(d.Kind==ViewDimensionKind.Angular)
                 {
                     var c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
@@ -415,10 +429,33 @@ namespace KotNode.Core
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
-                var tip=ResolveAnchor(l.Target,curves,weldList,scale,out _,sectionPatches,mark);
-                if(tip==null){unmatched++;continue;}
-                var landing=new Point2(tip.X+l.LandingOffsetX,tip.Y+l.LandingOffsetY);
-                result.Add(new ResolvedLeader{Source=l,Tip=tip,Landing=landing,Text=FormatLeaderText(l,mark,weldList)});
+                var targets=ArrayAnnotations.LeaderTargets(l,mark);
+                var tips=new List<Point2>();ViewAnchor first=null;
+                foreach(var target in targets)
+                {
+                    var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);
+                    if(point==null){unmatched++;continue;}
+                    if(tips.Any(p=>Dist(p,point)<1e-6))continue;
+                    if(first!=null&&l.Kind!=ViewLeaderKind.Weld&&string.IsNullOrWhiteSpace(l.CustomText))
+                    {
+                        var previous=Json.Copy(l);previous.Target=first;
+                        var candidate=Json.Copy(l);candidate.Target=target;
+                        if(FormatLeaderText(previous,mark,weldList)!=FormatLeaderText(candidate,mark,weldList)){unmatched++;continue;}
+                    }
+                    if(first!=null&&l.Kind==ViewLeaderKind.Weld)
+                    {
+                        var a=weldList.FirstOrDefault(w=>w.Id==first.WeldId||w.GroupId==first.WeldId);
+                        var b=weldList.FirstOrDefault(w=>w.Id==target.WeldId||w.GroupId==target.WeldId);
+                        if(a==null||b==null||a.LegMm!=b.LegMm||a.Style!=b.Style||
+                            (a.EndSectionAnchor!=null)!=(b.EndSectionAnchor!=null)||a.TeeAutomaticT1!=b.TeeAutomaticT1||a.TeeWidthMm!=b.TeeWidthMm||a.TeeProjectionMm!=b.TeeProjectionMm)
+                        {unmatched++;continue;}
+                    }
+                    if(first==null)first=target;tips.Add(point);
+                }
+                if(tips.Count==0){if(targets.Count==0)unmatched++;continue;}
+                var tip=tips[0];var landing=l.CombLanding??new Point2(tip.X+l.LandingOffsetX,tip.Y+l.LandingOffsetY);
+                var label=Json.Copy(l);label.Target=first;
+                result.Add(new ResolvedLeader{Source=l,Tip=tip,Tips=tips,Landing=landing,Text=FormatLeaderText(label,mark,weldList)});
             }
             return result;
         }

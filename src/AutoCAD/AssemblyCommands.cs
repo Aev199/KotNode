@@ -483,11 +483,7 @@ namespace KotNode.AutoCAD
                 if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
                 noHatch=answer.StringResult=="No";
             }
-            var scaleOptions=new PromptDoubleOptions("\nМасштаб оформления 1 <20>: ") {AllowNone=true,AllowNegative=false,AllowZero=false,DefaultValue=20,UseDefaultValue=true};
-            var scale=doc.Editor.GetDouble(scaleOptions);
-            if(scale.Status!=PromptStatus.OK&&scale.Status!=PromptStatus.None)return;
-            double annotationScale=scale.Status==PromptStatus.None?20:scale.Value;
-            if(double.IsNaN(annotationScale)||double.IsInfinity(annotationScale)||annotationScale<=0||annotationScale>1000)throw new InvalidOperationException("Масштаб оформления должен быть положительным и не более 1000.");
+            double annotationScale=m.AnnotationScale??20;
             var p=doc.Editor.GetPoint("\nТочка размещения плоского изображения (XY мировой системы): ");
             if(p.Status!=PromptStatus.OK)return;
             var location=p.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
@@ -593,7 +589,7 @@ namespace KotNode.AutoCAD
             using(var form=new Fields("Свойства представления"))
             {
                 form.TextField("Название","name",data.Name);
-                form.Number("Масштаб оформления 1:","scale",data.AnnotationScale>0?data.AnnotationScale:20);
+                form.TextField("Масштаб — в настройках узла (NANODESETTINGS)","nodeScale",(m.AnnotationScale??data.AnnotationScale).ToString());form.EnabledField("nodeScale",false);
                 if(data.IsSection)form.Check("Штриховать сечение","hatch",!data.NoHatch);
                 if(!data.IsSection||data.FullCut)form.Check("Невидимые линии","hidden",data.Hidden);
                 form.Check("Изменить состав деталей","parts",false);
@@ -602,12 +598,12 @@ namespace KotNode.AutoCAD
                 form.Check("Снять привязку к детали","detach",false);
                 form.ValidateFields=()=>{
                     if(form.Checked("anchor")&&form.Checked("detach"))throw new InvalidOperationException("Выберите только одну операцию с привязкой.");
-                    var name=form.Get("name").Trim();var scale=form.Value("scale");
-                    if(string.IsNullOrWhiteSpace(name)||double.IsNaN(scale)||double.IsInfinity(scale)||scale<=0||scale>1000)
-                        throw new InvalidOperationException("Введите название и масштаб от 0 до 1000.");
+                    var name=form.Get("name").Trim();
+                    if(string.IsNullOrWhiteSpace(name))
+                        throw new InvalidOperationException("Введите название представления.");
                 };
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
-                data.Name=form.Get("name").Trim();data.AnnotationScale=form.Value("scale");
+                data.Name=form.Get("name").Trim();
                 if(data.IsSection)data.NoHatch=!form.Checked("hatch");
                 if(!data.IsSection||data.FullCut)data.Hidden=form.Checked("hidden");
                 if(form.Checked("plane")&&((data.LineOverrides?.Count??0)>0||(data.Welds?.Count??0)>0))

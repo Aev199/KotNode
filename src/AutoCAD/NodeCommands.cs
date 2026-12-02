@@ -26,6 +26,35 @@ namespace KotNode.AutoCAD
             catch(System.Exception ex){var log=Diagnostics.Write(ex);doc.Editor.WriteMessage("\nУзлы DWG: "+ex.Message+"\nЖурнал: "+log);}
             finally{Diagnostics.EndLiveTrace();}
         }
+        [CommandMethod("NANODESETTINGS",CommandFlags.Modal)]
+        public void Settings()=>Run("NANODESETTINGS",(doc,tr)=>{
+            var mark=AssemblyDrawing.Load(doc.Database,tr);
+            if(mark==null)throw new InvalidOperationException("Выберите активный узел.");
+            var entries=AssemblyViews.Find(doc.Database,tr,mark);
+            double current=mark.AnnotationScale??entries.Select(e=>e.Data.AnnotationScale).FirstOrDefault(v=>v>0);
+            if(current<=0)current=20;
+            double scale;
+            using(var form=new Fields("Настройки узла — "+mark.Code))
+            {
+                form.Number("Общий масштаб оформления 1:","scale",current);
+                form.ValidateFields=()=>{var value=form.Value("scale");if(double.IsNaN(value)||double.IsInfinity(value)||value<=0||value>1000)throw new InvalidOperationException("Масштаб должен быть положительным и не более 1000.");};
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
+                scale=form.Value("scale");
+            }
+            // Capture grips before changing the shared scale. Other nodes and
+            // shared sheet/project tables retain their own settings.
+            foreach(var entry in entries.Where(e=>!e.Data.ManualSnapshot))ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
+            mark.AnnotationScale=scale;mark.Schema=Math.Max(mark.Schema,22);
+            var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
+            foreach(var entry in entries.Where(e=>!e.Data.ManualSnapshot))
+            {
+                entry.Data.AnnotationScale=scale;
+                AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);
+            }
+            AssemblyTableDrawing.UpdateMarkTables(doc.Database,tr,mark);
+            AssemblyDrawing.Save(doc.Database,tr,mark);
+            doc.Editor.WriteMessage("\nМасштаб оформления узла: 1:"+scale+". Геометрия остаётся 1:1.");
+        });
         internal static List<ObjectId> Owned(Database db,Transaction tr,AssemblyMark mark)
         {
             var views=AssemblyViews.Find(db,tr,mark);

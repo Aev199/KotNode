@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=30;
+        internal const int Revision=31;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -94,8 +94,11 @@ namespace KotNode.AutoCAD
         }
         internal static string Signature(AssemblyMark mark)
         {
+            // Keep pre-0.3.31 hashes stable until node-wide settings are used.
+            var json=ModelJson.Write(mark);
+            if(!mark.AnnotationScale.HasValue)json=json.Replace("\"AnnotationScale\":null,","");
             using(var sha=SHA256.Create())
-                return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(ModelJson.Write(mark))));
+                return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(json)));
         }
         static void ValidateData(ViewData data)
         {
@@ -497,6 +500,7 @@ namespace KotNode.AutoCAD
         }
         internal static void Rebuild(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,bool captureAnnotationOffsets=true)
         {
+            if(mark.AnnotationScale.HasValue)entry.Data.AnnotationScale=mark.AnnotationScale.Value;
             if(entry.Data.ManualSnapshot)throw new InvalidOperationException("Старый снимок не связан с параметрами. Создайте новый вид командой NAVIEW или NASECTION.");
             if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle))
                 throw new InvalidOperationException("Вид старого формата. Выполните NAMIGRATEVIEW с резервной копией; правки не будут перенесены автоматически.");

@@ -46,15 +46,19 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2||Schema==3)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
-                var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(d=>new[]{d.AnchorA,d.AnchorB,d.Vertex})
+                Guard.Require(Schema>=3||!(v.Dimensions??new List<ViewDimension>()).Any(d=>d.Chain!=null)&&
+                    !(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0),"Цепочки и гребенчатые выноски требуют семейства версии 3.");
+                foreach(var d in v.Dimensions??new List<ViewDimension>())ViewAnnotations.ValidateDimension(d);
+                foreach(var l in v.Leaders??new List<ViewLeader>())ViewAnnotations.ValidateLeader(l);
+                var anchors=(v.Dimensions??new List<ViewDimension>()).SelectMany(ArrayAnnotations.Anchors)
                     .Concat((v.Breaks??new List<ViewBreak>()).SelectMany(b=>new[]{b.A,b.B}))
-                    .Concat((v.Leaders??new List<ViewLeader>()).Select(l=>l.Target))
+                    .Concat((v.Leaders??new List<ViewLeader>()).SelectMany(l=>new[]{l.Target}.Concat(l.ExtraTargets??new List<ViewAnchor>())))
                     .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
                     .Concat((v.SectionCallouts??new List<ViewSectionCallout>()).SelectMany(c=>new[]{c.Start,c.End}));
                 Guard.Require(Schema>=2||!anchors.Any(a=>a!=null&&a.ArrayRuleId!=Guid.Empty),"Роли массива требуют семейства версии 2 (Knot 0.3.15).");

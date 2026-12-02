@@ -151,6 +151,7 @@ namespace KotNode.AutoCAD
                 var t=tr.GetObject(id,OpenMode.ForRead) as Table;
                 var tag=ReadTag(t,tr);
                 if(tag==null||tag.MarkId!=mark.Id)continue;
+                if(mark.AnnotationScale.HasValue){tag.AnnotationScale=mark.AnnotationScale.Value;WriteTag(t,tr,tag);}
                 if(tag.Kind=="spec")
                 {
                     RenderTable(db,tr,space,t,t.Position,tag.AnnotationScale,MarkSpecification(db,tr,mark));
@@ -196,10 +197,6 @@ namespace KotNode.AutoCAD
                 if(!doc.Database.TileMode||doc.Database.Insunits!=UnitsValue.Millimeters)
                     throw new InvalidOperationException("Откройте пространство модели (TILEMODE=1), единицы DWG — миллиметры (INSUNITS=4).");
                 var ed=doc.Editor;
-                var scaleOpt=new PromptDoubleOptions("\nМасштаб оформления таблицы 1 <20>: "){AllowNone=true,AllowNegative=false,AllowZero=false,DefaultValue=20,UseDefaultValue=true};
-                var scaleRes=ed.GetDouble(scaleOpt);
-                if(scaleRes.Status!=PromptStatus.OK&&scaleRes.Status!=PromptStatus.None)return;
-                double scale=scaleRes.Status==PromptStatus.None?20:scaleRes.Value;
                 var pt=ed.GetPoint("\nТочка вставки таблицы: ");
                 if(pt.Status!=PromptStatus.OK)return;
                 var at=pt.Value.TransformBy(ed.CurrentUserCoordinateSystem);
@@ -207,6 +204,7 @@ namespace KotNode.AutoCAD
                 {
                     var m=AssemblyDrawing.Load(doc.Database,tr);
                     if(m==null)throw new InvalidOperationException("Создайте марку командой NANEW.");
+                    double scale=m.AnnotationScale??20;
                     AssemblyDrawing.Synchronize(doc.Database,tr,m);
                     var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
                     var plan=kind=="spec"?MarkSpecification(doc.Database,tr,m):AssemblyReporting.BuildMarkVrs(m);

@@ -32,6 +32,45 @@ namespace KotNode.AutoCAD
             finally{HostApplicationServices.WorkingDatabase=prev;}
         }
 
+        static void CheckArrayAnnotations(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=new AssemblyMark{Schema=22,AnnotationScale=20};
+                    var seed=mark.AddPart(new PartDefinition{Name="Анкер",Position="1",IncludeInSpec=true,Kind=PartKind.Pipe,
+                        Pipe=new PipeShape{OuterDiameter=20,Thickness=2,Length=200}},new RigidPlacement());
+                    mark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.LinearArray,TargetInstanceId=seed.Id,ExprX="500",ExprCount="2"});
+                    ParametricEngine.Solve(mark);
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark);AssemblyDrawing.Save(db,tr,mark);
+                    var reference=AssemblyViews.Create(db,tr,mark,refs,new AssemblyViews.ViewData{Name="Массив",Frame=new RigidPlacement(),AnnotationScale=20,ParametricPrototype=true},Point3d.Origin);
+                    var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                    var anchor=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1};
+                    var chain=new ViewDimension{Kind=ViewDimensionKind.Horizontal,AnchorA=anchor,OffsetY=100,Chain=new ViewDimensionChain{ArrayRuleId=mark.PlacementRules.Last().Id}};
+                    var comb=new ViewLeader{Kind=ViewLeaderKind.Position,Target=KotNode.Core.Json.Copy(anchor),TargetArrayId=mark.PlacementRules.Last().Id,CombLanding=new Point2(-100,-100)};
+                    entry.Data.Dimensions.Add(chain);entry.Data.Leaders.Add(comb);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Func<List<Entity>> entities=()=>AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                        .Select(id=>tr.GetObject(id,OpenMode.ForRead) as Entity).Where(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.ViewId==entry.Data.Id).ToList();
+                    Assert(entities().OfType<Dimension>().Count()==1&&entities().OfType<MLeader>().Count()==1&&entities().Any(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.Kind=="comb"),"Native array chain and shared comb rail created",log);
+                    mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().Count()==2&&entities().OfType<MLeader>().Count()==1,"Native interval and tooth counts follow array growth",log);
+                    var dim=entities().OfType<RotatedDimension>().First();dim.UpgradeOpen();dim.DimLinePoint+=new Vector3d(0,25,0);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<RotatedDimension>().All(d=>Math.Abs(d.DimLinePoint.Y-125)<1e-5),"Gripped child moves the complete chain baseline once",log);
+                    var leader=entities().OfType<MLeader>().Single();leader.UpgradeOpen();leader.ArrowSymbolId=ObjectId.Null;
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(leader.ArrowSymbolId.IsNull&&!entities().OfType<BlockReference>().Any(),"Manual arrow removal also updates comb teeth",log);
+                    mark.AnnotationScale=50;entry.Data.AnnotationScale=50;AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().All(d=>Math.Abs(d.Dimscale-50)<1e-6)&&Math.Abs(leader.ArrowSize-125)<1e-6,"Node scale controls native dimensions and comb arrow sizes",log);
+                    entry.Data.Dimensions.Clear();entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().Count==0,"Deleting rules removes native chain, label, rail and teeth",log);
+                    tr.Commit();
+                }
+            });
+        }
+
         static BlockReference ReviewBlock(Database db,Transaction tr,Point3d at)
         {
             var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
@@ -84,6 +123,8 @@ namespace KotNode.AutoCAD
                         tr.Commit();
                     }
                 });
+
+                CheckArrayAnnotations(log);
 
                 // --- TEST 1: All 6 ACIS Solid3d part types + Views + Hatch + Line Overrides + Welds + Annotations + Tables ---
                 using(var scratch=new Database(true,true))

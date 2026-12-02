@@ -76,7 +76,7 @@ namespace KotNode.AutoCAD
             if(list.Count==0)throw new InvalidOperationException("Нет актуальных параметрических видов. Создайте или обновите вид (NAUPDATEVIEWS).");
             return list;
         }
-        static bool PickAnchor(Editor ed,List<ViewSnapContext> views,string prompt,bool preferCenter,ref ViewSnapContext locked,out AnchorSnap snap,bool circlesOnly=false)
+        static bool PickAnchor(Editor ed,List<ViewSnapContext> views,string prompt,bool preferCenter,ref ViewSnapContext locked,out AnchorSnap snap,bool circlesOnly=false,bool arrayRoles=true)
         {
             snap=null;
             var p=ed.GetPoint("\n"+prompt);
@@ -95,7 +95,7 @@ namespace KotNode.AutoCAD
             }
             if(bestSnap==null){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
             locked=bestView;snap=bestSnap;
-            if(!ChooseArrayRole(locked,snap))return false;
+            if(arrayRoles&&!ChooseArrayRole(locked,snap))return false;
             locked.PartLabels.TryGetValue(snap.Anchor.InstanceId,out var detail);
             ed.WriteMessage("\nПривязка: "+snap.Label+", "+detail+" (вид «"+locked.Name+"»)");
             return true;
@@ -302,12 +302,13 @@ namespace KotNode.AutoCAD
                 if(entry==null)throw new InvalidOperationException("Оформление относится к другому узлу.");
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 var data=entry.Data;
-                var dim=tag.Kind=="dim"?data.Dimensions?.SingleOrDefault(d=>d.Id==tag.AnnotationId):null;
-                var leader=tag.Kind=="leader"?data.Leaders?.SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
+                ViewDimension chainOwner=null;
+                var dim=tag.Kind=="dim"?ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out chainOwner):null;
+                var leader=(tag.Kind=="leader"||tag.Kind=="comb")?data.Leaders?.SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
                 if(dim==null&&leader==null)throw new InvalidOperationException("Запись оформления не найдена.");
                 if(delete)
                 {
-                    if(dim!=null)data.Dimensions.Remove(dim);
+                    if(dim!=null)data.Dimensions.Remove(chainOwner);
                     if(leader!=null)data.Leaders.Remove(leader);
                 }
                 else
@@ -325,7 +326,7 @@ namespace KotNode.AutoCAD
                                 form.TextField("Стандарт","standard",leader.WeldStandard??"ГОСТ 5264-80*");
                             }
                             else form.Choice("Содержание", "kind",new Dictionary<string,string>{{"position","Позиция детали"},{"description","Описание детали / трубы"}},leader.Kind==ViewLeaderKind.Position?"position":"description");
-                            form.Check("Указать новую точку стрелки","arrow",false);
+                            form.Check("Указать новую точку первой стрелки","arrow",false);
                             form.Check("Вернуть стандартный наконечник","resetArrow",false);
                         }
                         form.Check(dim!=null?"Переместить размер / текст":"Переместить полку","landing",false);
@@ -351,9 +352,17 @@ namespace KotNode.AutoCAD
                     }
                     if(arrow)
                     {
-                        var weldId=leader.Target.WeldId;
-                        if(!PickAnchor(ed,views,"Новая точка стрелки на кромке детали этого вида: ",false,ref view,out var snap))return;
-                        leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                        if(leader.TargetArrayId!=Guid.Empty)throw new InvalidOperationException("Для выноски всего массива изменяйте привязку через NAANNOLINKS.");
+                        if(leader.Target.Kind==ViewAnchorKind.WeldMidpoint)
+                        {
+                            if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;leader.Target=anchor;
+                        }
+                        else
+                        {
+                            var weldId=leader.Target.WeldId;
+                            if(!PickAnchor(ed,views,"Новая точка стрелки на кромке детали этого вида: ",false,ref view,out var snap))return;
+                            leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                        }
                     }
                     if(landing)
                     {
@@ -365,16 +374,17 @@ namespace KotNode.AutoCAD
                     var patches=WeldContext.Patches(mark,data,view.RawCurves,welds);
                     if(leader!=null&&land!=null)
                     {
-                        var tip=ViewAnnotations.ResolveAnchor(leader.Target,view.RawCurves,welds,view.AnnotationScale,out _,patches,mark);
+                        var tip=ViewAnnotations.ResolveLeaders(new[]{leader},mark,view.RawCurves,welds,view.AnnotationScale,out _,patches).SingleOrDefault()?.Tip;
                         if(tip==null)throw new InvalidOperationException("Новая привязка не найдена.");
                         leader.LandingOffsetX=land.X-tip.X;leader.LandingOffsetY=land.Y-tip.Y;
+                        if(leader.CombLanding!=null)leader.CombLanding=land;
                     }
                     if(dim!=null&&landing)
                     {
                         var resolved=ViewAnnotations.ResolveDimensions(new[]{dim},view.RawCurves,welds,view.AnnotationScale,out _,patches,mark).SingleOrDefault();
                         if(resolved==null)throw new InvalidOperationException("Привязка размера не найдена.");
                         var origin=resolved.Center??new Point2((resolved.A.X+resolved.B.X)/2,(resolved.A.Y+resolved.B.Y)/2);
-                        dim.OffsetX=land.X-origin.X;dim.OffsetY=land.Y-origin.Y;
+                        ArrayAnnotations.CaptureChainOffset(chainOwner,dim,land.X-origin.X,land.Y-origin.Y);
                         dim.TextOffsetX=null;dim.TextOffsetY=null;
                     }
                 }

@@ -211,6 +211,7 @@ namespace KotNode.AutoCAD
         {
             var data=entry.Data;
             var toLocal=entry.Reference.BlockTransform.Inverse();
+            var capturedChains=new HashSet<Guid>();
             foreach(var item in existing)
             {
                 var e=item.Item1;var tag=item.Item2;
@@ -219,7 +220,7 @@ namespace KotNode.AutoCAD
                 var delta=new Point2(viewDelta.X,viewDelta.Y);
                 if(tag.Kind=="dim"&&e is Dimension dim)
                 {
-                    var modelDim=data.Dimensions?.FirstOrDefault(x=>x.Id==tag.AnnotationId);
+                    var modelDim=ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out var chainOwner);
                     if(modelDim==null)continue;
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
@@ -232,7 +233,13 @@ namespace KotNode.AutoCAD
                     if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||!dim.UsingDefaultTextPosition)
                     {
                         var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
-                        modelDim.OffsetX=offset.X;modelDim.OffsetY=offset.Y;
+                        if(chainOwner==modelDim||!capturedChains.Contains(chainOwner.Id))
+                        {
+                            bool moved=chainOwner.Chain==null?Math.Abs(offset.X-modelDim.OffsetX)>1e-6||Math.Abs(offset.Y-modelDim.OffsetY)>1e-6:
+                                chainOwner.Kind==ViewDimensionKind.Horizontal?Math.Abs(offset.Y-modelDim.OffsetY)>1e-6:Math.Abs(offset.X-modelDim.OffsetX)>1e-6;
+                            ArrayAnnotations.CaptureChainOffset(chainOwner,modelDim,offset.X,offset.Y);
+                            if(moved)capturedChains.Add(chainOwner.Id);
+                        }
                     }
                     if(!dim.UsingDefaultTextPosition)
                     {
@@ -251,6 +258,7 @@ namespace KotNode.AutoCAD
                     var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
                     var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                     leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
+                    if(leader.CombLanding!=null)leader.CombLanding=new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y);
                     var arrow=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString();
                     if(tag.LastArrowHandle==null||arrow!=tag.LastArrowHandle){leader.HasArrowOverride=true;leader.ArrowBlockHandle=arrow;}
                 }
@@ -278,6 +286,7 @@ namespace KotNode.AutoCAD
             if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 
+            if((data.Dimensions?.Any(d=>d.Chain!=null)??false)||(data.Leaders?.Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0)??false))mark.Schema=Math.Max(mark.Schema,22);
             if(ParametricViewDrawing.Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection))mark.Schema=Math.Max(mark.Schema,21);
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
@@ -288,7 +297,8 @@ namespace KotNode.AutoCAD
             var positions=SheetNumbering.Positions(drawing,mark);
             foreach(var leader in resolvedLeaders.Where(l=>l.Source.Kind==ViewLeaderKind.Position&&string.IsNullOrWhiteSpace(l.Source.CustomText)))
             {
-                var target=ArrayAnchors.Current(mark,leader.Source.Target);
+                var target=ArrayAnnotations.LeaderTargets(leader.Source,mark).FirstOrDefault(a=>ViewAnnotations.ResolveAnchor(a,rawCurves,welds,scale,out _,patches,mark)!=null);
+                target=ArrayAnchors.Current(mark,target);
                 var part=target==null?null:mark.Instances.SingleOrDefault(i=>i.Id==target.InstanceId);
                 if(part!=null&&positions.TryGetValue(part.PartId,out var position))leader.Text=position;
             }
@@ -426,6 +436,30 @@ namespace KotNode.AutoCAD
                     LeaderLines=new[]{lineIdx}
                 });
                 keep.Add(ml.ObjectId);
+                // A shared horizontal comb rail; each tooth uses the leader's
+                // current native arrow block, including a manually chosen head.
+                if(rl.Tips.Count>1)
+                {
+                    var joints=rl.Tips.Select(p=>new Point2(p.X+rl.Landing.X-rl.Tip.X,rl.Landing.Y)).ToList();
+                    Action<Entity> append=e=>{
+                        e.SetDatabaseDefaults(db);e.Layer=CadPalette.Leaders;e.ColorIndex=256;
+                        space.AppendEntity(e);tr.AddNewlyCreatedDBObject(e,true);
+                        WriteTag(e,tr,new AnnoTag{ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="comb"});keep.Add(e.ObjectId);
+                    };
+                    double min=joints.Min(p=>p.X),max=joints.Max(p=>p.X);
+                    if(max-min>1e-6)append(new Line(ToWorld(xform,new Point2(min,rl.Landing.Y)),ToWorld(xform,new Point2(max,rl.Landing.Y))));
+                    for(int i=1;i<rl.Tips.Count;i++)
+                    {
+                        var tip=rl.Tips[i];var joint=joints[i];
+                        append(new Line(ToWorld(xform,tip),ToWorld(xform,joint)));
+                        if(!ml.ArrowSymbolId.IsNull&&Math.Abs(tip.X-joint.X)+Math.Abs(tip.Y-joint.Y)>1e-6)
+                        {
+                            var head=new BlockReference(ToWorld(xform,tip),ml.ArrowSymbolId)
+                            {ScaleFactors=new Scale3d(ml.ArrowSize),Rotation=Math.Atan2(tip.Y-joint.Y,tip.X-joint.X)};
+                            append(head);
+                        }
+                    }
+                }
             }
 
             foreach(var item in existing)
