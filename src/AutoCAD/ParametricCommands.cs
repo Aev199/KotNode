@@ -55,9 +55,17 @@ namespace KotNode.AutoCAD
             AssemblyDrawing.Save(db,tr,mark);
         }
 
+        static void RepeatArrayWelds(Database db,Transaction tr,AssemblyMark before,AssemblyMark after)
+        {
+            foreach(var entry in AssemblyViews.Find(db,tr,after).Where(e=>e.Data.ParametricPrototype&&!e.Data.ManualSnapshot))
+                if(ArrayWeldAnnotations.Update(before,after,entry.Data.Welds,entry.Data.Leaders))
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);
+        }
+
         internal static SolveReport ApplyParameterDraft(Database db,Transaction tr,AssemblyMark mark,AssemblyMark draft,Dictionary<Guid,BlockReference> refs)
         {
             AssemblyViews.UpgradeReferences(db,tr,mark,refs);
+            var before=ModelJson.Copy(mark);
             // The dialog can solve the draft before applying it, including its
             // dormant array-slot history. Transfer the corresponding schema too.
             mark.Schema=Math.Max(mark.Schema,draft.Schema);
@@ -72,6 +80,7 @@ namespace KotNode.AutoCAD
             if(mark.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))mark.Schema=Math.Max(mark.Schema,14);
             var report=ParametricEngine.Solve(mark);
             report.RemovedInstances.AddRange(removed);
+            RepeatArrayWelds(db,tr,before,mark);
             ApplySolvedMark(db,tr,mark,refs,report);
             return report;
         }
@@ -91,7 +100,9 @@ namespace KotNode.AutoCAD
                     if(m==null)throw new InvalidOperationException("В текущем DWG нет марки.");
                     var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
                     AssemblyViews.UpgradeReferences(doc.Database,tr,m,refs);
+                    var before=ModelJson.Copy(m);
                     report=ParametricEngine.Solve(m);
+                    RepeatArrayWelds(doc.Database,tr,before,m);
                     ApplySolvedMark(doc.Database,tr,m,refs,report);
                     tr.Commit();
                 }

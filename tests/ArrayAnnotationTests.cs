@@ -68,6 +68,25 @@ static class ArrayAnnotationTests
         Check(ViewAnnotations.ResolveLeaders(new[]{common},m,raw,new[]{weld1,weld2},20,out lost).Single().Tips.Count==2&&lost==0,"matching welds share one label");
         weld2.LegMm=8;
         Check(ViewAnnotations.ResolveLeaders(new[]{common},m,raw,new[]{weld1,weld2},20,out lost).Single().Tips.Count==1&&lost==1,"changed weld leg cannot retain an incorrect shared label");
+        var repeatMark=new AssemblyMark();
+        var seed=repeatMark.AddPart(new PartDefinition{Name="Повтор",Kind=PartKind.Pipe,Pipe=new PipeShape{OuterDiameter=20,Thickness=2,Length=200}},new RigidPlacement());
+        repeatMark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.LinearArray,TargetInstanceId=seed.Id,ExprX="100",ExprCount="3"});
+        ParametricEngine.Solve(repeatMark);
+        var before=Json.Copy(repeatMark);var rr=repeatMark.PlacementRules.Last();
+        var repeatWelds=ArrayAnchors.Cells(rr).Select(id=>new ViewWeldOverlay{InstanceId=id,SourceKey="anchor",Style=ViewWeldStyle.Factory}).ToList();
+        foreach(var w in repeatWelds)WeldCatalog.Register(repeatMark,w);
+        before=Json.Copy(repeatMark);
+        var repeatLeader=new ViewLeader{Kind=ViewLeaderKind.Weld,CombLanding=new Point2(50,-100),Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=repeatWelds[0].Id},ExtraTargets=repeatWelds.Skip(1).Select(w=>new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=w.Id}).ToList()};
+        var partial=Json.Copy(repeatLeader);partial.ExtraTargets.RemoveAt(1);
+        rr.ExprCount="4";ParametricEngine.Solve(repeatMark);
+        Check(!ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{partial})&&repeatWelds.Count==3,"partial comb does not imply repeated welding");
+        Check(ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader})&&repeatWelds.Count==4&&repeatLeader.TargetArrayId==rr.Id,"complete homogeneous comb grows from three to four");
+        var added=repeatWelds.Last().Id;before=Json.Copy(repeatMark);rr.ExprCount="2";ParametricEngine.Solve(repeatMark);
+        ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader});
+        Check(ArrayWeldAnnotations.Targets(repeatLeader,repeatMark,repeatWelds).Count==2&&repeatWelds.Count==4,"shrink hides dormant targets without erasing stored welding");
+        before=Json.Copy(repeatMark);rr.ExprCount="4";ParametricEngine.Solve(repeatMark);
+        ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader});
+        Check(repeatWelds.Count==4&&repeatWelds.Last().Id==added&&ArrayWeldAnnotations.Targets(repeatLeader,repeatMark,repeatWelds).Count==4,"regrowth restores identical weld ID without duplication");
         var scene=ViewComposition.Scene(m,null);var projected=ParametricProjection.BuildStable(scene,new RigidPlacement(),false,true).Curves;
         var actual=new ViewDimension{Kind=ViewDimensionKind.Horizontal,AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=bolt.Id,Axis=0,Sign=1},
             Chain=new ViewDimensionChain{ArrayRuleId=rule.Id},OffsetY=-100};

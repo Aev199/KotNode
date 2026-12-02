@@ -29,6 +29,8 @@ namespace KotNode.AutoCAD
             public double LastOffsetX { get; set; }
             public double LastOffsetY { get; set; }
             public int[] LeaderLines { get; set; }
+            public double CombTipShiftX { get; set; }
+            public double CombTipShiftY { get; set; }
         }
 
         internal static void EnsureStylesAndLayers(Database db,Transaction tr)
@@ -316,7 +318,7 @@ namespace KotNode.AutoCAD
                     var lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
                     if(lines.Count==0)continue;
                     var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
-                    var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
+                    var offset=AnnotationPlacement.Capture(new Point2(local.X-tag.CombTipShiftX,local.Y),new Point2(localRef.X-tag.CombTipShiftX,localRef.Y-tag.CombTipShiftY),lastRef,delta);
                     leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
                     if(leader.CombLanding!=null)leader.CombLanding=new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y);
                     var arrow=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString();
@@ -466,9 +468,17 @@ namespace KotNode.AutoCAD
                 }
                 var tipWorld=ToWorld(xform,rl.Tip);
                 var landWorld=ToWorld(xform,rl.Landing);
-                int[] lineIndexes;
+                int[] lineIndexes;double tipShiftX=0,tipShiftY=0;
                 if(rl.Source.CombLanding!=null||rl.Tips.Count>1)
-                    lineIndexes=SetCombGeometry(ml,xform,rl.Tips,rl.Landing,scale);
+                {
+                    // AutoCAD attaches its native dogleg to the primary branch.
+                    // Make that branch the outermost one on the chosen side;
+                    // otherwise a growing array can place text inside the rail.
+                    var right=rl.Landing.X>=rl.Tip.X;
+                    var ordered=(right?rl.Tips.OrderByDescending(p=>p.X):rl.Tips.OrderBy(p=>p.X)).ToList();
+                    tipShiftX=ordered[0].X-rl.Tip.X;tipShiftY=ordered[0].Y-rl.Tip.Y;
+                    lineIndexes=SetCombGeometry(ml,xform,ordered,new Point2(rl.Landing.X+tipShiftX,rl.Landing.Y),scale);
+                }
                 else
                 {
                     var present=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
@@ -496,7 +506,7 @@ namespace KotNode.AutoCAD
                     LastRefX=rl.Tip.X,LastRefY=rl.Tip.Y,
                     LastOffsetX=rl.Source.LandingOffsetX,LastOffsetY=rl.Source.LandingOffsetY,
                     LastArrowHandle=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString(),
-                    LeaderLines=lineIndexes
+                    LeaderLines=lineIndexes,CombTipShiftX=tipShiftX,CombTipShiftY=tipShiftY
                 });
                 keep.Add(ml.ObjectId);
 

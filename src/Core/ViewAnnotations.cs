@@ -444,7 +444,8 @@ namespace KotNode.Core
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
-                var targets=ArrayAnnotations.LeaderTargets(l,mark);
+                var targets=l.Kind==ViewLeaderKind.Weld&&l.TargetArrayId!=Guid.Empty
+                    ?ArrayWeldAnnotations.Targets(l,mark,weldList):ArrayAnnotations.LeaderTargets(l,mark);
                 var tips=new List<Point2>();ViewAnchor first=null;
                 foreach(var target in targets)
                 {
