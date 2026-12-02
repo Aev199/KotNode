@@ -77,6 +77,7 @@ class Program
   ArrayIdentityTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
+  LeaderAndSnapTests.Run();
   SheetAndRoleTests.Run();
   ParametricProjectionTests.Run();
   SectionHatchBoundaryTests.Run();

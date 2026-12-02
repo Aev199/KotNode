@@ -52,7 +52,16 @@ namespace KotNode.AutoCAD
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Func<List<Entity>> entities=()=>AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
                         .Select(id=>tr.GetObject(id,OpenMode.ForRead) as Entity).Where(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.ViewId==entry.Data.Id).ToList();
-                    Assert(entities().OfType<Dimension>().Count()==1&&entities().OfType<MLeader>().Count()==1&&entities().Any(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.Kind=="comb"),"Native array chain and shared comb rail created",log);
+                    var nativeComb=entities().OfType<MLeader>().Single();
+                    Func<int[]> branches=()=>nativeComb.GetLeaderIndexes().Cast<int>().SelectMany(i=>nativeComb.GetLeaderLineIndexes(i).Cast<int>()).ToArray();
+                    Assert(entities().OfType<Dimension>().Count()==1&&branches().Length==2&&entities().All(e=>ViewAnnotationDrawing.ReadTag(e,tr)?.Kind!="comb"),"Comb teeth and rail are owned by one native MLeader with no external segments",log);
+                    var points=branches().SelectMany(line=>Enumerable.Range(0,nativeComb.VerticesCount(line)).Select(i=>nativeComb.GetVertex(line,i))).ToArray();
+                    var textBefore=nativeComb.TextLocation;var move=new Vector3d(70,45,0);
+                    nativeComb.UpgradeOpen();nativeComb.TransformBy(Matrix3d.Displacement(move));
+                    var after=branches().SelectMany(line=>Enumerable.Range(0,nativeComb.VerticesCount(line)).Select(i=>nativeComb.GetVertex(line,i))).ToArray();
+                    Assert(after.Length==points.Length&&after.Zip(points,(a,b)=>a.DistanceTo(b+move)<1e-6).All(ok=>ok)&&nativeComb.TextLocation.DistanceTo(textBefore+move)<1e-6,"Native MOVE carries all comb vertices and its text immediately without regeneration",log);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(Math.Abs(entry.Data.Leaders[0].CombLanding.X+30)<1e-5&&Math.Abs(entry.Data.Leaders[0].CombLanding.Y+55)<1e-5,"Moved comb shelf persists after associative regeneration",log);
                     mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(entities().OfType<Dimension>().Count()==2&&entities().OfType<MLeader>().Count()==1,"Native interval and tooth counts follow array growth",log);
