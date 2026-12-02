@@ -56,6 +56,25 @@ namespace KotNode.AutoCAD
                     mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(entities().OfType<Dimension>().Count()==2&&entities().OfType<MLeader>().Count()==1,"Native interval and tooth counts follow array growth",log);
+                    var lastId=ArrayAnchors.Cells(mark.PlacementRules.Last()).Last();
+                    var lastAnchor=KotNode.Core.Json.Copy(anchor);lastAnchor.InstanceId=lastId;
+                    var direct=new ViewDimension{Kind=ViewDimensionKind.Horizontal,AnchorA=KotNode.Core.Json.Copy(anchor),AnchorB=lastAnchor,OffsetY=-200};
+                    entry.Data.Dimensions.Add(direct);
+                    var raw=ParametricViewDrawing.ComputeRawCurves(mark,entry.Data);
+                    var edge=ViewLineOverrides.Chain(raw.Where(c=>c.InstanceId==lastId)).First();
+                    entry.Data.Welds.AddRange(ViewWelds.CreateForChain(edge,ViewWeldStyle.Factory,ViewWeldSide.Both,6,true,Guid.NewGuid()));
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    var draft=KotNode.Core.Json.Copy(mark);draft.PlacementRules.Last().ExprCount="2";ParametricEngine.Solve(draft);
+                    ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
+                    entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                    Assert(!entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==direct.Id),"Missing array cell hides its direct native dimension",log);
+                    draft=KotNode.Core.Json.Copy(mark);draft.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(draft);
+                    ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
+                    entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                    Assert(ArrayAnchors.Cells(mark.PlacementRules.Last()).Last()==lastId&&entry.Data.UnmatchedWelds==0&&
+                        entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==direct.Id),"NAPARAMS-style pre-solved draft restores welds and direct native dimension with original cell ID",log);
+                    entry.Data.Dimensions.RemoveAll(d=>d.Id==direct.Id);entry.Data.Welds.Clear();
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     var dim=entities().OfType<RotatedDimension>().First();dim.UpgradeOpen();dim.DimLinePoint+=new Vector3d(0,25,0);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(entities().OfType<RotatedDimension>().All(d=>Math.Abs(d.DimLinePoint.Y-125)<1e-5),"Gripped child moves the complete chain baseline once",log);

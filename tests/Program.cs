@@ -74,6 +74,7 @@ class Program
   WeldLinkingTests.Run();
   PlacementArrayTests.Run();
   ArrayAnnotationTests.Run();
+  ArrayIdentityTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
   SheetAndRoleTests.Run();

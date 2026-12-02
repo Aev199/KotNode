@@ -37,8 +37,8 @@ static class SheetAndRoleTests
         Check(ViewAnnotations.ResolveAnchor(concrete,raw,null,20,out _,null,mark)==null,"removed concrete instance never silently moves to a neighbour");
         Check(ArrayAnchors.Cells(mark.PlacementRules.Single()).IndexOf(ArrayAnchors.Current(mark,middle).InstanceId)==0,"even middle uses first of two central elements");
         mark.Parameters[0].Value=3;ParametricEngine.Solve(mark);raw=ParametricProjection.BuildStable(mark,new RigidPlacement()).Curves;
-        Check(ArrayAnchors.Current(mark,cell)!=null&&ArrayAnchors.Current(mark,cell).InstanceId!=concrete.InstanceId,"fixed semantic cell reconnects after regrowth with a new instance ID");
-        Check(ViewAnnotations.ResolveAnchor(concrete,raw,null,20,out _,null,mark)==null,"concrete instance stays lost after regrowth");
+        Check(ArrayAnchors.Current(mark,cell)!=null&&ArrayAnchors.Current(mark,cell).InstanceId==concrete.InstanceId,"fixed semantic cell reconnects after regrowth with its original instance ID");
+        Check(ViewAnnotations.ResolveAnchor(concrete,raw,null,20,out _,null,mark)!=null,"concrete instance reconnects after restoring the same array slot");
         var leader=new ViewLeader{Kind=ViewLeaderKind.Position,Target=last};
         Check(ViewAnnotations.ResolveLeaders(new[]{leader},mark,raw,null,20,out missing).Count==1&&missing==0,"position leader resolves the role target");
         Check(ViewAnnotations.BuildAxes(new[]{new ViewAxisMark{Center=last}},raw,20,out missing,mark).Count==2&&missing==0,"axis uses current role instance");
