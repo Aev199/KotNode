@@ -19,10 +19,12 @@ namespace KotNode.Core
         }
         static ViewAnchor Edge(ParametricProjection.Curve2 c,double t)=>new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=c.InstanceId,SourceKey=c.SourceKey,Param=Math.Max(0,Math.Min(1,c.SourceFrom+(c.SourceTo-c.SourceFrom)*t))};
         public static AnchorSnap Snap(IEnumerable<ParametricProjection.Curve2> curves,double x,double y,double tolerance,ViewAnchor primary=null)
+            =>SnapCandidates(curves,x,y,tolerance,primary).FirstOrDefault();
+        public static List<AnchorSnap> SnapCandidates(IEnumerable<ParametricProjection.Curve2> curves,double x,double y,double tolerance,ViewAnchor primary=null)
         {
             var near=curves.Where(c=>!c.Circular&&ViewLineOverrides.HasSource(c)&&
                 ViewLineOverrides.DistanceToCurve(c,x,y,out _,out _,out _)<=tolerance).ToList();
-            AnchorSnap best=null;
+            var result=new List<AnchorSnap>();
             for(int i=0;i<near.Count;i++)for(int j=i+1;j<near.Count;j++)
             {
                 var a=near[i];var b=near[j];if(a.InstanceId==b.InstanceId&&a.SourceKey==b.SourceKey)continue;
@@ -32,11 +34,14 @@ namespace KotNode.Core
                     if(a.InstanceId!=primary.InstanceId||a.SourceKey!=primary.SourceKey)continue;
                 }
                 if(!Cross(a,b,out var p,out var ta,out var tb))continue;
-                double d=Math.Sqrt((p.X-x)*(p.X-x)+(p.Y-y)*(p.Y-y));if(d>tolerance||(best!=null&&d>=best.Distance))continue;
+                double d=Math.Sqrt((p.X-x)*(p.X-x)+(p.Y-y)*(p.Y-y));if(d>tolerance)continue;
                 var anchor=Edge(a,ta);anchor.Kind=ViewAnchorKind.EdgeIntersection;anchor.Secondary=Edge(b,tb);
-                best=new AnchorSnap{Anchor=anchor,Point=p,Distance=d,Label="Пересечение кромок"};
+                if(result.Any(s=>s.Anchor.InstanceId==anchor.InstanceId&&s.Anchor.SourceKey==anchor.SourceKey&&
+                    s.Anchor.Secondary.InstanceId==anchor.Secondary.InstanceId&&s.Anchor.Secondary.SourceKey==anchor.Secondary.SourceKey&&
+                    Math.Abs(s.Point.X-p.X)+Math.Abs(s.Point.Y-p.Y)<1e-6))continue;
+                result.Add(new AnchorSnap{Anchor=anchor,Point=p,Distance=d,Label="Пересечение кромок"});
             }
-            return best;
+            return result.OrderBy(s=>s.Distance).ToList();
         }
         public static Point2 Resolve(ViewAnchor anchor,IList<ParametricProjection.Curve2> curves,AssemblyMark mark)
         {

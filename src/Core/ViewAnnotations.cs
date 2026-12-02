@@ -266,15 +266,16 @@ namespace KotNode.Core
         public static List<AnchorSnap> SnapCandidates(IList<CurveChain> chains,double x,double y,double tolerance,bool preferCenter=false,bool circlesOnly=false,bool preferIntersection=false)
         {
             var result=new List<AnchorSnap>();if(chains==null)return result;
-            foreach(var group in chains.GroupBy(c=>c.InstanceId))
+            // Distinct semantic edges of the SAME part are separate choices,
+            // as are overlapping edges of different parts. Never replace an
+            // ordinary edge option with an intersection candidate.
+            foreach(var group in chains.Where(ViewLineOverrides.HasSource).GroupBy(c=>new{c.InstanceId,c.SourceKey}))
             {
-                var snap=SnapAnchor(group.ToList(),x,y,tolerance,preferCenter,circlesOnly,preferIntersection);
+                var snap=SnapAnchor(group.ToList(),x,y,tolerance,preferCenter,circlesOnly,false);
                 if(snap!=null)result.Add(snap);
             }
-            // Intersections between DIFFERENT parts remain a deliberate option,
-            // alongside independent references to each of their physical edges.
-            var joint=preferIntersection?SnapAnchor(chains,x,y,tolerance,preferCenter,circlesOnly,true):null;
-            if(joint?.Anchor.Kind==ViewAnchorKind.EdgeIntersection&&joint.Anchor.Secondary?.InstanceId!=joint.Anchor.InstanceId)result.Add(joint);
+            if(preferIntersection&&!preferCenter&&!circlesOnly)
+                result.AddRange(ViewIntersections.SnapCandidates(chains.SelectMany(c=>c.Segments),x,y,tolerance));
             return result.OrderBy(s=>s.Distance).ThenBy(s=>s.Anchor.InstanceId).ToList();
         }
         public static AnchorSnap SnapAnchor(IList<CurveChain> chains,double x,double y,double tolerance,bool preferCenter=false,bool circlesOnly=false,bool preferIntersection=false)

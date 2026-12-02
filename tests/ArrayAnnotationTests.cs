@@ -81,10 +81,10 @@ static class ArrayAnnotationTests
         rr.ExprCount="4";ParametricEngine.Solve(repeatMark);
         Check(!ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{partial})&&repeatWelds.Count==3,"partial comb does not imply repeated welding");
         Check(ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader})&&repeatWelds.Count==4&&repeatLeader.TargetArrayId==rr.Id,"complete homogeneous comb grows from three to four");
-        var added=repeatWelds.Last().Id;before=Json.Copy(repeatMark);rr.ExprCount="2";ParametricEngine.Solve(repeatMark);
+        var added=repeatWelds.Last().Id;before=Json.Copy(repeatMark);repeatMark.PlacementRules.Last().ExprCount="2";ParametricEngine.Solve(repeatMark);
         ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader});
         Check(ArrayWeldAnnotations.Targets(repeatLeader,repeatMark,repeatWelds).Count==2&&repeatWelds.Count==4,"shrink hides dormant targets without erasing stored welding");
-        before=Json.Copy(repeatMark);rr.ExprCount="4";ParametricEngine.Solve(repeatMark);
+        before=Json.Copy(repeatMark);repeatMark.PlacementRules.Last().ExprCount="4";ParametricEngine.Solve(repeatMark);
         ArrayWeldAnnotations.Update(before,repeatMark,repeatWelds,new[]{repeatLeader});
         Check(repeatWelds.Count==4&&repeatWelds.Last().Id==added&&ArrayWeldAnnotations.Targets(repeatLeader,repeatMark,repeatWelds).Count==4,"regrowth restores identical weld ID without duplication");
         var scene=ViewComposition.Scene(m,null);var projected=ParametricProjection.BuildStable(scene,new RigidPlacement(),false,true).Curves;

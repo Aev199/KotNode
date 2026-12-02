@@ -33,5 +33,16 @@ static class LeaderAndSnapTests
         candidates=ViewAnnotations.SnapCandidates(ViewLineOverrides.Chain(overlap.Take(1)),0,0,5,false,false,true);
         Check(candidates.Count==1,"unambiguous click retains the single-object workflow");
         Check(ViewAnnotations.SnapCandidates(ViewLineOverrides.Chain(overlap),1000,1000,5).Count==0,"no candidates outside snapping tolerance");
+        var thinRib=new[]{
+            new ParametricProjection.Curve2{InstanceId=a,SourceKey="left",X0=48,Y0=-100,X1=48,Y1=0,SourceTo=1},
+            new ParametricProjection.Curve2{InstanceId=a,SourceKey="right",X0=52,Y0=-100,X1=52,Y1=0,SourceTo=1},
+            new ParametricProjection.Curve2{InstanceId=b,SourceKey="plate",X0=0,Y0=0,X1=100,Y1=0,SourceTo=1}};
+        var ribChoices=ViewAnnotations.SnapCandidates(ViewLineOverrides.Chain(thinRib),50,0,6,false,false,true);
+        Check(ribChoices.Count(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.InstanceId==a)==2,"both edges of one thin rib remain selectable");
+        Check(ribChoices.Count(c=>c.Anchor.Kind==ViewAnchorKind.EdgeIntersection)==2,"both rib-to-plate intersections remain selectable");
+        Check(ribChoices.Any(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.InstanceId==b),"plate edge is a separate option");
+        var pickRight=ribChoices.Single(c=>c.Anchor.Kind==ViewAnchorKind.EdgePoint&&c.Anchor.SourceKey=="right");
+        thinRib[1].X0=thinRib[1].X1=70;
+        Check(Math.Abs(ViewAnnotations.ResolveAnchor(pickRight.Anchor,thinRib,null,20,out _).X-70)<1e-6,"chosen right rib edge remains associative after movement");
     }
 }

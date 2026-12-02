@@ -94,8 +94,9 @@ namespace KotNode.AutoCAD
             }
             if(hits.Count==0){ed.WriteMessage("\nРядом с точкой не найдено привязки на виде.");return false;}
             hits=hits.OrderBy(h=>h.Item2.Distance).ToList();
-            double near=hits[0].Item2.Distance+Math.Max(.1,tol*.15);
-            hits=hits.Where(h=>h.Item2.Distance<=near).ToList();int chosen=0;
+            // Candidate scores favour endpoints/centres and are not geometric
+            // distances. A second score-based cutoff hid valid nearby ribs.
+            int chosen=0;
             if(hits.Count>1)
             {
                 var options=new Dictionary<string,string>();
@@ -103,9 +104,14 @@ namespace KotNode.AutoCAD
                 {
                     var v=hits[i].Item1;var anchor=hits[i].Item2.Anchor;
                     string name=SnapObjectLabel(v,anchor.InstanceId);
-                    if(anchor.Kind==ViewAnchorKind.EdgeIntersection&&anchor.Secondary.InstanceId!=anchor.InstanceId)
-                        name+=" + "+SnapObjectLabel(v,anchor.Secondary.InstanceId);
-                    options.Add(i.ToString(),name+" — "+hits[i].Item2.Label+"; вид «"+v.Name+"»");
+                    string edge=SnapEdgeLabel(v,anchor);
+                    if(anchor.Kind==ViewAnchorKind.EdgeIntersection)
+                    {
+                        if(anchor.Secondary.InstanceId!=anchor.InstanceId)name+=" + "+SnapObjectLabel(v,anchor.Secondary.InstanceId);
+                        edge+=" + "+SnapEdgeLabel(v,anchor.Secondary);
+                    }
+                    var pt=hits[i].Item2.Point;
+                    options.Add(i.ToString(),name+" — "+hits[i].Item2.Label+"; "+edge+"; X="+pt.X.ToString("0.#")+", Y="+pt.Y.ToString("0.#")+"; вид «"+v.Name+"»");
                 }
                 using(var form=new Fields("Выбор объекта привязки"))
                 {
@@ -119,6 +125,13 @@ namespace KotNode.AutoCAD
             locked.PartLabels.TryGetValue(snap.Anchor.InstanceId,out var detail);
             ed.WriteMessage("\nПривязка: "+snap.Label+", "+detail+" (вид «"+locked.Name+"»)");
             return true;
+        }
+        static string SnapEdgeLabel(ViewSnapContext view,ViewAnchor anchor)
+        {
+            var c=view.RawCurves.FirstOrDefault(p=>p.InstanceId==anchor.InstanceId&&p.SourceKey==anchor.SourceKey);
+            if(c==null)return anchor.SourceKey??"";
+            string direction=c.Circular?"дуга":Math.Abs(c.X1-c.X0)<1e-6?"вертикальная":Math.Abs(c.Y1-c.Y0)<1e-6?"горизонтальная":"наклонная";
+            return direction+" ["+(anchor.SourceKey??"")+"]";
         }
         static string SnapObjectLabel(ViewSnapContext view,Guid instance)
         {
