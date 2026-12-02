@@ -78,7 +78,7 @@ namespace KotNode.AutoCAD
                     else using(var form=new Fields("Сварной шов — общий катет для вида и сечения"))
                     {
                         var definition=mark.WeldDefinitions.First(d=>d.Id==weld.DefinitionId);
-                        if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип и катет изменяются для всех её швов; видимость — только для выбранного изображения.");
+                        if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип, катет и размер треугольника изменяются для всей группы; видимость — только для выбранного изображения.");
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
                         form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
                         form.Choice("Сторона графики этого изображения","side",new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}},weld.Side.ToString());
@@ -91,9 +91,10 @@ namespace KotNode.AutoCAD
                         form.ValidateFields=()=>{
                             var candidate=KotNode.Core.Json.Copy(weld);candidate.LegMm=form.Value("leg");candidate.OffsetMm=form.Value("offset");ViewWelds.Validate(candidate);
                         };
-                        PresentationFields(form,weld);
+                        PresentationFields(form,effective);
                         if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,form,false)!=DialogResult.OK)return;
                         if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
+                        WeldCatalog.SetSectionDisplay(mark,weld.DefinitionId,weld.MinimumSectionSizePaperMm);
                         var style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         WeldCatalog.Set(mark,weld.DefinitionId,form.Value("leg"),style);
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;

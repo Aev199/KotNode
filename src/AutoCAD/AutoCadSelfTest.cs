@@ -65,6 +65,12 @@ namespace KotNode.AutoCAD
                     nativeComb.UpgradeOpen();nativeComb.TransformBy(Matrix3d.Displacement(move));
                     var after=branches().SelectMany(line=>Enumerable.Range(0,nativeComb.VerticesCount(line)).Select(i=>nativeComb.GetVertex(line,i))).ToArray();
                     Assert(after.Length==points.Length&&after.Zip(points,(a,b)=>a.DistanceTo(b+move)<1e-6).All(ok=>ok)&&nativeComb.TextLocation.DistanceTo(textBefore+move)<1e-6,"Native MOVE carries all comb vertices and its text immediately without regeneration",log);
+                    var fixedTip=nativeComb.GetFirstVertex(branches()[1]);
+                    var fixedTail=nativeComb.GetLastVertex(branches()[0]);
+                    nativeComb.SetVertex(branches()[1],1,points[3]); // emulate a stale intermediate grip vertex
+                    Assert(ViewAnnotationDrawing.RepairCombRail(nativeComb,branches())&&nativeComb.GetFirstVertex(branches()[1]).DistanceTo(fixedTip)<1e-6&&
+                        Math.Abs(nativeComb.GetVertex(branches()[1],1).Y-fixedTail.Y)<1e-6&&Math.Abs(nativeComb.GetVertex(branches()[1],1).X-(fixedTip.X+fixedTail.X-nativeComb.GetFirstVertex(branches()[0]).X))<1e-6,
+                        "Comb grip repair restores the rail without moving the arrow",log);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(Math.Abs(entry.Data.Leaders[0].CombLanding.X+30)<1e-5&&Math.Abs(entry.Data.Leaders[0].CombLanding.Y+55)<1e-5,"Moved comb shelf persists after associative regeneration",log);
                     mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);

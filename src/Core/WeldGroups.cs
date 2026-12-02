@@ -13,11 +13,11 @@ namespace KotNode.Core
             var definitions=new HashSet<Guid>(selected.Select(w=>w.DefinitionId).Where(id=>id!=Guid.Empty));
             var members=all.Where(w=>ids.Contains(w.Id)||definitions.Contains(w.DefinitionId)).ToList();
             Guard.Require(members.All(w=>w.EndSectionAnchor==null),"Профили Т1/e/g не имеют общего катета. Выберите обычные угловые швы.");
-            var definition=new WeldDefinition{Name=name??"",LegMm=leg,Style=style};definition.Validate();
+            var definition=new WeldDefinition{Name=name??"",LegMm=leg,Style=style,UseSharedSectionDisplay=true,MinimumSectionSizePaperMm=WeldCatalog.Effective(mark,selected[0]).MinimumSectionSizePaperMm};definition.Validate();
             Guard.Require(style!=ViewWeldStyle.Hidden,"Выберите заводской или монтажный тип; видимость задаётся для изображения.");
             // Validate and resolve all existing definitions before mutating anything.
             var visibility=members.ToDictionary(w=>w.Id,w=>WeldCatalog.Effective(mark,w).IsHidden);
-            mark.Schema=Math.Max(mark.Schema,19);mark.WeldDefinitions.Add(definition);
+            mark.Schema=Math.Max(mark.Schema,27);mark.WeldDefinitions.Add(definition);
             foreach(var w in members){w.IsHidden=visibility[w.Id];w.DefinitionId=definition.Id;w.LegMm=leg;w.Style=style;}
             return definition.Id;
         }

@@ -201,6 +201,25 @@ namespace KotNode.AutoCAD
             }
             return lines.ToArray();
         }
+        // Native text/landing grips move the shared tail but leave intermediate
+        // vertices in place. Reconstruct the rail from the current arrow tips
+        // and tail, without moving the anchors or changing the MLeader content.
+        internal static bool RepairCombRail(MLeader leader,IList<int> lines)
+        {
+            if(lines==null||lines.Count<2||lines.Any(i=>leader.VerticesCount(i)<2))return false;
+            var first=leader.GetFirstVertex(lines[0]);var elbow=leader.GetLastVertex(lines[0]);
+            bool changed=false;
+            foreach(int line in lines.Skip(1))
+            {
+                if(leader.VerticesCount(line)!=3)continue;
+                var tip=leader.GetFirstVertex(line);
+                var joint=new Point3d(tip.X+elbow.X-first.X,elbow.Y,elbow.Z);
+                if(leader.GetVertex(line,1).DistanceTo(joint)<=1e-6)continue;
+                if(!leader.IsWriteEnabled)leader.UpgradeOpen();
+                leader.SetVertex(line,1,joint);changed=true;
+            }
+            return changed;
+        }
         static Dimension CreateDimension(Database db,Transaction tr,Matrix3d xform,ResolvedDimension rd)
         {
             var style=DimStyleId(db,tr);

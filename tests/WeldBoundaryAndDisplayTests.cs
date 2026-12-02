@@ -81,6 +81,17 @@ static class WeldBoundaryAndDisplayTests
         weld.MinimumSectionSizePaperMm=null;
         Check(WeldSections.Display(new[]{patch},new[]{weld},10,1.2).Single().Points[1].X==512,"node minimum follows the annotation scale");
         Check(WeldSections.Display(new[]{patch},new[]{weld},2,1.2).Single().Points[1].X==506,"large physical triangles are never reduced");
+        var sharedMark=new AssemblyMark();
+        var sharedA=new ViewWeldOverlay{InstanceId=support,SourceKey="support",MinimumSectionSizePaperMm=1.2};
+        WeldCatalog.Register(sharedMark,sharedA);
+        var sharedB=Json.Copy(sharedA);sharedB.Id=Guid.NewGuid();sharedB.MinimumSectionSizePaperMm=0;
+        WeldCatalog.Register(sharedMark,sharedB);
+        Check(WeldCatalog.Effective(sharedMark,sharedB).MinimumSectionSizePaperMm==1.2,"shared minimum applies to another view");
+        WeldCatalog.SetSectionDisplay(sharedMark,sharedB.DefinitionId,0);
+        Check(WeldCatalog.Effective(sharedMark,sharedA).MinimumSectionSizePaperMm==0,"actual display mode applies to the group");
+        WeldCatalog.SetSectionDisplay(sharedMark,sharedA.DefinitionId,null);
+        sharedMark.Validate();
+        Check(sharedMark.Schema==27&&WeldCatalog.Effective(Json.Copy(sharedMark),sharedB).MinimumSectionSizePaperMm==null,"explicit inherit setting survives serialization and overrides stale view setting");
         var mark=new AssemblyMark{Schema=25,WeldSectionMinimumPaperMm=1.2};mark.Validate();
         Check(Json.Copy(mark).WeldSectionMinimumPaperMm==1.2,"node display setting survives serialization");
         var family=new NodeFamilyTemplate{Schema=3,Name="Привязки шва",Mark=mark,Views=new List<FamilyViewTemplate>{new FamilyViewTemplate{Welds=new List<ViewWeldOverlay>{weld}}}};
