@@ -13,14 +13,15 @@ namespace KotNode.Core
         readonly AssemblyMark mark;
         readonly HashSet<Guid> instances;
         readonly HashSet<Guid> excluded;
+        readonly HashSet<Guid> omitted;
         readonly HashSet<Guid> dormant;
         readonly Dictionary<Guid,PlacementRule> arrays;
         readonly List<ViewWeldOverlay> welds;
         readonly Dictionary<Guid,Dictionary<string,AnnotationReferenceState>> connectionStates=new Dictionary<Guid,Dictionary<string,AnnotationReferenceState>>();
 
-        public AnnotationLifecycle(AssemblyMark mark,IEnumerable<ViewWeldOverlay> welds=null)
+        public AnnotationLifecycle(AssemblyMark mark,IEnumerable<ViewWeldOverlay> welds=null,IEnumerable<Guid> omittedInstances=null)
         {
-            this.mark=mark;
+            this.mark=mark;omitted=new HashSet<Guid>(omittedInstances??Enumerable.Empty<Guid>());
             instances=new HashSet<Guid>(mark?.Instances.Select(i=>i.Id)??Enumerable.Empty<Guid>());
             excluded=ArrayExclusions.ExcludedIds(mark);
             var rules=(mark?.PlacementRules??new List<PlacementRule>()).Where(r=>PlacementArrays.IsArray(r.Kind)).ToList();
@@ -36,7 +37,7 @@ namespace KotNode.Core
         {
             // Without model context preserve the legacy geometry-only API.
             if(mark==null||id==Guid.Empty)return AnnotationReferenceState.Active;
-            if(instances.Contains(id))return excluded.Contains(id)?AnnotationReferenceState.Dormant:AnnotationReferenceState.Active;
+            if(instances.Contains(id))return excluded.Contains(id)||omitted.Contains(id)?AnnotationReferenceState.Dormant:AnnotationReferenceState.Active;
             return dormant.Contains(id)?AnnotationReferenceState.Dormant:AnnotationReferenceState.Lost;
         }
 
@@ -55,7 +56,7 @@ namespace KotNode.Core
             {
                 var rule=mark?.WeldConnectionRules?.FirstOrDefault(r=>r.Id==id);
                 if(rule==null)return AnnotationReferenceState.Lost;
-                states=WeldConnections.Resolve(mark,rule).ToDictionary(c=>c.SlotKey,c=>c.State);connectionStates.Add(id,states);
+                states=WeldConnections.Resolve(mark,rule).ToDictionary(c=>c.SlotKey,c=>c.State==AnnotationReferenceState.Active&&(omitted.Contains(c.PrimaryId)||omitted.Contains(c.SecondaryId))?AnnotationReferenceState.Dormant:c.State);connectionStates.Add(id,states);
             }
             return states.TryGetValue(slot,out var state)?state:states.Values.Any(s=>s==AnnotationReferenceState.Lost)?AnnotationReferenceState.Lost:AnnotationReferenceState.Dormant;
         }

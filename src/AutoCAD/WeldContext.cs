@@ -55,7 +55,16 @@ namespace KotNode.AutoCAD
                 {result.Add(weld);continue;}
                 if(weld.StartBoundary!=null||weld.EndBoundary!=null)
                 {
-                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))raw.Add(source.Owner.Data.Id,curves=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data));
+                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))
+                    {
+                        // The physical fragment also feeds other sections. Resolve bounds
+                        // against the complete active model if its source view omits a participant.
+                        var sourceData=source.Owner.Data;
+                        if(sourceData.IncludedPartIds!=null)
+                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;}
+                        curves=ParametricViewDrawing.ComputeRawCurves(mark,sourceData);
+                        raw.Add(source.Owner.Data.Id,curves);
+                    }
                     if(!WeldBounds.TryResolve(weld,curves,mark,out weld))continue;
                 }
                 result.Add(weld);
@@ -64,8 +73,10 @@ namespace KotNode.AutoCAD
         }
         internal static List<WeldCutPatch> Patches(AssemblyMark mark,AssemblyViews.ViewData data,IList<ParametricProjection.Curve2> raw,IEnumerable<ViewWeldOverlay> all)
         {
-            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all):new List<WeldCutPatch>();
-            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark));
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
+            var lifecycle=new AnnotationLifecycle(mark,all,omitted);
+            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
+            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark,omitted));
             return patches;
         }
         internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)

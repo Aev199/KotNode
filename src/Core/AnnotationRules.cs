@@ -160,7 +160,7 @@ namespace KotNode.Core
             if(a.InstanceId==from){a.InstanceId=to;a.ArrayRuleId=Guid.Empty;}
             Remap(a.Secondary,from,to);
         }
-        static IEnumerable<KeyValuePair<string,Guid>> Targets(AssemblyMark mark,AnnotationRule rule)
+        internal static IEnumerable<KeyValuePair<string,Guid>> Targets(AssemblyMark mark,AnnotationRule rule)
         {
             var scope=rule.Scope;
             if(scope.Kind==AnnotationScopeKind.Instance){yield return new KeyValuePair<string,Guid>("instance:"+scope.InstanceId.ToString("N"),scope.InstanceId);yield break;}

@@ -169,6 +169,24 @@ namespace KotNode.AutoCAD
                     entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==5,
                         "Removing a native weld leader leaves all repeated welds intact",log);
+                    entry.Data.AnnotationRules.Add(repeated);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    entry.Data.IncludedPartIds=new List<Guid>{support.PartId};
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().Count()==0&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0,
+                        "View composition omission hides repeated dimensions and two-part welds without losing bindings",log);
+                    entry.Data.IncludedPartIds=null;AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().Count()==4&&repeated.Members["1:0"].Edits.Fields.Contains("OffsetY"),
+                        "Restoring view composition returns native dimensions and their saved manual edits",log);
+                    AnnotationRuleDiagnostics.Suppress(repeated,"4:0",true);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==3,"Editor suppression removes exactly one generated native dimension",log);
+                    AnnotationRuleDiagnostics.Reset(repeated,"4:0",false);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==4,"Editor reset restores only the selected native rule member",log);
+                    var lineRule=new AnnotationRule{OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,
+                        Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id},
+                        Template=new AnnotationTemplate{Line=new ViewLineOverride{InstanceId=seed.Id,SourceKey=weldEdge.SourceKey,Mode=ViewLineMode.Suppressed,Scope=ViewLineScope.Fragment,From=.2,To=.8}}};
+                    entry.Data.AnnotationRules.Add(lineRule);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(lineRule.Members.Count==5&&entry.Data.UnmatchedLineOverrides==0,"Repeated fragment line rules match every current array instance",log);
                     tr.Commit();
                 }
             });

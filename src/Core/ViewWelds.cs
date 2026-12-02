@@ -214,7 +214,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -222,7 +222,7 @@ namespace KotNode.Core
             var curves=(baseCurves??Enumerable.Empty<ParametricProjection.Curve2>()).Where(ViewLineOverrides.HasSource).ToList();
             var strokes=new List<WeldStroke>();
             unmatched=0;
-            var lifecycle=new AnnotationLifecycle(mark,list);
+            var lifecycle=new AnnotationLifecycle(mark,list,omittedInstances);
             foreach(var stored in list)
             {
                 if(stored.SectionOnly)continue;

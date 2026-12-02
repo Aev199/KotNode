@@ -99,25 +99,26 @@ namespace KotNode.AutoCAD
                     Leaders=t.Leader==null?new List<ViewLeader>():new List<ViewLeader>{t.Leader},
                     Axes=t.Axis==null?new List<ViewAxisMark>():new List<ViewAxisMark>{t.Axis},
                     Breaks=t.Break==null?new List<ViewBreak>():new List<ViewBreak>{t.Break},
+                    Welds=t.Weld==null?new List<ViewWeldOverlay>():new List<ViewWeldOverlay>{t.Weld},
                     SectionCallouts=t.Callout==null?new List<ViewSectionCallout>():new List<ViewSectionCallout>{t.Callout}};
                 foreach(var link in Links(payload))
                 {link.Rule=rule;link.OwnerId=rule.Id;link.Label="Правило "+rule.Scope.Kind+": "+link.Label;link.Remove=()=>data.AnnotationRules.Remove(rule);links.Add(link);}
             }
             return links;
         }
-        [CommandMethod("NAANNOLINKS",CommandFlags.Modal)]
-        public void RepairLinks()=>RunSafe("NAANNOLINKS",doc=>{
-            var views=PrepareViews(doc);var picked=doc.Editor.GetEntity("\nВыберите вид для проверки привязок: ");if(picked.Status!=PromptStatus.OK)return;
+        static void RepairAnchorLinks(Document doc,Guid viewId)
+        {
+            var views=PrepareViews(doc);
             using(var tr=doc.Database.TransactionManager.StartTransaction())
             {
                 var mark=AssemblyDrawing.Load(doc.Database,tr);var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
-                var entry=AssemblyViews.Find(doc.Database,tr,mark).SingleOrDefault(e=>e.Reference.ObjectId==picked.ObjectId);
+                var entry=AssemblyViews.Find(doc.Database,tr,mark).SingleOrDefault(e=>e.Data.Id==viewId);
                 if(entry==null)throw new InvalidOperationException("Выберите блок параметрического вида активного узла.");
                 var view=views.Single(v=>v.ViewId==entry.Data.Id);var links=Links(entry.Data);
                 if(links.Count==0){doc.Editor.WriteMessage("\nУ этого вида нет оформления с привязками.");return;}
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 var welds=WeldContext.Effective(mark,WeldContext.Sources(doc.Database,tr,mark,entry));var patches=WeldContext.Patches(mark,entry.Data,view.RawCurves,welds);
-                var options=new Dictionary<string,string>();int missing=0,inactive=0;var lifecycle=new AnnotationLifecycle(mark,welds);
+                var options=new Dictionary<string,string>();int missing=0,inactive=0;var lifecycle=new AnnotationLifecycle(mark,welds,AnnotationViewContext.OmittedInstances(mark,entry.Data.IncludedPartIds));
                 for(int i=0;i<links.Count;i++)
                 {
                     var shown=links[i].Anchor;bool? dormantRule=null;
@@ -191,6 +192,6 @@ namespace KotNode.AutoCAD
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);AssemblyViews.Update(doc.Database,tr,mark,refs);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
             doc.Editor.Regen();AssemblyCommands.RefreshPalette(doc);
-        });
+        }
     }
 }

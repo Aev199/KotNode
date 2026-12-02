@@ -81,7 +81,11 @@ namespace KotNode.AutoCAD
                 else if(t.Axis!=null){f.Check("Горизонтальная ось","h",t.Axis.Horizontal);f.Check("Вертикальная ось","v",t.Axis.Vertical);f.Number("Выход осей, мм на бумаге","size",t.Axis.OverhangScale);}
                 else if(t.Break!=null)f.Number("Амплитуда / ширина (0…0,5)","size",t.Break.AmplitudeRatio);
                 else if(t.Callout!=null)f.TextField("Обозначение разреза","text",t.Callout.Label);
+                if(t.Line!=null){f.Choice("Отображение","mode",new Dictionary<string,string>{{"Auto","Автоматически"},{"Visible","Видимая"},{"Hidden","Скрытая"},{"Suppressed","Подавлена"}},t.Line.Mode.ToString());f.Number("Начало (0…1)","from",t.Line.From);f.Number("Конец (0…1)","to",t.Line.To);}
+                if(t.Weld!=null){f.Number("Отступ изображения шва, мм","offset",t.Weld.OffsetMm);f.Check("Скрытое изображение","hidden",t.Weld.IsHidden);}
                 if(AcApp.ShowModalDialog(f)!=DialogResult.OK)return false;
+                if(t.Line!=null){t.Line.Mode=(ViewLineMode)Enum.Parse(typeof(ViewLineMode),f.Get("mode"));t.Line.From=f.Value("from");t.Line.To=f.Value("to");}
+                if(t.Weld!=null){t.Weld.OffsetMm=f.Value("offset");t.Weld.IsHidden=f.Checked("hidden");}
                 if(t.Dimension!=null){t.Dimension.TextOverride=f.Get("text");t.Dimension.OffsetX=f.Value("x");t.Dimension.OffsetY=f.Value("y");}
                 if(t.Leader!=null){t.Leader.CustomText=f.Get("text");t.Leader.LandingOffsetX=f.Value("x");t.Leader.LandingOffsetY=f.Value("y");}
                 if(t.Axis!=null){t.Axis.Horizontal=f.Checked("h");t.Axis.Vertical=f.Checked("v");t.Axis.OverhangScale=f.Value("size");}

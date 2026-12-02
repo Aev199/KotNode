@@ -378,11 +378,11 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ручной корректировки линии.");
         }
         public static List<ParametricProjection.Curve2> Apply(IEnumerable<ParametricProjection.Curve2> curves,
-            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null)
+            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,ICollection<bool> matches=null)
         {
             var journal=(rules??Enumerable.Empty<ViewLineOverride>()).ToList();
             foreach(var r in journal)Validate(r);
-            var lifecycle=new AnnotationLifecycle(mark);
+            var lifecycle=new AnnotationLifecycle(mark,null,omittedInstances);
             var inactive=journal.Select(r=>lifecycle.Instance(r.InstanceId)).ToList();
             var raw=curves.ToList();
             var resolved=new List<Tuple<int,ViewLineOverride>>();
@@ -407,6 +407,7 @@ namespace KotNode.Core
                 }
             }
             var result=ApplyResolved(raw,resolved,journal.Count,showHidden,out var applied);
+            if(matches!=null)foreach(var match in applied)matches.Add(match);
             unmatched=applied.Where((value,index)=>!value&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
         }
         static List<ParametricProjection.Curve2> ApplyResolved(List<ParametricProjection.Curve2> raw,

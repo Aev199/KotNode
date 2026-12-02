@@ -212,9 +212,10 @@ namespace KotNode.Core
             if(!Guard.Positive(r)||unique.Any(p=>Math.Abs(Dist(p,candidate)-r)>Math.Max(1e-6,r*1e-7)))return false;
             center=candidate;radius=r;return true;
         }
-        public static Point2 ResolveAnchor(ViewAnchor anchor,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out double radius,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null)
+        public static Point2 ResolveAnchor(ViewAnchor anchor,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out double radius,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             radius=0;
+            if(omittedInstances!=null&&new AnnotationLifecycle(mark,welds,omittedInstances).Anchor(anchor)==AnnotationReferenceState.Dormant)return null;
             if(anchor!=null&&anchor.WeldConnectionRuleId!=Guid.Empty&&WeldConnections.State(mark,anchor.WeldConnectionRuleId,anchor.WeldConnectionSlot)!=AnnotationReferenceState.Active)return null;
             anchor=WeldConnections.CurrentAnchor(mark,anchor);
             anchor=ArrayAnchors.Current(mark,anchor);
@@ -371,13 +372,13 @@ namespace KotNode.Core
             }
             return best;
         }
-        public static List<ResolvedDimension> ResolveDimensions(IEnumerable<ViewDimension> dims,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null)
+        public static List<ResolvedDimension> ResolveDimensions(IEnumerable<ViewDimension> dims,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var result=new List<ResolvedDimension>();unmatched=0;
             if(dims==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
-            var lifecycle=new AnnotationLifecycle(mark,weldList);
+            var lifecycle=new AnnotationLifecycle(mark,weldList,omittedInstances);
             foreach(var d in dims)
             {
                 ValidateDimension(d);
@@ -387,7 +388,7 @@ namespace KotNode.Core
                 {
                     var children=ArrayAnnotations.Expand(d,mark,curves,weldList,scale,sectionPatches,out var lost);
                     unmatched+=lost;
-                    result.AddRange(ResolveDimensions(children,curves,weldList,scale,out lost,sectionPatches,mark));unmatched+=lost;continue;
+                    result.AddRange(ResolveDimensions(children,curves,weldList,scale,out lost,sectionPatches,mark,omittedInstances));unmatched+=lost;continue;
                 }
                 if(d.Kind==ViewDimensionKind.Angular)
                 {
@@ -465,13 +466,13 @@ namespace KotNode.Core
                 return definition.Name+" из трубы Ø"+definition.Pipe.OuterDiameter.ToString("0.###",CultureInfo.InvariantCulture)+"×"+definition.Pipe.Thickness.ToString("0.###",CultureInfo.InvariantCulture);
             return definition.Name;
         }
-        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null)
+        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,IEnumerable<Guid> omittedInstances=null)
         {
             var result=new List<ResolvedLeader>();unmatched=0;
             if(leaders==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
-            var lifecycle=new AnnotationLifecycle(mark,weldList);
+            var lifecycle=new AnnotationLifecycle(mark,weldList,omittedInstances);
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
@@ -514,13 +515,13 @@ namespace KotNode.Core
             }
             return result;
         }
-        public static List<AxisStroke> BuildAxes(IEnumerable<ViewAxisMark> axes,IEnumerable<ParametricProjection.Curve2> rawCurves,double annotationScale,out int unmatched,AssemblyMark mark=null)
+        public static List<AxisStroke> BuildAxes(IEnumerable<ViewAxisMark> axes,IEnumerable<ParametricProjection.Curve2> rawCurves,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var result=new List<AxisStroke>();unmatched=0;
             if(axes==null)return result;
             double scale=annotationScale>0?annotationScale:20;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
-            var lifecycle=new AnnotationLifecycle(mark);
+            var lifecycle=new AnnotationLifecycle(mark,null,omittedInstances);
             foreach(var ax in axes)
             {
                 ValidateAnchor(ax.Center);
@@ -534,14 +535,14 @@ namespace KotNode.Core
             }
             return result;
         }
-        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null)
+        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var g=new CalloutGraphics();unmatched=0;
             if(callouts==null)return g;
             double scale=annotationScale>0?annotationScale:20;
             double h=2.5*scale;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
-            var lifecycle=new AnnotationLifecycle(mark);
+            var lifecycle=new AnnotationLifecycle(mark,null,omittedInstances);
             foreach(var c in callouts)
             {
                 ValidateAnchor(c.Start);ValidateAnchor(c.End);

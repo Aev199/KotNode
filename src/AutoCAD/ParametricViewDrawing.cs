@@ -48,8 +48,9 @@ namespace KotNode.AutoCAD
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var raw=ComputeRawCurves(mark,data);
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
-            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark));
+            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted));
         }
         internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
@@ -102,21 +103,22 @@ namespace KotNode.AutoCAD
             if(data.Welds?.Any(w=>w.ReverseBoundaryLabels||w.StartBoundary?.ExtendEdge==true||w.EndBoundary?.ExtendEdge==true)==true)mark.Schema=Math.Max(mark.Schema,26);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
-            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark);
+            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
             data.UnmatchedLineOverrides=unmatched;
-            if(result.Curves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
+            if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
             var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark);
+            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark,omitted);
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
-            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark);
+            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
-            var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark);
-            var callouts=ViewAnnotations.BuildSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(rules.Callouts),rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
+            var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
+            var callouts=ViewAnnotations.BuildSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(rules.Callouts),rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark,omitted);
             data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
@@ -145,10 +147,10 @@ namespace KotNode.AutoCAD
                 }
             foreach(var item in (data.Breaks??new List<ViewBreak>()).Concat(rules.Breaks))
             {
-                var points=ViewBreaks.Build(item,rawCurves,mark);
+                var points=ViewBreaks.Build(item,rawCurves,mark,omitted);
                 if(points.Count==0)
                 {
-                    var lifecycle=new AnnotationLifecycle(mark);
+                    var lifecycle=new AnnotationLifecycle(mark,null,omitted);
                     if(AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(item.A),lifecycle.Anchor(item.B)})!=AnnotationReferenceState.Dormant)data.UnmatchedAnnotations++;
                     continue;
                 }

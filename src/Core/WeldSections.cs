@@ -170,11 +170,11 @@ namespace KotNode.Core
             patch=new WeldCutPatch{WeldId=w.Id,Points=points};
             return true;
         }
-        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null)
+        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
-            var lifecycle=new AnnotationLifecycle(mark,list);
+            var lifecycle=new AnnotationLifecycle(mark,list,omittedInstances);
             foreach(var w in list)
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);

@@ -356,8 +356,9 @@ namespace KotNode.AutoCAD
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
             var ruleAnnotations=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules);
-            var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark);
-            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
+            var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark,omitted);
+            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted);
             data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders;
             var drawing=AssemblyDrawing.LoadNodes(db,tr);drawing.Put(mark);
             var positions=SheetNumbering.Positions(drawing,mark);
