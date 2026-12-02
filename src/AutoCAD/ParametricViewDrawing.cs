@@ -48,7 +48,7 @@ namespace KotNode.AutoCAD
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var raw=ComputeRawCurves(mark,data);
-            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,data.LineOverrides,data.Hidden,out _));
+            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,data.LineOverrides,data.Hidden,out _,mark));
         }
         internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
@@ -99,7 +99,7 @@ namespace KotNode.AutoCAD
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
-            result.Curves=ViewLineOverrides.Apply(rawCurves,data.LineOverrides,data.Hidden,out var unmatched);
+            result.Curves=ViewLineOverrides.Apply(rawCurves,data.LineOverrides,data.Hidden,out var unmatched,mark);
             data.UnmatchedLineOverrides=unmatched;
             if(result.Curves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
@@ -142,7 +142,12 @@ namespace KotNode.AutoCAD
             foreach(var item in data.Breaks??new List<ViewBreak>())
             {
                 var points=ViewBreaks.Build(item,rawCurves,mark);
-                if(points.Count==0){data.UnmatchedAnnotations++;continue;}
+                if(points.Count==0)
+                {
+                    var lifecycle=new AnnotationLifecycle(mark);
+                    if(AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(item.A),lifecycle.Anchor(item.B)})!=AnnotationReferenceState.Dormant)data.UnmatchedAnnotations++;
+                    continue;
+                }
                 using(var poly=new Polyline(points.Count))
                 {
                     for(int i=0;i<points.Count;i++)poly.AddVertexAt(i,new Point2d(points[i].X,points[i].Y),0,0,0);

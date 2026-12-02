@@ -89,7 +89,7 @@ namespace KotNode.Core
                 points.Add(station);
             }
             // Never bridge a live station whose reference has become unresolved.
-            if(unmatched>0||points.Count==0){if(unmatched==0)unmatched=1;return new List<ViewDimension>();}
+            if(unmatched>0||points.Count==0)return new List<ViewDimension>();
             double axis(Point2 p)=>owner.Kind==ViewDimensionKind.Horizontal?p.X:p.Y;
             points=points.OrderBy(s=>axis(s.Point)).ToList();
             var reference=points[0].Point;

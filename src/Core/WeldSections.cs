@@ -173,9 +173,13 @@ namespace KotNode.Core
         public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
-            foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
+            var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark,list);
+            foreach(var w in list)
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
+                var state=lifecycle.Weld(w);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 if(w.TeeAutomaticT1)
                 {
                     if(TryConstructiveT1(w,curves,mark,out _,out var autoPatch))result.Add(autoPatch);else unmatched++;

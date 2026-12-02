@@ -219,9 +219,12 @@ namespace KotNode.Core
             var curves=(baseCurves??Enumerable.Empty<ParametricProjection.Curve2>()).Where(ViewLineOverrides.HasSource).ToList();
             var strokes=new List<WeldStroke>();
             unmatched=0;
+            var lifecycle=new AnnotationLifecycle(mark,list);
             foreach(var stored in list)
             {
                 if(stored.SectionOnly)continue;
+                var state=lifecycle.Weld(stored);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 if(!WeldBounds.TryResolve(stored,curves,mark,out var w)){unmatched++;continue;}
                 var matched=new List<ParametricProjection.Curve2>();
                 foreach(var c in curves)

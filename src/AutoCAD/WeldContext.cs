@@ -36,9 +36,14 @@ namespace KotNode.AutoCAD
         internal static List<ViewWeldOverlay> Effective(AssemblyMark mark,IEnumerable<Source> sources)
         {
             var result=new List<ViewWeldOverlay>();var raw=new Dictionary<Guid,List<ParametricProjection.Curve2>>();
+            var lifecycle=new AnnotationLifecycle(mark);
             foreach(var source in sources.GroupBy(s=>s.Weld.Id).Select(g=>g.First()))
             {
                 var weld=WeldCatalog.Effective(mark,source.Weld);
+                // Keep dormant definitions available to leader dependency resolution.
+                // Their geometry builders suppress them until the cell returns.
+                if(lifecycle.Weld(weld)==AnnotationReferenceState.Dormant)
+                {result.Add(weld);continue;}
                 if(weld.StartBoundary!=null||weld.EndBoundary!=null)
                 {
                     if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))raw.Add(source.Owner.Data.Id,curves=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data));

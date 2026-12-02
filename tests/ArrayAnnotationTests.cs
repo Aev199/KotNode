@@ -60,7 +60,7 @@ static class ArrayAnnotationTests
         Check(leaders.Single().Tips.Count==15&&leaders.Single().Text=="2","excluding the seed retains remaining comb teeth and correct position");
         var manual=new ViewLeader{Kind=ViewLeaderKind.Note,CustomText="H1-РШ\\PГОСТ 14098-91",Target=Anchor(cells[0]),ExtraTargets=new List<ViewAnchor>{Anchor(cells[1]),Anchor(cells[2])}};
         leaders=ViewAnnotations.ResolveLeaders(new[]{manual},m,Curves(m),null,20,out lost);
-        Check(leaders.Single().Tips.Count==2&&lost==1,"missing manually selected tip stays dormant while remaining comb survives");
+        Check(leaders.Single().Tips.Count==2&&lost==0,"excluded manually selected tip stays dormant without an error while remaining comb survives");
         var raw=Curves(m);var weld1=new ViewWeldOverlay{InstanceId=cells[1],SourceKey="anchor",From=0,To=1,LegMm=6,Style=ViewWeldStyle.Factory};
         var weld2=Json.Copy(weld1);weld2.Id=Guid.NewGuid();weld2.InstanceId=cells[2];
         var common=new ViewLeader{Kind=ViewLeaderKind.Weld,Target=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=weld1.Id},

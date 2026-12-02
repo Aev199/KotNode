@@ -378,15 +378,18 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ручной корректировки линии.");
         }
         public static List<ParametricProjection.Curve2> Apply(IEnumerable<ParametricProjection.Curve2> curves,
-            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched)
+            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null)
         {
             var journal=(rules??Enumerable.Empty<ViewLineOverride>()).ToList();
             foreach(var r in journal)Validate(r);
+            var lifecycle=new AnnotationLifecycle(mark);
+            var inactive=journal.Select(r=>lifecycle.Instance(r.InstanceId)).ToList();
             var raw=curves.ToList();
             var resolved=new List<Tuple<int,ViewLineOverride>>();
             for(int index=0;index<journal.Count;index++)
             {
                 var rule=journal[index];
+                if(inactive[index]!=AnnotationReferenceState.Active)continue;
                 if(rule.Scope!=ViewLineScope.Segment){resolved.Add(Tuple.Create(index,rule));continue;}
                 // The selected displayed segment is defined AFTER preceding edits.
                 // Otherwise a prior Hidden/Visible fragment could be crossed and
@@ -404,7 +407,7 @@ namespace KotNode.Core
                 }
             }
             var result=ApplyResolved(raw,resolved,journal.Count,showHidden,out var applied);
-            unmatched=applied.Count(value=>!value);return result;
+            unmatched=applied.Where((value,index)=>!value&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
         }
         static List<ParametricProjection.Curve2> ApplyResolved(List<ParametricProjection.Curve2> raw,
             List<Tuple<int,ViewLineOverride>> resolved,int ruleCount,bool showHidden,out bool[] applied)

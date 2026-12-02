@@ -19,6 +19,8 @@ namespace KotNode.Core
             ViewAnnotations.ValidateAnchor(item.A);ViewAnnotations.ValidateAnchor(item.B);
             if(item.Id==Guid.Empty||!Guard.Finite(item.AmplitudeRatio)||item.AmplitudeRatio<=0||item.AmplitudeRatio>.5||Math.Abs(item.Side)!=1)
                 throw new InvalidDataException("Неверные параметры линии обрыва.");
+            var lifecycle=new AnnotationLifecycle(mark);
+            if(AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(item.A),lifecycle.Anchor(item.B)})!=AnnotationReferenceState.Active)return new List<Point2>();
             var a=ViewAnnotations.ResolveAnchor(item.A,curves,null,1,out _,null,mark);
             var b=ViewAnnotations.ResolveAnchor(item.B,curves,null,1,out _,null,mark);
             var points=new List<Point2>();if(a==null||b==null)return points;

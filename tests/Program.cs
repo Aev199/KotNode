@@ -75,6 +75,7 @@ class Program
   PlacementArrayTests.Run();
   ArrayAnnotationTests.Run();
   ArrayIdentityTests.Run();
+  AnnotationLifecycleTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
   LeaderAndSnapTests.Run();

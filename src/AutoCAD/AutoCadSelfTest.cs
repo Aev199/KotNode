@@ -88,6 +88,9 @@ namespace KotNode.AutoCAD
                     ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
                     entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     Assert(!entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==direct.Id),"Missing array cell hides its direct native dimension",log);
+                    Assert(entry.Data.UnmatchedAnnotations==0&&entry.Data.UnmatchedWelds==0&&
+                        entry.Data.Dimensions.Any(d=>d.Id==direct.Id)&&entry.Data.Welds.Any(w=>w.InstanceId==lastId),
+                        "Dormant native dimension and weld keep their definitions without false lost-reference diagnostics",log);
                     draft=KotNode.Core.Json.Copy(mark);draft.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(draft);
                     ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
                     entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);

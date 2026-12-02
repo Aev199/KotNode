@@ -358,9 +358,12 @@ namespace KotNode.Core
             if(dims==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark,weldList);
             foreach(var d in dims)
             {
                 ValidateDimension(d);
+                var state=lifecycle.Dimension(d);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 if(d.Chain!=null)
                 {
                     var children=ArrayAnnotations.Expand(d,mark,curves,weldList,scale,sectionPatches,out var lost);
@@ -449,14 +452,22 @@ namespace KotNode.Core
             if(leaders==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark,weldList);
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
+                if(l.TargetArrayId!=Guid.Empty)
+                {
+                    var arrayState=lifecycle.Array(l.TargetArrayId);
+                    if(arrayState!=AnnotationReferenceState.Active){if(arrayState==AnnotationReferenceState.Lost)unmatched++;continue;}
+                }
                 var targets=l.Kind==ViewLeaderKind.Weld&&l.TargetArrayId!=Guid.Empty
                     ?ArrayWeldAnnotations.Targets(l,mark,weldList):ArrayAnnotations.LeaderTargets(l,mark);
                 var tips=new List<Point2>();ViewAnchor first=null;
                 foreach(var target in targets)
                 {
+                    var state=lifecycle.Anchor(target);
+                    if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                     var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);
                     if(point==null){unmatched++;continue;}
                     if(tips.Any(p=>Dist(p,point)<1e-6))continue;
@@ -489,9 +500,12 @@ namespace KotNode.Core
             if(axes==null)return result;
             double scale=annotationScale>0?annotationScale:20;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark);
             foreach(var ax in axes)
             {
                 ValidateAnchor(ax.Center);
+                var state=lifecycle.Anchor(ax.Center);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 var center=ResolveAnchor(ax.Center,curves,null,scale,out var r,null,mark);
                 if(center==null){unmatched++;continue;}
                 double half=Math.Max(r,5.0)+(ax.OverhangScale>0?ax.OverhangScale:2.5)*scale;
@@ -507,9 +521,12 @@ namespace KotNode.Core
             double scale=annotationScale>0?annotationScale:20;
             double h=2.5*scale;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark);
             foreach(var c in callouts)
             {
                 ValidateAnchor(c.Start);ValidateAnchor(c.End);
+                var state=AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(c.Start),lifecycle.Anchor(c.End)});
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 var a=ResolveAnchor(c.Start,curves,null,scale,out _,null,mark);
                 var b=ResolveAnchor(c.End,curves,null,scale,out _,null,mark);
                 if(a==null||b==null||Dist(a,b)<=1e-6){unmatched++;continue;}
