@@ -16,6 +16,7 @@ namespace KotNode.Core
         readonly HashSet<Guid> dormant;
         readonly Dictionary<Guid,PlacementRule> arrays;
         readonly List<ViewWeldOverlay> welds;
+        readonly Dictionary<Guid,Dictionary<string,AnnotationReferenceState>> connectionStates=new Dictionary<Guid,Dictionary<string,AnnotationReferenceState>>();
 
         public AnnotationLifecycle(AssemblyMark mark,IEnumerable<ViewWeldOverlay> welds=null)
         {
@@ -47,9 +48,33 @@ namespace KotNode.Core
             return states.Contains(AnnotationReferenceState.Active)?AnnotationReferenceState.Active:Combine(states);
         }
 
+        AnnotationReferenceState ConnectionState(Guid id,string slot)
+        {
+            if(!WeldConnections.ValidKey(slot))return AnnotationReferenceState.Lost;
+            if(!connectionStates.TryGetValue(id,out var states))
+            {
+                var rule=mark?.WeldConnectionRules?.FirstOrDefault(r=>r.Id==id);
+                if(rule==null)return AnnotationReferenceState.Lost;
+                states=WeldConnections.Resolve(mark,rule).ToDictionary(c=>c.SlotKey,c=>c.State);connectionStates.Add(id,states);
+            }
+            return states.TryGetValue(slot,out var state)?state:states.Values.Any(s=>s==AnnotationReferenceState.Lost)?AnnotationReferenceState.Lost:AnnotationReferenceState.Dormant;
+        }
         public AnnotationReferenceState Anchor(ViewAnchor anchor)
         {
             if(anchor==null)return AnnotationReferenceState.Lost;
+            if(anchor.WeldConnectionRuleId!=Guid.Empty)
+            {
+                var connectionState=ConnectionState(anchor.WeldConnectionRuleId,anchor.WeldConnectionSlot);
+                if(anchor.Kind==ViewAnchorKind.WeldMidpoint)
+                {
+                    if(connectionState!=AnnotationReferenceState.Active)return connectionState;
+                    var logical=mark==null?Guid.Empty:WeldConnections.ConnectionId(mark,anchor.WeldConnectionRuleId,anchor.WeldConnectionSlot);
+                    var images=welds.Where(w=>w.ConnectionId==logical).Select(Weld).ToList();
+                    return images.Count==0||images.Contains(AnnotationReferenceState.Active)?connectionState:Combine(images);
+                }
+                var point=WeldConnections.CurrentAnchor(mark,anchor);point.WeldConnectionRuleId=Guid.Empty;
+                return Combine(new[]{connectionState,Anchor(point)});
+            }
             if(anchor.Kind==ViewAnchorKind.WeldMidpoint)
             {
                 var found=welds.Where(w=>w.Id==anchor.WeldId||w.GroupId==anchor.WeldId).ToList();
@@ -80,6 +105,7 @@ namespace KotNode.Core
         public AnnotationReferenceState Weld(ViewWeldOverlay weld)
         {
             var states=new List<AnnotationReferenceState>{Instance(weld.InstanceId)};
+            if(weld.ConnectionRuleId!=Guid.Empty)states.Add(ConnectionState(weld.ConnectionRuleId,weld.ConnectionSlotKey));
             if(weld.SectionOnly)
             {
                 if(weld.SectionAnchor!=null)states.Add(Anchor(weld.SectionAnchor));

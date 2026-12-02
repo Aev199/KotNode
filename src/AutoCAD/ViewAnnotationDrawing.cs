@@ -346,6 +346,7 @@ namespace KotNode.AutoCAD
             }
 
             if(captureOffsets)CaptureOffsets(entry,existing);
+            if(data.Leaders?.Any(l=>l.TargetConnectionRuleId!=Guid.Empty)==true)mark.Schema=Math.Max(mark.Schema,31);
             if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 

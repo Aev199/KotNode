@@ -156,7 +156,7 @@ namespace KotNode.AutoCAD
                 {
                     bool circle=link.Rule?.Template.Axis!=null||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Diameter||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Radius||entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius))||entry.Data.Axes.Any(a=>a.Id==link.OwnerId);
                     AnchorSnap snap;
-                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint)
+                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint||link.Anchor?.WeldConnectionRuleId!=Guid.Empty&&link.Anchor!=null)
                     {
                         if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;
                         snap=new AnchorSnap{Anchor=anchor};
@@ -165,6 +165,13 @@ namespace KotNode.AutoCAD
                     {
                         if(!PickAnchor(doc.Editor,views,"Укажите новую привязку на этом виде: ",circle,ref view,out snap,circle))return;
                         snap.Anchor.WeldId=link.Anchor?.WeldId??Guid.Empty;
+                        if(link.Anchor!=null&&link.Anchor.WeldConnectionRuleId!=Guid.Empty)snap.Anchor=WeldConnections.BindAnchor(mark,link.Anchor.WeldConnectionRuleId,link.Anchor.WeldConnectionSlot,snap.Anchor);
+                    }
+                    var connectionComb=entry.Data.Leaders.FirstOrDefault(l=>l.Id==link.OwnerId&&l.TargetConnectionRuleId!=Guid.Empty&&ReferenceEquals(l.Target,link.Anchor));
+                    if(connectionComb!=null)
+                    {
+                        if(snap.Anchor.WeldConnectionRuleId==Guid.Empty)throw new InvalidOperationException("Для автоматической гребёнки выберите шов правила соединения.");
+                        connectionComb.TargetConnectionRuleId=snap.Anchor.WeldConnectionRuleId;
                     }
                     var chain=entry.Data.Dimensions.FirstOrDefault(d=>d.Id==link.OwnerId&&d.Chain!=null&&ReferenceEquals(d.AnchorA,link.Anchor));
                     var comb=entry.Data.Leaders.FirstOrDefault(l=>l.Id==link.OwnerId&&l.TargetArrayId!=Guid.Empty&&ReferenceEquals(l.Target,link.Anchor));

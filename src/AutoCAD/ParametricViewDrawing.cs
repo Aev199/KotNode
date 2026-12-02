@@ -94,7 +94,7 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
-            if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,30);
+            if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,data.AnnotationRules.Any(r=>r.Schema==2)?31:30);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             if(Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeMidline))mark.Schema=Math.Max(mark.Schema,29);
             if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
@@ -108,7 +108,7 @@ namespace KotNode.AutoCAD
             if(result.Curves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
-            var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
+            var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
             var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark);
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));

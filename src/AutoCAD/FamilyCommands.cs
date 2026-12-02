@@ -169,7 +169,7 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
-                        Schema=entries.Any(e=>(e.Data.AnnotationRules?.Count??0)>0)?4:3,
+                        Schema=(m.WeldConnectionRules?.Count??0)>0||entries.Any(e=>(e.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||(e.Data.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty))?5:entries.Any(e=>(e.Data.AnnotationRules?.Count??0)>0)?4:3,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views

@@ -47,14 +47,17 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4||Schema==5)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
+            Guard.Require((Mark.WeldConnectionRules?.Count??0)==0||Schema>=5,"Правила сварных соединений требуют семейства версии 5.");
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
                 Guard.Require((v.AnnotationRules?.Count??0)==0||Schema>=4&&Mark.Schema>=30,"Правила оформления требуют семейства версии 4 и модели версии 30.");
                 AnnotationRules.Validate(v.AnnotationRules,v.Id);
+                Guard.Require(!(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty)||Schema>=5&&Mark.Schema>=31,"Гребёнки соединений требуют семейства 5 и модели 31.");
+                Guard.Require(!(v.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||Schema>=5&&Mark.Schema>=31,"Изображения соединений требуют семейства 5 и модели 31.");
                 Guard.Require(Schema>=3||!(v.Dimensions??new List<ViewDimension>()).Any(d=>d.Chain!=null)&&
                     !(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0),"Цепочки и гребенчатые выноски требуют семейства версии 3.");
                 foreach(var d in v.Dimensions??new List<ViewDimension>())ViewAnnotations.ValidateDimension(d);

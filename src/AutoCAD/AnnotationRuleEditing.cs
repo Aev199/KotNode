@@ -8,7 +8,7 @@ namespace KotNode.AutoCAD
 {
     public sealed partial class AnnotationCommands
     {
-        static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule)
+        internal static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule)
         {
             var array=mark.PlacementRules.FirstOrDefault(r=>r.Id==rule.Scope?.ArrayRuleId&&PlacementArrays.IsArray(r.Kind))??ArrayAnchors.Owner(mark,rule.SourceInstanceId);
             var current=rule.Scope??new AnnotationScope();

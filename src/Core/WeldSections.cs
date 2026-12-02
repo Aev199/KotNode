@@ -245,7 +245,8 @@ namespace KotNode.Core
         public static List<WeldCutPatch> Build(AssemblyMark mark,RigidPlacement frame,IEnumerable<ViewWeldOverlay> welds)
         {
             var result=new List<WeldCutPatch>();frame.Validate();
-            foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
+            foreach(var w in (welds??Enumerable.Empty<ViewWeldOverlay>()).Where(w=>!w.SectionOnly&&w.ShowInSections!=false)
+                .GroupBy(w=>new{Id=w.ConnectionId==Guid.Empty?w.Id:w.ConnectionId,w.InstanceId,w.SourceKey,w.From,w.To}).Select(g=>g.First()))
             {
                 if(w.StartBoundary!=null||w.EndBoundary!=null||w.SectionOnly||w.ShowInSections==false||!TryEdge(w.SourceKey,out var edge))continue;
                 var inst=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId&&ArrayExclusions.IsActive(mark,i.Id));

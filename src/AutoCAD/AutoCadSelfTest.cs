@@ -138,6 +138,37 @@ namespace KotNode.AutoCAD
                         "Native DWG metadata preserves explicit rule ownership, IDs and exceptions",log);
                     entry.Data.AnnotationRules.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Assert(entities().Count==0,"Removing an explicit rule erases all its native results",log);
+                    var support=mark.AddPart(new PartDefinition{Name="Опора соединений",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=2500,Width=200,Thickness=12}},new RigidPlacement());
+                    refs=AssemblyDrawing.Synchronize(db,tr,mark);mark.Schema=Math.Max(mark.Schema,31);
+                    var weldDefinition=new WeldDefinition{LegMm=5,Style=ViewWeldStyle.Factory};mark.WeldDefinitions.Add(weldDefinition);
+                    var connectionRule=new WeldConnectionRule{SourcePrimaryId=seed.Id,SourceSecondaryId=support.Id,DefinitionId=weldDefinition.Id,FixedSecondaryId=support.Id,
+                        PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id}};
+                    mark.WeldConnectionRules.Add(connectionRule);
+                    var weldEdge=ParametricViewDrawing.ComputeRawCurves(mark,entry.Data).First(c=>c.InstanceId==seed.Id&&ViewLineOverrides.HasSource(c));
+                    var weldPresentation=new AnnotationRule{Schema=2,OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,ConnectionRuleId=connectionRule.Id,Scope=KotNode.Core.Json.Copy(connectionRule.PrimaryScope),
+                        Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=seed.Id,SourceKey=weldEdge.SourceKey,DefinitionId=weldDefinition.Id}}};
+                    entry.Data.AnnotationRules.Add(weldPresentation);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    var logicalWeld=AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Single(w=>w.ConnectionSlotKey=="3:0");
+                    entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,Target=WeldConnections.Anchor(logicalWeld),LandingOffsetX=80,LandingOffsetY=80});
+                    var automaticWeldLeader=new ViewLeader{Kind=ViewLeaderKind.Weld,Target=WeldConnections.Anchor(logicalWeld),TargetConnectionRuleId=connectionRule.Id,CombLanding=new Point2(80,80)};
+                    entry.Data.Leaders.Add(automaticWeldLeader);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<MLeader>().Count()==2&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0,
+                        "Logical connection produces native weld graphics and an independent leader",log);
+                    foreach(var count in new[]{2,5})
+                    {
+                        mark.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
+                        AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                        Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==count&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0&&
+                            entities().OfType<MLeader>().Count()==(count==2?1:2),"Native weld rule grows and restores its logical leader at count "+count,log);
+                        var combEntity=entities().OfType<MLeader>().Single(l=>ViewAnnotationDrawing.ReadTag(l,tr)?.AnnotationId==automaticWeldLeader.Id);
+                        Assert(combEntity.GetLeaderIndexes().Cast<int>().Sum(i=>combEntity.GetLeaderLineIndexes(i).Count)==count,
+                            "Native automatic weld comb follows the connection count "+count,log);
+                    }
+                    entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==5,
+                        "Removing a native weld leader leaves all repeated welds intact",log);
                     tr.Commit();
                 }
             });

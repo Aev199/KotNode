@@ -60,7 +60,16 @@ namespace KotNode.AutoCAD
                 if(view!=null&&view.ViewId!=hit.Displayed.Data.Id)throw new InvalidOperationException("Выбирайте швы одного вида.");
                 view=views.Single(v=>v.ViewId==hit.Displayed.Data.Id);
                 weld=WeldCatalog.Effective(mark,hit.Source.Weld);
-                anchor=new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=weld.Id};
+                anchor=WeldConnections.Anchor(weld);
+                if(weld.ConnectionRuleId!=Guid.Empty&&!weld.SectionOnly)
+                {
+                    var local=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem).TransformBy(hit.Displayed.Reference.BlockTransform.Inverse());
+                    var raw=ParametricViewDrawing.ComputeRawCurves(mark,hit.Displayed.Data);
+                    var capturedWeld=weld;
+                    var chains=ViewLineOverrides.Chain(raw.Where(c=>c.InstanceId==capturedWeld.InstanceId&&c.SourceKey==capturedWeld.SourceKey));
+                    var snap=ViewAnnotations.SnapAnchor(chains,local.X,local.Y,PickTol());
+                    if(snap!=null)anchor=WeldConnections.BindAnchor(mark,weld.ConnectionRuleId,weld.ConnectionSlotKey,snap.Anchor);
+                }
                 tr.Commit();
             }
             return true;
@@ -72,28 +81,41 @@ namespace KotNode.AutoCAD
             using(var form=new Fields("Гребенчатая выноска"))
             {
                 form.Choice("Содержание","kind",new Dictionary<string,string>{{"position","Позиция детали"},{"description","Описание детали"},{"text","Общий текст"},{"weld","Обозначение одинаковых швов"}},"position");
-                form.Choice("Ответвления","scope",new Dictionary<string,string>{{"picked","Указать места вручную"},{"array","Все элементы массива"}},"picked");
+                form.Choice("Ответвления","scope",new Dictionary<string,string>{{"picked","Указать места вручную"},{"array","Все элементы массива / соединения"}},"picked");
                 form.TextField("Текст (для общего текста)","text","");
                 form.Check("Показывать катет","showLeg",true);
                 form.TextField("Тип / способ шва","symbol","Т3-Рш");form.TextField("Стандарт шва","standard","ГОСТ 5264-80*");
-                Action enabled=()=>{bool weld=form.Get("kind")=="weld";form.EnabledField("scope",!weld);form.EnabledField("text",form.Get("kind")=="text");form.EnabledField("symbol",weld);form.EnabledField("standard",weld);form.EnabledField("showLeg",weld);};
+                Action enabled=()=>{bool weld=form.Get("kind")=="weld";form.EnabledField("scope",true);form.EnabledField("text",form.Get("kind")=="text");form.EnabledField("symbol",weld);form.EnabledField("standard",weld);form.EnabledField("showLeg",weld);};
                 form.Changed("kind",enabled);enabled();
                 form.ValidateFields=()=>{if(form.Get("kind")=="text"&&string.IsNullOrWhiteSpace(form.Get("text")))throw new InvalidOperationException("Введите общий текст.");};
                 if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
-                mode=form.Get("kind");scope=mode=="weld"?"picked":form.Get("scope");custom=form.Get("text");designation=form.Get("symbol");standard=form.Get("standard");hideLeg=mode=="weld"&&!form.Checked("showLeg");
+                mode=form.Get("kind");scope=form.Get("scope");custom=form.Get("text");designation=form.Get("symbol");standard=form.Get("standard");hideLeg=mode=="weld"&&!form.Checked("showLeg");
             }
             ViewSnapContext view=null;ViewAnchor first;ViewWeldOverlay source=null;
             if(mode=="weld")
             {if(!PickCombWeld(doc,views,ref view,out first,out source))return;}
             else
             {if(!PickAnchor(ed,views,"Первая точка выноски на детали: ",false,ref view,out var snap,false,false))return;first=snap.Anchor;}
+            if(mode=="weld"&&source.EndSectionAnchor!=null)
+            {
+                if(designation=="Т3-Рш")designation="Т1";
+                if(standard=="ГОСТ 5264-80*")standard="ГОСТ 11534-75";
+            }
             var leader=new ViewLeader{Target=first,Kind=mode=="position"?ViewLeaderKind.Position:mode=="weld"?ViewLeaderKind.Weld:ViewLeaderKind.Note,
                 CustomText=mode=="text"?custom:"",FullWeldLabel=mode=="weld",HideWeldLeg=hideLeg,WeldDesignation=designation,WeldStandard=standard};
             if(scope=="array")
             {
-                var array=ArrayAnchors.Owner(view.Mark,first.InstanceId);
-                if(array==null)throw new InvalidOperationException("Выберите деталь массива.");
-                leader.TargetArrayId=array.Id;
+                if(mode=="weld")
+                {
+                    if(source.ConnectionRuleId==Guid.Empty)throw new InvalidOperationException("Для автоматической гребёнки сначала создайте правило соединения через NAWELDEDIT.");
+                    leader.TargetConnectionRuleId=source.ConnectionRuleId;
+                }
+                else
+                {
+                    var array=ArrayAnchors.Owner(view.Mark,first.InstanceId);
+                    if(array==null)throw new InvalidOperationException("Выберите деталь массива.");
+                    leader.TargetArrayId=array.Id;
+                }
             }
             else while(true)
             {

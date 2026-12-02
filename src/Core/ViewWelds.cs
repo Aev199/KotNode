@@ -11,6 +11,9 @@ namespace KotNode.Core
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public Guid DefinitionId { get; set; }
+        public Guid ConnectionId { get; set; }
+        public Guid ConnectionRuleId { get; set; }
+        public string ConnectionSlotKey { get; set; }
         public bool SectionOnly { get; set; }
         public ViewAnchor SectionAnchor { get; set; }
         public int SectionAlongSign { get; set; }=1;

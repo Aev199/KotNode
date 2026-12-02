@@ -54,6 +54,14 @@ namespace KotNode.Core
         }
         public static List<ViewAnchor> LeaderTargets(ViewLeader leader,AssemblyMark mark)
         {
+            if(leader.TargetConnectionRuleId!=Guid.Empty)
+            {
+                var connectionRule=mark?.WeldConnectionRules?.FirstOrDefault(r=>r.Id==leader.TargetConnectionRuleId);
+                if(connectionRule==null)return new List<ViewAnchor>();
+                return WeldConnections.Resolve(mark,connectionRule).Select(c=>{
+                    var anchor=Json.Copy(leader.Target);anchor.WeldId=c.Id;anchor.WeldConnectionRuleId=connectionRule.Id;anchor.WeldConnectionSlot=c.SlotKey;return anchor;
+                }).ToList();
+            }
             if(leader.TargetArrayId==Guid.Empty)
                 return new[]{leader.Target}.Concat(leader.ExtraTargets??new List<ViewAnchor>()).ToList();
             var rule=mark?.PlacementRules.SingleOrDefault(r=>r.Id==leader.TargetArrayId&&PlacementArrays.IsArray(r.Kind));

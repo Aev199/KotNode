@@ -1248,13 +1248,16 @@ namespace KotNode.AutoCAD
             var entry=AssemblyViews.Find(doc.Database,tr,m).SingleOrDefault(e=>e.Reference.ObjectId==picked.ObjectId);
             if(entry==null||entry.Data.ManualSnapshot)throw new InvalidOperationException("Выберите параметрический вид.");
             var welds=entry.Data.Welds;
-            if(welds==null||welds.Count==0){ed.WriteMessage("\nНа виде нет параметрических сварных швов.");return;}
+            if((welds?.Count??0)==0&&!(entry.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Template.Weld!=null)){ed.WriteMessage("\nНа виде нет параметрических сварных швов.");return;}
             var choice=new PromptKeywordOptions("\nУдалить швы [Last/All/Number] <Last>: "){AllowNone=true};
             foreach(var k in new[]{"Last","All","Number"})choice.Keywords.Add(k);
             choice.Keywords.Default="Last";
             var answer=ed.GetKeywords(choice);
             if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
-            if(answer.StringResult=="All")welds.Clear();
+            if(answer.StringResult=="All")
+            {welds?.Clear();entry.Data.AnnotationRules?.RemoveAll(r=>r.Template.Weld!=null);}
+            else if((welds?.Count??0)==0)
+                throw new InvalidOperationException("Для отдельного результата правила используйте NAWELDDELETE; All удаляет все изображения швов вида.");
             else if(answer.StringResult=="Number")
             {
                 for(int i=0;i<welds.Count;i++)
@@ -1271,7 +1274,7 @@ namespace KotNode.AutoCAD
             AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
             AssemblyViews.Update(doc.Database,tr,m,refs);
             AssemblyDrawing.Save(doc.Database,tr,m);
-            ed.WriteMessage("\nОсталось сварных швов: "+welds.Count);
+            ed.WriteMessage("\nОсталось изображений сварных швов: "+WeldContext.All(m,entry.Data).Count());
         });
         [CommandMethod("NAUPDATEVIEWS",CommandFlags.Modal)]
         public void UpdateViews()=>Run("NAUPDATEVIEWS",(doc,tr)=>{

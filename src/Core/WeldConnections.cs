@@ -1,0 +1,158 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace KotNode.Core
+{
+    public enum WeldPartnerKind { FixedInstance=0, CorrespondingArrayCell=1 }
+    // A logical connection belongs to the node, independently of views/leaders.
+    public sealed class WeldConnectionRule
+    {
+        public int Schema { get; set; }=1;
+        public Guid Id { get; set; }=Guid.NewGuid();
+        public Guid SourcePrimaryId { get; set; }
+        public Guid SourceSecondaryId { get; set; }
+        public Guid DefinitionId { get; set; }
+        public AnnotationScope PrimaryScope { get; set; }=new AnnotationScope();
+        public WeldPartnerKind PartnerKind { get; set; }
+        public Guid FixedSecondaryId { get; set; }
+        public Guid SecondaryArrayId { get; set; }
+        public List<string> SuppressedSlots { get; set; }=new List<string>();
+    }
+    public sealed class WeldConnection
+    {
+        public Guid Id { get; internal set; }
+        public Guid RuleId { get; internal set; }
+        public string SlotKey { get; internal set; }
+        public Guid PrimaryId { get; internal set; }
+        public Guid SecondaryId { get; internal set; }
+        public AnnotationReferenceState State { get; internal set; }
+    }
+    public static class WeldConnections
+    {
+        public static void Validate(AssemblyMark mark)
+        {
+            Guard.Require(mark!=null&&mark.Id!=Guid.Empty,"Не задан узел для сварных соединений.");
+            var rules=mark.WeldConnectionRules??new List<WeldConnectionRule>();
+            Guard.Require(rules.Count<=1000&&(rules.Count==0||mark.Schema>=31),"Правила соединений требуют модели версии 31.");
+            var ids=new HashSet<Guid>();
+            foreach(var rule in rules)
+            {
+                Guard.Require(rule!=null&&rule.Schema==1&&rule.Id!=Guid.Empty&&ids.Add(rule.Id)&&rule.SourcePrimaryId!=Guid.Empty&&rule.SourceSecondaryId!=Guid.Empty&&rule.SourcePrimaryId!=rule.SourceSecondaryId&&
+                    rule.DefinitionId!=Guid.Empty&&(mark.WeldDefinitions??new List<WeldDefinition>()).Any(d=>d.Id==rule.DefinitionId),"Повреждено правило сварного соединения или общее определение шва.");
+                AnnotationRules.ValidateScope(rule.PrimaryScope);
+                Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
+                    (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
+                var suppressed=rule.SuppressedSlots??new List<string>();
+                Guard.Require(suppressed.Count<=40000&&suppressed.All(ValidKey)&&suppressed.Distinct().Count()==suppressed.Count,"Повреждены исключения сварных соединений.");
+            }
+        }
+        public static bool ValidKey(string key)
+        {
+            if(key=="role")return true;
+            if(key!=null&&key.StartsWith("instance:")&&Guid.TryParseExact(key.Substring(9),"N",out var id))return id!=Guid.Empty&&key=="instance:"+id.ToString("N");
+            var pair=(key??"").Split(':');
+            return pair.Length==2&&int.TryParse(pair[0],out var x)&&int.TryParse(pair[1],out var y)&&x>=0&&x<200&&y>=0&&y<200&&key==x+":"+y;
+        }
+        sealed class Slot
+        {
+            internal string Key;internal Guid Id;internal int X,Y;
+            internal bool Lost;
+        }
+        static PlacementRule Array(AssemblyMark mark,Guid id)
+            =>mark.PlacementRules.FirstOrDefault(r=>r.Id==id&&PlacementArrays.IsArray(r.Kind));
+        static Guid At(PlacementRule rule,int x,int y)
+        {
+            var cells=ArrayAnchors.Cells(rule);int columns=ArrayAnchors.Columns(rule);
+            if(x<0||x>=columns||y<0||y*columns+x>=cells.Count)return Guid.Empty;
+            return cells[y*columns+x];
+        }
+        static IEnumerable<Slot> Slots(AssemblyMark mark,AnnotationScope scope)
+        {
+            if(scope.Kind==AnnotationScopeKind.Instance)
+            {
+                var owner=Array(mark,scope.ArrayRuleId)??ArrayAnchors.Owner(mark,scope.InstanceId);
+                int columns=owner==null?1:ArrayAnchors.Columns(owner),index=owner==null?0:ArrayAnchors.Cells(owner).IndexOf(scope.InstanceId);
+                var dormant=owner?.DormantCells?.FirstOrDefault(c=>c.InstanceId==scope.InstanceId);
+                yield return new Slot{Key="instance:"+scope.InstanceId.ToString("N"),Id=scope.InstanceId,X=dormant?.Column??Math.Max(0,index)%columns,Y=dormant?.Row??Math.Max(0,index)/columns};yield break;
+            }
+            var array=Array(mark,scope.ArrayRuleId);
+            if(array==null){yield return new Slot{Key="role",Lost=true};yield break;}
+            var cells=ArrayAnchors.Cells(array);int count=ArrayAnchors.Columns(array);
+            if(scope.Kind==AnnotationScopeKind.Role)
+            {
+                var id=ArrayAnchors.Slot(array,new ViewAnchor{ColumnRole=scope.ColumnRole,RowRole=scope.RowRole,Column=scope.Column,Row=scope.Row});
+                int index=cells.IndexOf(id);
+                yield return new Slot{Key="role",Id=id,X=index<0?scope.Column:index%count,Y=index<0?scope.Row:index/count};yield break;
+            }
+            if(scope.Kind==AnnotationScopeKind.SelectedCells)
+            {
+                foreach(var cell in scope.Cells)
+                {
+                    var id=At(array,cell.Column,cell.Row);
+                    if(id==Guid.Empty)id=array.DormantCells?.FirstOrDefault(c=>c.Column==cell.Column&&c.Row==cell.Row)?.InstanceId??Guid.Empty;
+                    yield return new Slot{Key=cell.Column+":"+cell.Row,Id=id,X=cell.Column,Y=cell.Row};
+                }
+                yield break;
+            }
+            for(int i=0;i<cells.Count;i++)yield return new Slot{Key=i%count+":"+i/count,Id=cells[i],X=i%count,Y=i/count};
+            foreach(var cell in array.DormantCells??new List<ArraySlotIdentity>())
+                yield return new Slot{Key=cell.Column+":"+cell.Row,Id=cell.InstanceId,X=cell.Column,Y=cell.Row};
+        }
+        public static Guid ConnectionId(AssemblyMark mark,Guid ruleId,string slot)
+            =>AnnotationRules.MemberId(mark.Id,ruleId,slot);
+        public static List<WeldConnection> Resolve(AssemblyMark mark,WeldConnectionRule rule)
+        {
+            Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
+            var lifecycle=new AnnotationLifecycle(mark);var result=new List<WeldConnection>();
+            var partner=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell?Array(mark,rule.SecondaryArrayId):null;
+            foreach(var slot in Slots(mark,rule.PrimaryScope))
+            {
+                Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X,slot.Y);
+                var a=slot.Lost?AnnotationReferenceState.Lost:slot.Id==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(slot.Id);
+                var b=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell&&partner==null?AnnotationReferenceState.Lost:second==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(second);
+                var state=AnnotationLifecycle.Combine(new[]{a,b});
+                if(slot.Id!=Guid.Empty&&slot.Id==second)state=AnnotationReferenceState.Lost;
+                if(rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
+                result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state});
+            }
+            return result;
+        }
+        public static ViewAnchor Anchor(ViewWeldOverlay weld)
+            =>new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint,WeldId=weld.ConnectionId==Guid.Empty?weld.Id:weld.ConnectionId,
+                WeldConnectionRuleId=weld.ConnectionRuleId,WeldConnectionSlot=weld.ConnectionSlotKey};
+        static void MapAnchor(ViewAnchor anchor,Guid first,Guid firstTarget,Guid second,Guid secondTarget)
+        {
+            if(anchor==null)return;
+            if(anchor.InstanceId==first&&firstTarget!=Guid.Empty){anchor.InstanceId=firstTarget;anchor.ArrayRuleId=Guid.Empty;}
+            else if(anchor.InstanceId==second&&secondTarget!=Guid.Empty){anchor.InstanceId=secondTarget;anchor.ArrayRuleId=Guid.Empty;}
+            MapAnchor(anchor.Secondary,first,firstTarget,second,secondTarget);
+        }
+        public static ViewAnchor BindAnchor(AssemblyMark mark,Guid ruleId,string slot,ViewAnchor point)
+        {
+            var rule=mark.WeldConnectionRules.Single(r=>r.Id==ruleId);
+            var pair=Resolve(mark,rule).FirstOrDefault(c=>c.SlotKey==slot);
+            var copy=Json.Copy(point);copy.WeldId=ConnectionId(mark,ruleId,slot);copy.WeldConnectionRuleId=ruleId;copy.WeldConnectionSlot=slot;
+            if(pair!=null)MapAnchor(copy,pair.PrimaryId,rule.SourcePrimaryId,pair.SecondaryId,rule.SourceSecondaryId);
+            return copy;
+        }
+        public static ViewAnchor CurrentAnchor(AssemblyMark mark,ViewAnchor anchor)
+        {
+            if(anchor==null||anchor.WeldConnectionRuleId==Guid.Empty||mark==null)return anchor;
+            var copy=Json.Copy(anchor);copy.WeldId=ConnectionId(mark,copy.WeldConnectionRuleId,copy.WeldConnectionSlot);
+            var rule=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==copy.WeldConnectionRuleId);
+            var pair=rule==null?null:Resolve(mark,rule).FirstOrDefault(c=>c.SlotKey==copy.WeldConnectionSlot);
+            if(pair!=null)MapAnchor(copy,rule.SourcePrimaryId,pair.PrimaryId,rule.SourceSecondaryId,pair.SecondaryId);
+            return copy;
+        }
+        public static AnnotationReferenceState State(AssemblyMark mark,Guid ruleId,string slot)
+        {
+            var rule=mark?.WeldConnectionRules?.FirstOrDefault(r=>r.Id==ruleId);
+            if(rule==null)return AnnotationReferenceState.Lost;
+            if(!ValidKey(slot))return AnnotationReferenceState.Lost;
+            var connections=Resolve(mark,rule);
+            return connections.FirstOrDefault(c=>c.SlotKey==slot)?.State??
+                (connections.Any(c=>c.State==AnnotationReferenceState.Lost)?AnnotationReferenceState.Lost:AnnotationReferenceState.Dormant);
+        }
+    }
+}

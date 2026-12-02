@@ -265,6 +265,7 @@ namespace KotNode.AutoCAD
                 var snap=ViewAnnotations.SnapAnchor(candidates,pick.X,pick.Y,PickTol());
                 var anchor=snap?.Anchor??new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint};
                 anchor.WeldId=selected.Id;
+                if(selected.ConnectionRuleId!=Guid.Empty)anchor=WeldConnections.BindAnchor(mark,selected.ConnectionRuleId,selected.ConnectionSlotKey,anchor);
                 var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
                 bool hideLeg=false;
@@ -405,8 +406,8 @@ namespace KotNode.AutoCAD
                     }
                     if(arrow)
                     {
-                        if(leader.TargetArrayId!=Guid.Empty)throw new InvalidOperationException("Для выноски всего массива изменяйте привязку через NAANNOLINKS.");
-                        if(leader.Target.Kind==ViewAnchorKind.WeldMidpoint)
+                        if(leader.TargetArrayId!=Guid.Empty||leader.TargetConnectionRuleId!=Guid.Empty)throw new InvalidOperationException("Для выноски всего массива изменяйте привязку через NAANNOLINKS.");
+                        if(leader.Target.Kind==ViewAnchorKind.WeldMidpoint||leader.Target.WeldConnectionRuleId!=Guid.Empty)
                         {
                             if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;leader.Target=anchor;
                         }
@@ -414,7 +415,8 @@ namespace KotNode.AutoCAD
                         {
                             var weldId=leader.Target.WeldId;
                             if(!PickAnchor(ed,views,"Новая точка стрелки на кромке детали этого вида: ",false,ref view,out var snap))return;
-                            leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                            var previousTarget=leader.Target;leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                            if(previousTarget.WeldConnectionRuleId!=Guid.Empty)leader.Target=WeldConnections.BindAnchor(mark,previousTarget.WeldConnectionRuleId,previousTarget.WeldConnectionSlot,leader.Target);
                         }
                     }
                     if(landing)

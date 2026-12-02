@@ -21,6 +21,8 @@ namespace KotNode.Core
         public int Axis { get; set; }
         public int Sign { get; set; }
         public Guid WeldId { get; set; }
+        public Guid WeldConnectionRuleId { get; set; }
+        public string WeldConnectionSlot { get; set; }
         public ViewAnchor Secondary { get; set; }
     }
     public sealed class AnchorSnap
@@ -54,6 +56,7 @@ namespace KotNode.Core
         public ViewAnchor Target { get; set; }
         public List<ViewAnchor> ExtraTargets { get; set; }=new List<ViewAnchor>();
         public Guid TargetArrayId { get; set; }
+        public Guid TargetConnectionRuleId { get; set; }
         public Point2 CombLanding { get; set; }
         public double LandingOffsetX { get; set; }
         public double LandingOffsetY { get; set; }
@@ -121,6 +124,7 @@ namespace KotNode.Core
         {
             if(a==null||!Enum.IsDefined(typeof(ViewAnchorKind),a.Kind))
                 throw new InvalidDataException("Повреждён якорь оформления.");
+            if(a.WeldConnectionRuleId!=Guid.Empty&&(!WeldConnections.ValidKey(a.WeldConnectionSlot)||a.WeldId==Guid.Empty))throw new InvalidDataException("Повреждена ссылка на сварное соединение.");
             if(a.ArrayRuleId!=Guid.Empty&&(!Enum.IsDefined(typeof(ArrayAnchorRole),a.ColumnRole)||!Enum.IsDefined(typeof(ArrayAnchorRole),a.RowRole)||a.Column<0||a.Row<0))
                 throw new InvalidDataException("Неверная роль элемента массива.");
             if(a.Kind==ViewAnchorKind.EdgeIntersection||a.Kind==ViewAnchorKind.EdgeMidline)
@@ -165,6 +169,7 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ассоциативной выноски.");
             if(l.CombLanding!=null&&(!Guard.Finite(l.CombLanding.X)||!Guard.Finite(l.CombLanding.Y)))throw new InvalidDataException("Повреждено положение общей полки.");
             ValidateAnchor(l.Target);
+            if(l.TargetConnectionRuleId!=Guid.Empty&&(l.Kind!=ViewLeaderKind.Weld||l.Target.WeldConnectionRuleId!=l.TargetConnectionRuleId||l.TargetArrayId!=Guid.Empty))throw new InvalidDataException("Гребёнка соединений требует правила соединения и соответствующего шаблона привязки.");
             foreach(var target in l.ExtraTargets??new List<ViewAnchor>())ValidateAnchor(target);
         }
         public static bool TryLoopCenterAndRadius(IEnumerable<ParametricProjection.Curve2> curves,out Point2 center,out double radius)
@@ -210,6 +215,8 @@ namespace KotNode.Core
         public static Point2 ResolveAnchor(ViewAnchor anchor,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out double radius,IEnumerable<WeldCutPatch> sectionPatches=null,AssemblyMark mark=null)
         {
             radius=0;
+            if(anchor!=null&&anchor.WeldConnectionRuleId!=Guid.Empty&&WeldConnections.State(mark,anchor.WeldConnectionRuleId,anchor.WeldConnectionSlot)!=AnnotationReferenceState.Active)return null;
+            anchor=WeldConnections.CurrentAnchor(mark,anchor);
             anchor=ArrayAnchors.Current(mark,anchor);
             if(anchor==null)return null;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
@@ -255,10 +262,22 @@ namespace KotNode.Core
             }
             if(anchor.Kind==ViewAnchorKind.WeldMidpoint)
             {
-                var patch=sectionPatches?.FirstOrDefault(p=>p.WeldId==anchor.WeldId);
+                var patch=sectionPatches?.FirstOrDefault(p=>p.WeldId==anchor.WeldId||(welds??Enumerable.Empty<ViewWeldOverlay>()).Any(w=>w.Id==p.WeldId&&w.ConnectionId==anchor.WeldId));
                 if(patch!=null&&patch.Points.Count>0)return new Point2(patch.Points.Average(p=>p.X),patch.Points.Average(p=>p.Y));
-                var group=(welds??Enumerable.Empty<ViewWeldOverlay>()).Where(x=>x.Id==anchor.WeldId||x.GroupId==anchor.WeldId).ToList();
+                var group=(welds??Enumerable.Empty<ViewWeldOverlay>()).Where(x=>x.Id==anchor.WeldId||x.GroupId==anchor.WeldId||x.ConnectionId==anchor.WeldId).ToList();
                 if(group.Count==0)return null;
+                if(anchor.WeldConnectionRuleId!=Guid.Empty)
+                {
+                    // Prefer one image in the current view; combining other views'
+                    // graphic offsets would move the arrow onto another presentation.
+                    foreach(var image in group)
+                    {
+                        var imageStrokes=ViewWelds.Build(curves,new[]{image},scale,out var missing,mark);
+                        if(missing>0||imageStrokes.Count==0)continue;
+                        var middle=imageStrokes[imageStrokes.Count/2];return new Point2((middle.X0+middle.X1)/2,(middle.Y0+middle.Y1)/2);
+                    }
+                    return null;
+                }
                 var strokes=ViewWelds.Build(curves,group,scale,out var unmatched,mark);
                 if(unmatched>0||strokes.Count==0)return null;
                 var mid=strokes[strokes.Count/2];
@@ -407,7 +426,7 @@ namespace KotNode.Core
         public static string FormatLeaderText(ViewLeader leader,AssemblyMark mark,IEnumerable<ViewWeldOverlay> welds)
         {
             if(!string.IsNullOrWhiteSpace(leader.CustomText))return leader.CustomText;
-            var target=ArrayAnchors.Current(mark,leader.Target);
+            var target=ArrayAnchors.Current(mark,WeldConnections.CurrentAnchor(mark,leader.Target));
             if(target==null)return "?";
             if(leader.Kind==ViewLeaderKind.Position)
             {
@@ -420,7 +439,7 @@ namespace KotNode.Core
             }
             if(leader.Kind==ViewLeaderKind.Weld)
             {
-                var w=(welds??Enumerable.Empty<ViewWeldOverlay>()).FirstOrDefault(x=>x.Id==leader.Target.WeldId||x.GroupId==leader.Target.WeldId);
+                var w=(welds??Enumerable.Empty<ViewWeldOverlay>()).FirstOrDefault(x=>x.Id==target.WeldId||x.GroupId==target.WeldId||x.ConnectionId==target.WeldId);
                 if(w==null)return "Шов";
                 if(w.EndSectionAnchor!=null)
                 {
@@ -469,7 +488,7 @@ namespace KotNode.Core
                     var state=lifecycle.Anchor(target);
                     if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                     var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);
-                    if(point==null){unmatched++;continue;}
+                    if(point==null){if(l.TargetConnectionRuleId==Guid.Empty)unmatched++;continue;}
                     if(tips.Any(p=>Dist(p,point)<1e-6))continue;
                     if(first!=null&&l.Kind!=ViewLeaderKind.Weld&&string.IsNullOrWhiteSpace(l.CustomText))
                     {
@@ -479,8 +498,9 @@ namespace KotNode.Core
                     }
                     if(first!=null&&l.Kind==ViewLeaderKind.Weld)
                     {
-                        var a=weldList.FirstOrDefault(w=>w.Id==first.WeldId||w.GroupId==first.WeldId);
-                        var b=weldList.FirstOrDefault(w=>w.Id==target.WeldId||w.GroupId==target.WeldId);
+                        var firstId=WeldConnections.CurrentAnchor(mark,first).WeldId;var targetId=WeldConnections.CurrentAnchor(mark,target).WeldId;
+                        var a=weldList.FirstOrDefault(w=>w.Id==firstId||w.GroupId==firstId||w.ConnectionId==firstId);
+                        var b=weldList.FirstOrDefault(w=>w.Id==targetId||w.GroupId==targetId||w.ConnectionId==targetId);
                         if(a==null||b==null||a.LegMm!=b.LegMm||a.Style!=b.Style||
                             (a.EndSectionAnchor!=null)!=(b.EndSectionAnchor!=null)||a.TeeAutomaticT1!=b.TeeAutomaticT1||a.TeeWidthMm!=b.TeeWidthMm||a.TeeProjectionMm!=b.TeeProjectionMm)
                         {unmatched++;continue;}

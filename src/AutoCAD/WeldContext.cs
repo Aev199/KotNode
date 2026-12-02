@@ -9,13 +9,22 @@ namespace KotNode.AutoCAD
 {
     internal static class WeldContext
     {
-        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;}
+        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;internal AnnotationRuleMember RuleMember;}
         internal sealed class Hit {internal AssemblyViews.Entry Displayed;internal Source Source;internal double Distance;}
         internal static List<Source> Sources(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry current=null)
         {
             var views=AssemblyViews.Find(db,tr,mark).Where(e=>!e.Data.ManualSnapshot&&e.Data.ParametricPrototype).ToList();
-            if(current!=null){views.RemoveAll(e=>e.Data.Id==current.Data.Id);views.Add(current);}
-            return views.SelectMany(e=>(e.Data.Welds??new List<ViewWeldOverlay>()).Select(w=>new Source{Owner=e,Weld=w})).ToList();
+            if(current!=null){views.RemoveAll(e=>e.Data.Id==current.Data.Id);views.Insert(0,current);}
+            return views.SelectMany(e=>All(mark,e.Data).Select(w=>new Source{Owner=e,Weld=w,
+                RuleMember=AnnotationRules.Members(e.Data.AnnotationRules).FirstOrDefault(m=>m.Id==w.Id)})).ToList();
+        }
+        internal static IEnumerable<ViewWeldOverlay> All(AssemblyMark mark,AssemblyViews.ViewData data)
+            =>(data.Welds??new List<ViewWeldOverlay>()).Concat(AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false).Welds);
+        internal static void Capture(Source source)
+        {
+            if(source.RuleMember==null)return;
+            source.RuleMember.Content.Weld=KotNode.Core.Json.Copy(source.Weld);
+            AnnotationRules.CaptureEdits(source.Owner.Data.AnnotationRules);
         }
         internal static bool RegisterExisting(Database db,Transaction tr,AssemblyMark mark)
         {
@@ -56,7 +65,7 @@ namespace KotNode.AutoCAD
         internal static List<WeldCutPatch> Patches(AssemblyMark mark,AssemblyViews.ViewData data,IList<ParametricProjection.Curve2> raw,IEnumerable<ViewWeldOverlay> all)
         {
             var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all):new List<WeldCutPatch>();
-            patches.AddRange(WeldSections.BuildLocal(raw,(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark));
+            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark));
             return patches;
         }
         internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)
@@ -71,7 +80,7 @@ namespace KotNode.AutoCAD
                     var source=sources.FirstOrDefault(s=>s.Owner.Data.Id==view.Data.Id&&s.Weld.Id==id)??sources.FirstOrDefault(s=>s.Weld.Id==id);
                     if(source!=null)best=new Hit{Displayed=view,Source=source,Distance=d};
                 };
-                foreach(var w in (view.Data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)))
+                foreach(var w in All(mark,view.Data).Select(w=>WeldCatalog.Effective(mark,w)))
                     foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _,mark))
                         consider(w.Id,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=s.X0,Y0=s.Y0,X1=s.X1,Y1=s.Y1},local.X,local.Y,out _,out _,out _));
                 foreach(var patch in WeldSections.Display(Patches(mark,view.Data,raw,all),all,view.Data.AnnotationScale,mark.WeldSectionMinimumPaperMm??0))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));

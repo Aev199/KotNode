@@ -21,16 +21,17 @@ namespace KotNode.Core
         public int Row { get; set; }
         public List<ArrayCell> Cells { get; set; }=new List<ArrayCell>();
     }
-    // One typed payload; a weld connection will have its own model in stage 3.
+    // One typed payload. Weld images reference a separate logical connection rule.
     public sealed class AnnotationTemplate
     {
+        public ViewWeldOverlay Weld { get; set; }
         public ViewDimension Dimension { get; set; }
         public ViewLeader Leader { get; set; }
         public ViewAxisMark Axis { get; set; }
         public ViewBreak Break { get; set; }
         public ViewSectionCallout Callout { get; set; }
         public ViewLineOverride Line { get; set; }
-        public object Value()=> (object)Dimension??(object)Leader??(object)Axis??(object)Break??(object)Callout??Line;
+        public object Value()=> (object)Dimension??(object)Leader??(object)Axis??(object)Break??(object)Callout??(object)Line??Weld;
         public IEnumerable<ViewAnchor> Anchors()
         {
             if(Dimension!=null){yield return Dimension.AnchorA;if(Dimension.AnchorB!=null)yield return Dimension.AnchorB;if(Dimension.Vertex!=null)yield return Dimension.Vertex;}
@@ -38,10 +39,11 @@ namespace KotNode.Core
             if(Axis!=null)yield return Axis.Center;
             if(Break!=null){yield return Break.A;yield return Break.B;}
             if(Callout!=null){yield return Callout.Start;yield return Callout.End;}
+            if(Weld!=null)foreach(var a in new[]{Weld.SectionAnchor,Weld.SecondSectionAnchor,Weld.EndSectionAnchor,Weld.StartBoundary?.Edge,Weld.EndBoundary?.Edge}.Where(a=>a!=null))yield return a;
         }
         public void Validate()
         {
-            Guard.Require(new object[]{Dimension,Leader,Axis,Break,Callout,Line}.Count(x=>x!=null)==1,"У правила должен быть ровно один шаблон оформления.");
+            Guard.Require(new object[]{Dimension,Leader,Axis,Break,Callout,Line,Weld}.Count(x=>x!=null)==1,"У правила должен быть ровно один шаблон оформления.");
             if(Dimension!=null){ViewAnnotations.ValidateDimension(Dimension);Guard.Require(Dimension.Chain==null,"Цепочка уже относится к массиву и не может быть повторяемым шаблоном.");}
             if(Leader!=null){ViewAnnotations.ValidateLeader(Leader);Guard.Require(Leader.Kind!=ViewLeaderKind.Weld&&Leader.TargetArrayId==Guid.Empty,"Повторяемое обозначение шва требует правила соединения; гребёнка массива уже имеет область действия.");}
             foreach(var a in Anchors())ViewAnnotations.ValidateAnchor(a);
@@ -49,11 +51,12 @@ namespace KotNode.Core
             if(Break!=null)Guard.Require(Break.Id!=Guid.Empty&&Guard.Positive(Break.AmplitudeRatio)&&Break.AmplitudeRatio<=.5&&Math.Abs(Break.Side)==1,"Повреждён шаблон обрыва.");
             if(Callout!=null)Guard.Require(Callout.Id!=Guid.Empty&&Math.Abs(Callout.DirectionSign)==1,"Повреждён шаблон разреза.");
             if(Line!=null)ViewLineOverrides.Validate(Line);
+            if(Weld!=null)ViewWelds.Validate(Weld);
         }
         internal void SetId(Guid id)
         {
             if(Dimension!=null)Dimension.Id=id;if(Leader!=null)Leader.Id=id;if(Axis!=null)Axis.Id=id;
-            if(Break!=null)Break.Id=id;if(Callout!=null)Callout.Id=id;if(Line!=null)Line.BatchId=id;
+            if(Break!=null)Break.Id=id;if(Callout!=null)Callout.Id=id;if(Line!=null)Line.BatchId=id;if(Weld!=null){Weld.Id=id;Weld.BatchId=id;Weld.GroupId=Guid.Empty;}
         }
     }
     public sealed class AnnotationMemberEdits
@@ -76,6 +79,7 @@ namespace KotNode.Core
         public Guid Id { get; set; }=Guid.NewGuid();
         public Guid OwnerViewId { get; set; }
         public Guid SourceInstanceId { get; set; }
+        public Guid ConnectionRuleId { get; set; }
         public AnnotationScope Scope { get; set; }=new AnnotationScope();
         public AnnotationTemplate Template { get; set; }
         public Dictionary<string,AnnotationRuleMember> Members { get; set; }=new Dictionary<string,AnnotationRuleMember>();
@@ -83,6 +87,7 @@ namespace KotNode.Core
     public sealed class AnnotationRuleExpansion
     {
         public List<AnnotationTemplate> Contents { get; }=new List<AnnotationTemplate>();
+        public List<ViewWeldOverlay> Welds { get; }=new List<ViewWeldOverlay>();
         public List<ViewDimension> Dimensions { get; }=new List<ViewDimension>();
         public List<ViewLeader> Leaders { get; }=new List<ViewLeader>();
         public List<ViewAxisMark> Axes { get; }=new List<ViewAxisMark>();
@@ -92,7 +97,7 @@ namespace KotNode.Core
         public int LostRules { get; internal set; }
         internal void Add(AnnotationTemplate t)
         {
-            Contents.Add(t);
+            Contents.Add(t);if(t.Weld!=null)Welds.Add(t.Weld);
             if(t.Dimension!=null)Dimensions.Add(t.Dimension);if(t.Leader!=null)Leaders.Add(t.Leader);
             if(t.Axis!=null)Axes.Add(t.Axis);if(t.Break!=null)Breaks.Add(t.Break);
             if(t.Callout!=null)Callouts.Add(t.Callout);if(t.Line!=null)Lines.Add(t.Line);
@@ -101,7 +106,7 @@ namespace KotNode.Core
     public static class AnnotationRules
     {
         static IEnumerable<PropertyInfo> Editable(AnnotationTemplate t)
-            =>t.Value().GetType().GetProperties().Where(p=>p.CanWrite&&p.Name!="Id"&&p.Name!="BatchId"&&p.Name!="Chain"&&p.Name!="TargetArrayId");
+            =>t.Value().GetType().GetProperties().Where(p=>p.CanWrite&&p.Name!="Id"&&p.Name!="BatchId"&&p.Name!="Chain"&&p.Name!="TargetArrayId"&&(t.Weld==null||!new[]{"DefinitionId","ConnectionId","ConnectionRuleId","ConnectionSlotKey","GroupId","LegMm","Style"}.Contains(p.Name)));
         static bool Same(object a,object b,Type type)
         {
             if(a==null||b==null)return a==b;
@@ -116,15 +121,11 @@ namespace KotNode.Core
             Guard.Require(rules.Count<=1000&&rules.Sum(r=>r?.Members?.Count??0)<=40000,"Слишком много правил или сохранённых мест оформления.");
             foreach(var r in rules)
             {
-                Guard.Require(r!=null&&r.Schema==1&&r.Id!=Guid.Empty&&ids.Add(r.Id)&&r.OwnerViewId==viewId&&viewId!=Guid.Empty&&r.SourceInstanceId!=Guid.Empty&&r.Scope!=null&&r.Template!=null,"Повреждено правило оформления или его версия/владелец.");
+                Guard.Require(r!=null&&(r.Schema==1||r.Schema==2)&&r.Id!=Guid.Empty&&ids.Add(r.Id)&&r.OwnerViewId==viewId&&viewId!=Guid.Empty&&r.SourceInstanceId!=Guid.Empty&&r.Scope!=null&&r.Template!=null,"Повреждено правило оформления или его версия/владелец.");
                 r.Template.Validate();var scope=r.Scope;
-                Guard.Require(r.Template.Anchors().Any(a=>Uses(a,r.SourceInstanceId))||r.Template.Line?.InstanceId==r.SourceInstanceId,"Шаблон не содержит привязки к исходному экземпляру.");
-                Guard.Require(Enum.IsDefined(typeof(AnnotationScopeKind),scope.Kind)&&
-                    (scope.Kind==AnnotationScopeKind.Instance?scope.InstanceId!=Guid.Empty:scope.ArrayRuleId!=Guid.Empty),"Не задана область действия оформления.");
-                Guard.Require(Enum.IsDefined(typeof(ArrayAnchorRole),scope.ColumnRole)&&Enum.IsDefined(typeof(ArrayAnchorRole),scope.RowRole)&&scope.Column>=0&&scope.Column<200&&scope.Row>=0&&scope.Row<200,"Повреждена роль оформления.");
-                var cells=scope.Cells??new List<ArrayCell>();
-                Guard.Require(cells.Count<=200&&cells.All(c=>c!=null&&c.Column>=0&&c.Column<200&&c.Row>=0&&c.Row<200)&&cells.Select(c=>c.Column+":"+c.Row).Distinct().Count()==cells.Count&&
-                    (scope.Kind!=AnnotationScopeKind.SelectedCells||cells.Count>0),"Неверные выбранные ячейки оформления.");
+                Guard.Require(r.Template.Weld==null?r.Schema==1&&r.ConnectionRuleId==Guid.Empty:r.Schema==2&&r.ConnectionRuleId!=Guid.Empty,"Изображение соединения требует правила версии 2 и ссылки на соединение.");
+                Guard.Require(r.Template.Anchors().Any(a=>Uses(a,r.SourceInstanceId))||r.Template.Line?.InstanceId==r.SourceInstanceId||r.Template.Weld?.InstanceId==r.SourceInstanceId,"Шаблон не содержит привязки к исходному экземпляру.");
+                ValidateScope(scope);
                 foreach(var pair in r.Members??new Dictionary<string,AnnotationRuleMember>())
                 {
                     var m=pair.Value;
@@ -136,10 +137,22 @@ namespace KotNode.Core
                 }
             }
         }
+        public static void ValidateScope(AnnotationScope scope)
+        {
+            Guard.Require(scope!=null,"Не задана область действия оформления.");
+                Guard.Require(Enum.IsDefined(typeof(AnnotationScopeKind),scope.Kind)&&
+                    (scope.Kind==AnnotationScopeKind.Instance?scope.InstanceId!=Guid.Empty:scope.ArrayRuleId!=Guid.Empty),"Не задана область действия оформления.");
+                Guard.Require(Enum.IsDefined(typeof(ArrayAnchorRole),scope.ColumnRole)&&Enum.IsDefined(typeof(ArrayAnchorRole),scope.RowRole)&&scope.Column>=0&&scope.Column<200&&scope.Row>=0&&scope.Row<200,"Повреждена роль оформления.");
+                var cells=scope.Cells??new List<ArrayCell>();
+                Guard.Require(cells.Count<=200&&cells.All(c=>c!=null&&c.Column>=0&&c.Column<200&&c.Row>=0&&c.Row<200)&&cells.Select(c=>c.Column+":"+c.Row).Distinct().Count()==cells.Count&&
+                    (scope.Kind!=AnnotationScopeKind.SelectedCells||cells.Count>0),"Неверные выбранные ячейки оформления.");
+        }
         public static Guid MemberId(Guid view,Guid rule,string slot)
         {
             using(var hash=SHA256.Create())return new Guid(hash.ComputeHash(Encoding.UTF8.GetBytes(view.ToString("N")+rule.ToString("N")+":"+slot)).Take(16).ToArray());
         }
+        static IEnumerable<Guid> ReferenceInstances(ViewAnchor a)
+        {if(a==null)yield break;yield return a.InstanceId;foreach(var id in ReferenceInstances(a.Secondary))yield return id;}
         static bool Uses(ViewAnchor a,Guid id)=>a!=null&&(a.InstanceId==id||Uses(a.Secondary,id));
         static void Remap(ViewAnchor a,Guid from,Guid to)
         {
@@ -176,6 +189,26 @@ namespace KotNode.Core
             Guard.Require(rules.Sum(r=>Targets(mark,r).Count(t=>r.Members==null||!r.Members.ContainsKey(t.Key)))+rules.Sum(r=>r.Members?.Count??0)<=40000,"Превышено количество сохранённых мест оформления.");
             foreach(var rule in rules)
             {
+                if(rule.Template.Weld!=null)
+                {
+                    var connectionRule=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==rule.ConnectionRuleId);
+                    if(connectionRule==null){result.LostRules++;continue;}
+                    Guard.Require(rule.SourceInstanceId==connectionRule.SourcePrimaryId,"Исходная деталь изображения не совпадает с соединением.");
+                    Guard.Require(new[]{rule.Template.Weld.InstanceId}.Concat(rule.Template.Anchors().SelectMany(ReferenceInstances)).All(id=>id==connectionRule.SourcePrimaryId||id==connectionRule.SourceSecondaryId),"Кромки изображения должны принадлежать двум участникам соединения.");
+                    foreach(var connection in WeldConnections.Resolve(mark,connectionRule))
+                    {
+                        if(connection.State!=AnnotationReferenceState.Active){if(connection.State==AnnotationReferenceState.Lost)result.LostRules++;continue;}
+                        var member=rule.Members!=null&&rule.Members.TryGetValue(connection.SlotKey,out var existing)?existing:null;
+                        if(member?.Suppressed==true)continue;
+                        var content=Json.Copy(rule.Template);content.SetId(MemberId(viewId,rule.Id,connection.SlotKey));
+                        MapConnection(content.Weld,connectionRule,connection);
+                        ApplyEdits(content,member);
+                        content.Validate();
+                        if(remember)pending.Add(Tuple.Create(rule,connection.SlotKey,member,content));
+                        result.Add(content);
+                    }
+                    continue;
+                }
                 if(rule.Scope.Kind!=AnnotationScopeKind.Instance&&!mark.PlacementRules.Any(r=>r.Id==rule.Scope.ArrayRuleId&&PlacementArrays.IsArray(r.Kind)))
                 {result.LostRules++;continue;}
                 foreach(var target in Targets(mark,rule))
@@ -189,16 +222,13 @@ namespace KotNode.Core
                     var content=Json.Copy(rule.Template);content.SetId(MemberId(viewId,rule.Id,target.Key));
                     foreach(var anchor in content.Anchors())Remap(anchor,rule.SourceInstanceId,target.Value);
                     if(content.Line!=null&&content.Line.InstanceId==rule.SourceInstanceId)content.Line.InstanceId=target.Value;
-                    if(member?.Edits?.Values!=null)
-                    {
-                        var values=Json.Copy(member.Edits.Values).Value();
-                        foreach(var p in Editable(content).Where(p=>member.Edits.Fields.Contains(p.Name)))p.SetValue(content.Value(),p.GetValue(values));
-                    }
+                    ApplyEdits(content,member);
                     content.Validate();
                     if(remember)pending.Add(Tuple.Create(rule,target.Key,member,content));
                     result.Add(content);
                 }
             }
+            Guard.Require(rules.Sum(r=>r.Members?.Count??0)+pending.Count(p=>p.Item3==null)<=40000,"Превышено количество сохранённых мест оформления.");
             // Validate every expanded payload before changing any saved member.
             foreach(var item in pending)
             {
@@ -208,6 +238,19 @@ namespace KotNode.Core
                 member.Content=item.Item4;member.Baseline=Json.Copy(item.Item4);
             }
             return result;
+        }
+        static void ApplyEdits(AnnotationTemplate content,AnnotationRuleMember member)
+        {
+            if(member?.Edits?.Values==null)return;
+            var values=Json.Copy(member.Edits.Values).Value();
+            foreach(var p in Editable(content).Where(p=>member.Edits.Fields.Contains(p.Name)))p.SetValue(content.Value(),p.GetValue(values));
+        }
+        static void MapConnection(ViewWeldOverlay weld,WeldConnectionRule rule,WeldConnection connection)
+        {
+            Func<Guid,Guid> map=id=>id==rule.SourcePrimaryId?connection.PrimaryId:id==rule.SourceSecondaryId?connection.SecondaryId:id;
+            Action<ViewAnchor> remap=null;remap=a=>{if(a==null)return;var id=map(a.InstanceId);if(id!=a.InstanceId||a.InstanceId==rule.SourcePrimaryId||a.InstanceId==rule.SourceSecondaryId){a.InstanceId=id;a.ArrayRuleId=Guid.Empty;}remap(a.Secondary);};
+            weld.InstanceId=map(weld.InstanceId);foreach(var a in new[]{weld.SectionAnchor,weld.SecondSectionAnchor,weld.EndSectionAnchor,weld.StartBoundary?.Edge,weld.EndBoundary?.Edge})remap(a);
+            weld.DefinitionId=rule.DefinitionId;weld.ConnectionId=connection.Id;weld.ConnectionRuleId=rule.Id;weld.ConnectionSlotKey=connection.SlotKey;
         }
         public static IEnumerable<AnnotationRuleMember> Members(IEnumerable<AnnotationRule> rules)
             =>(rules??Enumerable.Empty<AnnotationRule>()).SelectMany(r=>(r.Members??new Dictionary<string,AnnotationRuleMember>()).Values);
