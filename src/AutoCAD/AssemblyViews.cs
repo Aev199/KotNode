@@ -510,8 +510,11 @@ namespace KotNode.AutoCAD
             if(!entry.Reference.IsWriteEnabled)entry.Reference.UpgradeOpen();
             entry.Reference.RecordGraphicsModified(true);
             entry.Data.GeneratedStamp=ViewShell.Stamp(tr,geometry);
-            entry.Data.SourceHash=Signature(mark);entry.Data.GeneratorRevision=Revision;entry.Data.ManualSnapshot=false;
+            entry.Data.GeneratorRevision=Revision;entry.Data.ManualSnapshot=false;
             if(entry.Data.ParametricPrototype)ViewAnnotationDrawing.Sync(db,tr,mark,entry,rawCurves,captureAnnotationOffsets);
+            // Capturing a native arrow override can promote the model schema.
+            // Stamp the resulting model, not its pre-capture version.
+            entry.Data.SourceHash=Signature(mark);
             Save(entry.Reference,tr,entry.Data);
         }
         internal static void Migrate(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,Point3d backupAt)
