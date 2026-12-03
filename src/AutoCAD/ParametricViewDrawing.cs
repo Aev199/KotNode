@@ -96,7 +96,7 @@ namespace KotNode.AutoCAD
                     traced=true;
                     Diagnostics.Step("3D-шов "+data.Name+"; "+part.Kind+"; "+rule.ModelPath.FaceKey+
                         "; участков="+path.Count+"; контуров стержня="+path.Count(s=>s.BarOutlineA!=null)+
-                        "; проекций="+projected.Count+"; dot="+(path.Count==0?0:Math.Abs(path[0].PlateNormal.Dot(frame.AxisX.Cross(frame.AxisY)))));
+                        "; проекций="+projected.Count+"; dot="+(path.Count==0?0:Math.Abs((new Vector3d(path[0].PlateNormal.X,path[0].PlateNormal.Y,path[0].PlateNormal.Z)).DotProduct((new Vector3d(frame.AxisX.X,frame.AxisX.Y,frame.AxisX.Z)).CrossProduct(new Vector3d(frame.AxisY.X,frame.AxisY.Y,frame.AxisY.Z))))));
                 }
                 foreach(var c in projected)yield return c;
             }
