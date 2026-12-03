@@ -97,11 +97,15 @@ namespace KotNode.AutoCAD
                         .SelectMany(r=>WeldConnections.Resolve(mark,r)).FirstOrDefault(c=>ModelWeldDrawing.Contains(doc.Database,tr,c,pick.ObjectId));
                     if(pair==null)throw new InvalidOperationException("Выберите деталь или линию шва активного узла.");
                     var root=mark.WeldConnectionRules.Single(r=>r.Id==pair.RuleId);
-                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude/Trim]: ");
-                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");edit.Keywords.Add("Trim");
+                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude/Trim/Delete]: ");
+                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");edit.Keywords.Add("Trim");edit.Keywords.Add("Delete");
                     var action=ed.GetKeywords(edit);
                     if(action.Status!=PromptStatus.OK)return;
                     if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(root.PrimaryScope.Kind==AnnotationScopeKind.Role?"instance:"+pair.PrimaryId.ToString("N"):pair.SlotKey);}
+                    else if(action.StringResult=="Delete")
+                    {
+                        if(!RemoveModelWeld(ed,mark,views,pair,true))return;
+                    }
                     else if(action.StringResult=="Trim")
                     {
                         root.ModelPath.TrimObstacles=root.ModelPath.TrimObstacles==false?(bool?)null:false;
@@ -175,6 +179,51 @@ namespace KotNode.AutoCAD
                 tr.Commit();
             }
             Finish(doc);
+        }
+
+        // Remove a physical connection, not just its drawing presentation.
+        // A single array cell is suppressed persistently; deleting a rule
+        // removes all its current and dormant presentations and leaders.
+        static bool RemoveModelWeld(Editor ed,AssemblyMark mark,List<AssemblyViews.Entry> views,WeldConnection pair,bool wholeRule)
+        {
+            var rule=mark.WeldConnectionRules.Single(r=>r.Id==pair.RuleId);
+            var confirm=new PromptKeywordOptions(wholeRule?
+                "\nУдалить всё правило 3D-сварки, включая все элементы массива и изображения? [Yes/No] <No>: ":
+                "\nУдалить выбранный 3D-шов на всех видах и разрезах? [Yes/No] <No>: "){AllowNone=true};
+            confirm.Keywords.Add("Yes");confirm.Keywords.Add("No");confirm.Keywords.Default="No";
+            var answer=ed.GetKeywords(confirm);
+            if(answer.Status!=PromptStatus.OK||answer.StringResult!="Yes")return false;
+            bool removeRule=wholeRule||rule.PrimaryScope.Kind==AnnotationScopeKind.Instance;
+            var ids=new HashSet<Guid>{pair.Id};
+            foreach(var view in views)
+            {
+                foreach(var r in view.Data.AnnotationRules??new List<AnnotationRule>())
+                    if(r.ConnectionRuleId==rule.Id)
+                        foreach(var member in r.Members??new Dictionary<string,AnnotationRuleMember>())
+                            if(removeRule||member.Key==pair.SlotKey)ids.Add(member.Value.Id);
+            }
+            if(removeRule)mark.WeldConnectionRules.Remove(rule);
+            else
+            {
+                if(rule.SuppressedSlots==null)rule.SuppressedSlots=new List<string>();
+                var key=rule.PrimaryScope.Kind==AnnotationScopeKind.Role?"instance:"+pair.PrimaryId.ToString("N"):pair.SlotKey;
+                if(!rule.SuppressedSlots.Contains(key))rule.SuppressedSlots.Add(key);
+            }
+            foreach(var view in views)
+            {
+                if(removeRule)view.Data.AnnotationRules?.RemoveAll(r=>r.ConnectionRuleId==rule.Id);
+                view.Data.Welds?.RemoveAll(w=>w.ConnectionRuleId==rule.Id&&(removeRule||w.ConnectionSlotKey==pair.SlotKey));
+                Func<ViewAnchor,bool> removed=a=>a!=null&&(ids.Contains(a.WeldId)||(a.WeldConnectionRuleId==rule.Id&&(removeRule||a.WeldConnectionSlot==pair.SlotKey)));
+                foreach(var leader in view.Data.Leaders??new List<ViewLeader>())
+                {
+                    if(leader.TargetConnectionRuleId!=Guid.Empty)continue;
+                    leader.ExtraTargets?.RemoveAll(a=>removed(a));
+                    if(removed(leader.Target)&&(leader.ExtraTargets?.Count??0)>0)
+                    {leader.Target=leader.ExtraTargets[0];leader.ExtraTargets.RemoveAt(0);}
+                }
+                view.Data.Leaders?.RemoveAll(l=>l.TargetConnectionRuleId!=Guid.Empty?removeRule&&l.TargetConnectionRuleId==rule.Id:removed(l.Target));
+            }
+            return true;
         }
 
         static bool ConfirmPairs(Editor ed,AssemblyMark mark,WeldConnectionRule rule)

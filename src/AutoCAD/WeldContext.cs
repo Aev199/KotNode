@@ -89,9 +89,9 @@ namespace KotNode.AutoCAD
             var lifecycle=new AnnotationLifecycle(mark,all,omitted);
             var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
             var local=All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            if(data.IsSection)
             {
                 var frame=AssemblyViews.ResolveFrame(mark,data);
+                var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
                 foreach(var group in local.Where(w=>w.ConnectionRuleId!=Guid.Empty&&w.SourceKey==ModelWelds.Source(w.ConnectionRuleId)&&w.ShowInSections!=false)
                     .GroupBy(w=>w.ConnectionRuleId))
                 {
@@ -99,7 +99,12 @@ namespace KotNode.AutoCAD
                     var pairs=WeldConnections.Resolve(mark,rule).Where(c=>c.Path!=null&&!omitted.Contains(c.PrimaryId)&&!omitted.Contains(c.SecondaryId)).ToDictionary(c=>c.Id);
                     foreach(var weld in group)
                         if(pairs.TryGetValue(weld.ConnectionId,out var pair))
-                            patches.AddRange(WeldSections.ModelSection(pair.Path,frame,weld));
+                        {
+                            var cut=data.IsSection?WeldSections.ModelSection(pair.Path,frame,weld).ToList():new List<WeldCutPatch>();
+                            patches.AddRange(cut);
+                            if(cut.Count==0&&(!data.IsSection||data.FullCut))
+                                patches.AddRange(WeldSections.ModelEndView(pair.Path,frame,weld,visibility,data.IsSection));
+                        }
                 }
             }
             patches.AddRange(WeldSections.BuildLocal(raw,local,out _,mark,omitted));

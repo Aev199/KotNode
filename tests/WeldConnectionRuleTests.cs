@@ -86,6 +86,7 @@ static class WeldConnectionRuleTests
         Check(WeldConnections.Resolve(mark,rule).Single(c=>c.SlotKey=="1:2").SecondaryId==partnerCells[4],
             "negative neighbour offset follows preceding cell");
         rule.SecondaryColumnOffset=null;
+        ArrayExclusions.Set(mark,partnerCells[5],true);
         var missing=Json.Copy(mark);missing.PlacementRules.RemoveAt(1);
         Check(WeldConnections.Resolve(missing,missing.WeldConnectionRules.Single()).All(c=>c.State==AnnotationReferenceState.Lost),"deleted partner array remains a lost dependency even while some primary slots are dormant");
         rule.PartnerKind=WeldPartnerKind.FixedInstance;rule.SourceSecondaryId=support.Id;rule.FixedSecondaryId=support.Id;rule.PrimaryScope.Kind=AnnotationScopeKind.Role;rule.PrimaryScope.ColumnRole=ArrayAnchorRole.Last;rule.PrimaryScope.RowRole=ArrayAnchorRole.Last;

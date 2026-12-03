@@ -242,5 +242,11 @@ static class ModelWeldTests
         var patches=WeldSections.ModelSection(sides,cut,new ViewWeldOverlay{LegMm=6}).ToList();
         Check(patches.Count==2&&patches.All(p=>p.Points.Count==3),"section crosses both rib toes as independent triangles");
         Check(sides.Count==2&&sides[0].FaceKey!=sides[1].FaceKey,"opposite sides of a rib are independently selectable");
+        var endPatches=WeldSections.ModelEndView(sides,cut,new ViewWeldOverlay{LegMm=6}).ToList();
+        Check(endPatches.Count==2&&endPatches.All(p=>p.Points.Count==3),"end-on ordinary view shows both triangular profiles");
+        Check(!WeldSections.ModelEndView(sides,cut,new ViewWeldOverlay{LegMm=6},
+            (a,b)=>new List<Tuple<double,double,bool>>{Tuple.Create(0.0,1.0,true)}).Any(),"occluded end-on weld profile is not drawn solid");
+        var longView=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
+        Check(!WeldSections.ModelEndView(sides,longView,new ViewWeldOverlay{LegMm=6}).Any(),"longitudinal view does not add end triangles");
     }
 }

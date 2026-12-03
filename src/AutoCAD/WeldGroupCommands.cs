@@ -27,6 +27,27 @@ namespace KotNode.AutoCAD
                 {
                     var mark=Load(doc,tr,out var refs);
                     var views=AssemblyViews.Find(doc.Database,tr,mark);
+                    if(!join)
+                    {
+                        var mode=new PromptKeywordOptions("\nУдаление шва [View/Model] <View>: "){AllowNone=true};
+                        mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
+                        var selected=doc.Editor.GetKeywords(mode);
+                        if(selected.Status!=PromptStatus.OK&&selected.Status!=PromptStatus.None)return;
+                        if(selected.StringResult=="Model")
+                        {
+                            var selection=doc.Editor.GetEntity("\nВыберите 3D-шов: ");
+                            if(selection.Status!=PromptStatus.OK)return;
+                            var pair=mark.WeldConnectionRules.Where(r=>r.ModelPath!=null).SelectMany(r=>WeldConnections.Resolve(mark,r))
+                                .FirstOrDefault(c=>ModelWeldDrawing.Contains(doc.Database,tr,c,selection.ObjectId));
+                            if(pair==null)throw new InvalidOperationException("Выберите 3D-шов активного узла.");
+                            foreach(var view in views)ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,view);
+                            if(!RemoveModelWeld(doc.Editor,mark,views,pair,wholeGroup))return;
+                            foreach(var view in views)AssemblyViews.Save(view.Reference,tr,view.Data);
+                            AssemblyViews.Update(doc.Database,tr,mark,refs);
+                            AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
+                            Finish(doc);doc.Editor.WriteMessage("\n3D-шов удалён на всех представлениях.");return;
+                        }
+                    }
                     var all=views.SelectMany(v=>WeldContext.All(mark,v.Data)).ToList();
                     var picked=new HashSet<Guid>();
                     do

@@ -266,6 +266,44 @@ namespace KotNode.Core
             return hits;
         }
 
+        // A longitudinal seam viewed along its axis has no projected root
+        // line. Show its visible end profile, not a zero-length weld symbol.
+        public static IEnumerable<WeldCutPatch> ModelEndView(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld,
+            Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null,bool section=false)
+        {
+            if(weld.ModelHiddenOverride==true||(weld.IsHidden&&weld.ModelHiddenOverride!=false))yield break;
+            var normal=frame.AxisX.Cross(frame.AxisY);
+            var candidates=new List<Tuple<double,WeldCutPatch>>();
+            foreach(var s in path)
+            {
+                var d=new Vector3(s.B.X-s.A.X,s.B.Y-s.A.Y,s.B.Z-s.A.Z);
+                double length=Math.Sqrt(d.Dot(d));if(length<1e-7)continue;
+                if(Math.Abs(d.Dot(frame.AxisX))>1e-7*length||Math.Abs(d.Dot(frame.AxisY))>1e-7*length)continue;
+                double Depth(Vector3 p)=>new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z).Dot(normal);
+                var end=Depth(s.A)>Depth(s.B)?s.A:s.B;
+                if(section&&Depth(end)>1e-7)continue;
+                Vector3 Toe(Vector3 u)=>new Vector3(end.X+weld.LegMm*u.X,end.Y+weld.LegMm*u.Y,end.Z+weld.LegMm*u.Z);
+                var a=Toe(s.AlongPlate);var b=Toe(s.AlongPart);
+                var center=new Vector3((end.X+a.X+b.X)/3,(end.Y+a.Y+b.Y)/3,(end.Z+a.Z+b.Z)/3);
+                var probe=new Vector3(center.X+.01*frame.AxisX.X,center.Y+.01*frame.AxisX.Y,center.Z+.01*frame.AxisX.Z);
+                if(weld.ModelHiddenOverride!=false&&visibility!=null&&!visibility(center,probe).Any(r=>!r.Item3))continue;
+                Point2 InView(Vector3 p)
+                {
+                    var v=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);
+                    return new Point2(v.Dot(frame.AxisX),v.Dot(frame.AxisY));
+                }
+                var root=InView(end);var u2=InView(a);var v2=InView(b);
+                if(Math.Abs((u2.X-root.X)*(v2.Y-root.Y)-(u2.Y-root.Y)*(v2.X-root.X))<1e-8)continue;
+                candidates.Add(Tuple.Create(Depth(end),new WeldCutPatch{WeldId=weld.Id,Root=root,Points=new List<Point2>{root,u2,v2}}));
+            }
+            var seen=new HashSet<string>();
+            foreach(var c in candidates.OrderByDescending(x=>x.Item1))
+            {
+                var key=string.Join(";",c.Item2.Points.Select(p=>Math.Round(p.X,5).ToString("R",System.Globalization.CultureInfo.InvariantCulture)+":"+Math.Round(p.Y,5).ToString("R",System.Globalization.CultureInfo.InvariantCulture)).OrderBy(x=>x));
+                if(seen.Add(key))yield return c.Item2;
+            }
+        }
+
         public static IEnumerable<WeldCutPatch> ModelSection(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld)
         {
             var normal=frame.AxisX.Cross(frame.AxisY);
