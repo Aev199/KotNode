@@ -14,6 +14,31 @@ static class ModelWeldTests
         var plate=mark.AddPart(new PartDefinition{Name="Плита",Kind=PartKind.RectangularPlate,
             Plate=new RectangularPlateShape{Length=4000,Width=4000,Thickness=12}},new RigidPlacement{
             Origin=new Vector3(-2000,-2000,0)});
+        var physical=new ModelWeldSegment{A=new Vector3(-50,0,-1),B=new Vector3(50,0,-1),
+            PlateNormal=new Vector3(0,0,-1),AlongPart=new Vector3(0,0,-1),AlongPlate=new Vector3(0,1,0)};
+        var path=new List<ModelWeldSegment>{physical};
+        var ruleId=Guid.NewGuid();
+        var topView=new RigidPlacement();
+        var bottomView=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,-1,0)};
+        var hidden=ModelWelds.Project(path,topView,false,plate.Id,ruleId,ModelWelds.CreateVisibility(mark,topView,false)).ToList();
+        var visible=ModelWelds.Project(path,bottomView,false,plate.Id,ruleId,ModelWelds.CreateVisibility(mark,bottomView,false)).ToList();
+        Check(hidden.Count>0&&hidden.All(c=>c.Hidden)&&visible.Count>0&&visible.All(c=>!c.Hidden),"plate hides underside weld only from above");
+        foreach(var axis in new[]{new Vector3(1,0,0),new Vector3(-1,0,0)})
+        {
+            var sideView=new RigidPlacement{AxisX=axis,AxisY=new Vector3(0,0,1)};
+            var curves=ModelWelds.Project(path,sideView,false,plate.Id,ruleId).ToList();
+            foreach(var style in new[]{ViewWeldStyle.Factory,ViewWeldStyle.Site})
+            {
+                var image=new ViewWeldOverlay{InstanceId=plate.Id,SourceKey=ModelWelds.Source(ruleId),Style=style,Side=ViewWeldSide.Both};
+                var strokes=ViewWelds.Build(curves,new[]{image},20,out var unmatched);
+                Check(unmatched==0&&strokes.Count>0&&strokes.All(s=>s.Y0<=-1+1e-7&&s.Y1<=-1+1e-7),"underside glyph stays below plate in either view direction");
+                image.ModelAutoSide=false;
+                var manual=ViewWelds.Build(curves,new[]{image},20,out _);
+                Check(manual.Any(s=>s.Y0>-1||s.Y1>-1),"manual both-side override remains available");
+            }
+        }
+        var stripes=ModelWelds.DisplayStripes(physical,6).ToList();
+        Check(stripes.Count==3&&stripes.All(s=>s.Item1.Z<physical.A.Z&&s.Item2.Z<physical.B.Z),"spatial stripes lie outside the plate, not on buried root");
         var bar=mark.AddPart(new PartDefinition{Name="Анкер",Kind=PartKind.Rebar,
             Rebar=new RebarShape{Diameter=20,Points=new List<Vector3>{new Vector3(0,0,-80),new Vector3(0,0,80)}}},new RigidPlacement());
         var array=new PlacementRule{Kind=PlacementRuleKind.RectangularArray,TargetInstanceId=bar.Id,

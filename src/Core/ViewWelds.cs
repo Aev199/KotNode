@@ -40,6 +40,9 @@ namespace KotNode.Core
         public double? MinimumSectionSizePaperMm { get; set; }
         // Visibility belongs to a presentation, not to its shared factory/site definition.
         public bool IsHidden { get; set; }
+        // Null preserves automatic behavior for existing model weld presentations.
+        public bool? ModelAutoSide { get; set; }
+        public bool? ModelHiddenOverride { get; set; }
         public bool? ShowInSections { get; set; }
     }
     public sealed class WeldStroke
@@ -133,7 +136,7 @@ namespace KotNode.Core
                 Validate(w);return w;
             }).ToList();
         }
-        static void SampleAt(CurveChain chain,double dist,out double px,out double py,out double tx,out double ty)
+        static void SampleAt(CurveChain chain,double dist,out double px,out double py,out double tx,out double ty,out ParametricProjection.Curve2 sampled)
         {
             double accum=0;
             var last=chain.Segments[chain.Segments.Count-1];
@@ -145,7 +148,7 @@ namespace KotNode.Core
                 {
                     double t=len>E?Math.Max(0,Math.Min(1,(dist-accum)/len)):0.5;
                     var p=seg.At(t);
-                    px=p.X;py=p.Y;
+                    px=p.X;py=p.Y;sampled=seg;
                     if(seg.Circular)
                     {
                         double ang=seg.Start+seg.Sweep*t;
@@ -160,14 +163,20 @@ namespace KotNode.Core
                 }
                 accum+=len;
             }
-            var end=last.At(1);px=end.X;py=end.Y;tx=1;ty=0;
+            var end=last.At(1);px=end.X;py=end.Y;tx=1;ty=0;sampled=last;
+        }
+        static int SideAt(ViewWeldOverlay w,ParametricProjection.Curve2 c,double tx,double ty)
+        {
+            if(!ModelWelds.IsModelSource(w.SourceKey)||w.ModelAutoSide==false)return (int)w.Side;
+            double sign=tx*c.WeldSideY-ty*c.WeldSideX;
+            return Math.Abs(sign)>1e-8?(sign>0?1:-1):1;
         }
         static void EmitChainStrokes(CurveChain chain,ViewWeldOverlay w,double scale,List<WeldStroke> strokes)
         {
             double L=chain.TotalLength;
             if(L<=1e-6)return;
-            int sideSign=(int)w.Side;
-            bool hidden=w.IsHidden||w.Style==ViewWeldStyle.Hidden;
+            bool model=ModelWelds.IsModelSource(w.SourceKey);
+            bool hidden=w.Style==ViewWeldStyle.Hidden||(model?(w.ModelHiddenOverride??(w.IsHidden||chain.Hidden)):w.IsHidden);
             if(w.Style==ViewWeldStyle.Site)
             {
                 double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
@@ -176,13 +185,14 @@ namespace KotNode.Core
                 // The normal projection of each 45-degree stroke is r/sqrt(2).
                 // Place its near endpoints directly on the selected straight edge;
                 // only the explicitly requested OffsetMm may introduce clearance.
-                double off=sideSign*r*0.7071067811865476;
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
+                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
+                    int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
+                    double off=sideSign*r*0.7071067811865476;
                     double cx=px+nx*off,cy=py+ny*off;
                     double d1x=(tx+nx)*r*0.7071067811865476,d1y=(ty+ny)*r*0.7071067811865476;
                     double d2x=(tx-nx)*r*0.7071067811865476,d2y=(ty-ny)*r*0.7071067811865476;
@@ -198,7 +208,8 @@ namespace KotNode.Core
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
+                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
+                    int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
                     if(sideSign==0)
@@ -242,10 +253,16 @@ namespace KotNode.Core
                     if(b-a<=E)continue;
                     var piece=c.Piece(a,b);
                     // Normalize Hidden/Cut flags so contiguous sub-pieces merge into one smooth chain.
-                    piece.Hidden=false;piece.Cut=false;
+                    if(!ModelWelds.IsModelSource(w.SourceKey))piece.Hidden=false;
+                    piece.Cut=false;
                     matched.Add(piece);
                 }
                 if(matched.Count==0){unmatched++;continue;}
+                // Coincident forward/back projections of the same physical seam are drawn once.
+                if(ModelWelds.IsModelSource(w.SourceKey))matched=matched.GroupBy(c=>{
+                    var a=Tuple.Create(Math.Round(c.X0,5),Math.Round(c.Y0,5));var b=Tuple.Create(Math.Round(c.X1,5),Math.Round(c.Y1,5));
+                    return a.Item1<b.Item1||a.Item1==b.Item1&&a.Item2<=b.Item2?Tuple.Create(a,b):Tuple.Create(b,a);
+                }).Select(g=>g.OrderBy(c=>c.Hidden).First()).ToList();
                 foreach(var chain in ViewLineOverrides.Chain(matched))
                     EmitChainStrokes(chain,w,scale,strokes);
             }

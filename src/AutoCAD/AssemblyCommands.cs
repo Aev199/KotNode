@@ -490,6 +490,23 @@ namespace KotNode.AutoCAD
             Diagnostics.Step(parametric?"Проекция из параметров деталей":section?"Построение точного сечения":"Проекция тел AutoCAD");
             data.Name=name;data.Frame=frame;data.IsSection=section;data.FullCut=fullCut;
             data.Hidden=hidden;data.NoHatch=noHatch;data.AnnotationScale=annotationScale;data.ParametricPrototype=parametric;
+            var modelRules=(m.WeldConnectionRules??new List<WeldConnectionRule>()).Where(r=>r.ModelPath!=null).ToList();
+            if(parametric&&modelRules.Count>0)
+            {
+                var option=new PromptKeywordOptions("\nПоказать существующие 3D-швы на новом представлении? [Yes/No] <Yes>: "){AllowNone=true};
+                option.Keywords.Add("Yes");option.Keywords.Add("No");option.Keywords.Default="Yes";
+                var answer=doc.Editor.GetKeywords(option);
+                if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
+                if(answer.StringResult!="No")
+                    foreach(var rule in modelRules)
+                    {
+                        var definition=m.WeldDefinitions.Single(x=>x.Id==rule.DefinitionId);
+                        var scope=KotNode.Core.Json.Copy(rule.PrimaryScope);scope.SliceKind=ArraySliceKind.All;
+                        data.AnnotationRules.Add(new AnnotationRule{Schema=2,OwnerViewId=data.Id,SourceInstanceId=rule.SourcePrimaryId,
+                            ConnectionRuleId=rule.Id,Scope=scope,Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{
+                                InstanceId=rule.SourcePrimaryId,DefinitionId=definition.Id,SourceKey=ModelWelds.Source(rule.Id),Style=definition.Style,LegMm=definition.LegMm}}});
+                    }
+            }
             AssemblyViews.Create(doc.Database,tr,m,refs,data,location);
             AssemblyDrawing.Save(doc.Database,tr,m);
             doc.Editor.WriteMessage("\nПредставление создано. Геометрия 1:1; масштаб печати задаётся на листе.");

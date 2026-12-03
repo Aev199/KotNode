@@ -10,14 +10,18 @@ namespace KotNode.AutoCAD
     internal static class ModelWeldDrawing
     {
         const string Prefix="NA_MODEL_WELD_";
+        internal const string Layer="NA_MODEL_WELD";
         internal static Point3d Point(Vector3 p)=>new Point3d(p.X,p.Y,p.Z);
         internal static string Key(WeldConnection pair)=>Prefix+pair.Id.ToString("N");
 
         internal static void Sync(Database db,Transaction tr,DrawingNodes nodes)
         {
             var groups=(DBDictionary)tr.GetObject(db.GroupDictionaryId,OpenMode.ForRead);
-            var old=new HashSet<string>(groups.Cast<DBDictionaryEntry>().Select(e=>e.Key)
-                .Where(k=>k.StartsWith(Prefix,StringComparison.Ordinal)));
+            var old=new HashSet<string>(StringComparer.Ordinal);
+            // AutoCAD exposes different generic and non-generic dictionary enumerators.
+            // The native typed foreach is also used for auxiliary groups in AssemblyDrawing.
+            foreach(DBDictionaryEntry entry in groups)
+                if(entry.Key.StartsWith(Prefix,StringComparison.Ordinal))old.Add(entry.Key);
             bool layerReady=false;
             foreach(var mark in nodes.Nodes)
             foreach(var rule in mark.WeldConnectionRules??Enumerable.Empty<WeldConnectionRule>())
@@ -27,6 +31,8 @@ namespace KotNode.AutoCAD
                 {
                     var path=pair.Path;
                     if(path.Count==0)continue;
+                    var definition=mark.WeldDefinitions.Single(x=>x.Id==rule.DefinitionId);
+                    var stripes=path.SelectMany(s=>ModelWelds.DisplayStripes(s,definition.LegMm)).ToList();
                     var key=Key(pair);
                     old.Remove(key);
                     Group group;
@@ -38,26 +44,28 @@ namespace KotNode.AutoCAD
                         groups.SetAt(key,group);tr.AddNewlyCreatedDBObject(group,true);
                     }
                     var ids=group.GetAllEntityIds().Where(id=>!id.IsErased).ToList();
-                    for(int i=0;i<path.Count;i++)
+                    for(int i=0;i<stripes.Count;i++)
                     {
-                        var a=Point(path[i].A);var b=Point(path[i].B);
+                        var a=Point(stripes[i].Item1);var b=Point(stripes[i].Item2);
                         if(i<ids.Count)
                         {
                             var line=(Line)tr.GetObject(ids[i],OpenMode.ForRead);
-                            if(line.StartPoint.DistanceTo(a)<1e-7&&line.EndPoint.DistanceTo(b)<1e-7)continue;
-                            line.UpgradeOpen();line.StartPoint=a;line.EndPoint=b;
+                            if(line.StartPoint.DistanceTo(a)<1e-7&&line.EndPoint.DistanceTo(b)<1e-7&&line.Layer==Layer)continue;
+                            if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
+                            line.UpgradeOpen();line.StartPoint=a;line.EndPoint=b;line.Layer=Layer;line.ColorIndex=256;
                         }
                         else
                         {
                             if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
-                            var line=new Line(a,b){Layer=AssemblyViews.WeldLayer,ColorIndex=256};
+                            var line=new Line(a,b);
+                            line.SetDatabaseDefaults(db);line.Layer=Layer;line.ColorIndex=256;
                             AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite).AppendEntity(line);
                             tr.AddNewlyCreatedDBObject(line,true);
                             if(!group.IsWriteEnabled)group.UpgradeOpen();
                             group.Append(line.ObjectId);
                         }
                     }
-                    foreach(var id in ids.Skip(path.Count))tr.GetObject(id,OpenMode.ForWrite).Erase();
+                    foreach(var id in ids.Skip(stripes.Count))tr.GetObject(id,OpenMode.ForWrite).Erase();
                 }
             }
             foreach(string key in old)

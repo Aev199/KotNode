@@ -90,8 +90,12 @@ namespace KotNode.AutoCAD
                         if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип, катет и размер треугольника изменяются для всей группы; видимость — только для выбранного изображения.");
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
                         form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
-                        form.Choice("Сторона графики этого изображения","side",new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}},weld.Side.ToString());
-                        form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
+                        bool model=ModelWelds.IsModelSource(weld.SourceKey);
+                        var sides=new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}};
+                        if(model)sides.Add("Auto","По пространственной геометрии");
+                        form.Choice("Сторона графики этого изображения","side",sides,model&&weld.ModelAutoSide!=false?"Auto":weld.Side.ToString());
+                        if(model)form.Choice("Видимость этого изображения","modelHidden",new Dictionary<string,string>{{"Auto","По перекрытию деталями"},{"Visible","Видимый"},{"Hidden","Невидимый"}},weld.ModelHiddenOverride.HasValue?(weld.ModelHiddenOverride.Value?"Hidden":"Visible"):weld.IsHidden?"Hidden":"Auto");
+                        else form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
                         form.EnabledField("section",!weld.SectionOnly&&WeldSections.TryEdge(weld.SourceKey,out _));
@@ -109,8 +113,19 @@ namespace KotNode.AutoCAD
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
                         foreach(var w in hit.Source.Owner.Data.Welds.Concat(new[]{weld}).Where(w=>w.Id==group||w.GroupId==group).Distinct())
                         {
-                            w.LegMm=form.Value("leg");w.Style=style;w.IsHidden=form.Checked("hidden");
-                            if(w.SecondSectionAnchor==null){w.OffsetMm=form.Value("offset");w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));}
+                            w.LegMm=form.Value("leg");w.Style=style;
+                            if(model)
+                            {
+                                w.ModelAutoSide=form.Get("side")=="Auto";
+                                w.ModelHiddenOverride=form.Get("modelHidden")=="Auto"?(bool?)null:form.Get("modelHidden")=="Hidden";
+                                w.IsHidden=false;
+                            }
+                            else w.IsHidden=form.Checked("hidden");
+                            if(w.SecondSectionAnchor==null)
+                            {
+                                w.OffsetMm=form.Value("offset");
+                                if(form.Get("side")!="Auto")w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));
+                            }
                             w.ShowInSections=form.Checked("section");
                         }
                     }

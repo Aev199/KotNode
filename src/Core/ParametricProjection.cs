@@ -22,6 +22,9 @@ namespace KotNode.Core
             public double Start { get; set; }
             public double Sweep { get; set; }
             public bool Hidden { get; set; }
+            // World-side projection for model weld glyphs; independent of curve direction.
+            public double WeldSideX { get; set; }
+            public double WeldSideY { get; set; }
             public bool Cut { get; set; }
             public Guid InstanceId { get; set; }
             public string SourceKey { get; set; }

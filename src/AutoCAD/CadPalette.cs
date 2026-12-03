@@ -64,6 +64,7 @@ namespace KotNode.AutoCAD
                 Layer(part.Key+"_CUT",part.Value,LineWeight.LineWeight035);
             }
             Layer("NA_WELD",111,LineWeight.LineWeight018);
+            Layer(ModelWeldDrawing.Layer,141,LineWeight.LineWeight050);
             Layer(Dimensions,51,LineWeight.LineWeight018);
             Layer(Leaders,241,LineWeight.LineWeight018);
             Layer(Tables,254,LineWeight.LineWeight018);

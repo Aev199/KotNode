@@ -78,13 +78,14 @@ namespace KotNode.AutoCAD
                 .Where(r=>r.Template?.Weld?.SourceKey==ModelWelds.Source(r.ConnectionRuleId)).Select(r=>r.ConnectionRuleId));
             if(presentations.Count==0)yield break;
             var frame=AssemblyViews.ResolveFrame(mark,data);
+            var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
             var omitted=new HashSet<Guid>(AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds));
             foreach(var rule in mark.WeldConnectionRules.Where(r=>r.ModelPath!=null&&presentations.Contains(r.Id)))
             foreach(var pair in WeldConnections.Resolve(mark,rule))
             {
                 if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
                 var path=pair.Path;
-                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id))yield return c;
+                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility))yield return c;
             }
         }
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
