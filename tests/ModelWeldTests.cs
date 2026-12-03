@@ -63,6 +63,19 @@ static class ModelWeldTests
                     "both rows of weld signs remain outside the round bar outline");
             }
         }
+        // Diameter 22 uses a different facet count; exact tangency must not
+        // depend on whether the angular mesh contains the contact generator.
+        var tangentPart=mark.Parts.Single(p=>p.Id==tangent.PartId);
+        tangentPart.Rebar.Diameter=22;
+        foreach(var point in tangentPart.Rebar.Points)point.Z=-11;
+        var resized=ModelWelds.Contact(mark,tangent.Id,plate.Id,false,tangentPath[0].FaceKey);
+        Check(resized.Count==2&&resized[0].AlongPlate.Dot(resized[1].AlongPlate)<-.9,
+            "tangent contact and semantic span survive changed bar diameter");
+        var resizedProjection=ModelWelds.Project(resized,bottomView,false,tangent.Id,tangentId,
+            ModelWelds.CreateVisibility(mark,bottomView,false),11).ToList();
+        Check(resizedProjection.Any(c=>c.Y0>10.999)&&resizedProjection.Any(c=>c.Y0< -10.999),
+            "new diameter moves both projected weld rows");
+
         var tangentSide=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
         var edgeCurves=ModelWelds.Project(tangentPath,tangentSide,false,tangent.Id,tangentId,null,10).ToList();
         var edgeImage=new ViewWeldOverlay{InstanceId=tangent.Id,SourceKey=ModelWelds.Source(tangentId)};

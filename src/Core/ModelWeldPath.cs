@@ -62,7 +62,68 @@ namespace KotNode.Core
                         PlateNormal=Sub(frame.ToWorld(up),frame.Origin)});
                 }
             }
+            // A true tangent cylinder may have no intersecting tessellated face
+            // when its angular sampling misses the exact contact generator.
+            // Recover the straight tangent span analytically, using the same
+            // trimmed centreline and semantic span key as AddRebar.
+            if(part.Kind==PartKind.Rebar)
+                AddTangentRebarContacts(primary,part,frame,profile,top,faceKey,result);
             return result;
+        }
+
+        static void AddTangentRebarContacts(PartInstance primary,PartDefinition part,RigidPlacement frame,
+            Profile profile,bool top,string faceKey,List<ModelWeldSegment> result)
+        {
+            var bar=part.Rebar;double radius=bar.Diameter/2;
+            var points=bar.Points;int count=points.Count;
+            var dirs=new Vector3[count-1];var trim=new double[count];
+            for(int i=0;i<count-1;i++)dirs[i]=Norm(Sub(points[i+1],points[i]));
+            for(int i=1;i<count-1;i++)
+            {
+                double angle=Math.Acos(Math.Max(-1,Math.Min(1,dirs[i-1].Dot(dirs[i]))));
+                if(angle>1e-8)trim[i]=bar.BendRadii[i-1]*Math.Tan(angle/2);
+            }
+            double sign=top?1:-1;
+            var up=new Vector3(0,0,sign);
+            int facets=Math.Max(16,Math.Min(48,Steps(radius,Tau)));
+            for(int i=0;i<count-1;i++)
+            {
+                string key=Source(part,"cut:seg:"+i);
+                if(faceKey!=null&&key!=faceKey)continue;
+                var a=View(primary.Placement.ToWorld(Add(points[i],Mul(dirs[i],trim[i]))),frame);
+                var b=View(primary.Placement.ToWorld(Sub(points[i+1],Mul(dirs[i],trim[i+1]))),frame);
+                if(Math.Abs(a.Z-sign*radius)>1e-6||Math.Abs(b.Z-sign*radius)>1e-6)continue;
+                var rootA=P(a.X,a.Y);var rootB=P(b.X,b.Y);
+                if(Len2(rootA,rootB)<=Join*Join)continue;
+                var existing=result.Where(s=>s.FaceKey==key).ToList();
+                // Keep the original geometric flanks if tessellation found both.
+                if(existing.Any(s=>existing.Any(t=>s.AlongPlate.Dot(t.AlongPlate)<-.9&&
+                    ((Dist2(s.A,t.A)<=Join*Join&&Dist2(s.B,t.B)<=Join*Join)||
+                     (Dist2(s.A,t.B)<=Join*Join&&Dist2(s.B,t.A)<=Join*Join)))))continue;
+                result.RemoveAll(s=>s.FaceKey==key);
+                var segment=new Segment(rootA,rootB,primary.Id);
+                var cuts=new List<double>{0,1};
+                foreach(var ring in profile.Rings)
+                    for(int j=0;j<ring.Count;j++)Splits(segment,ring[j],ring[(j+1)%ring.Count],cuts);
+                cuts.Sort();
+                var transverse=Norm(P(rootA.Y-rootB.Y,rootB.X-rootA.X));
+                for(int j=1;j<cuts.Count;j++)
+                {
+                    double lo=cuts[j-1],hi=cuts[j];
+                    if((hi-lo)*Math.Sqrt(Len2(rootA,rootB))<=Join)continue;
+                    var mid=segment.At((lo+hi)/2);
+                    if(!Inside(mid,profile.Rings[0],true)||profile.Rings.Skip(1).Any(r=>Inside(mid,r,false)))continue;
+                    foreach(double side in new[]{-1.0,1.0})
+                    {
+                        var across=Mul(transverse,side);
+                        var along=Norm(Add(across,Mul(up,Math.Tan(Math.PI/facets))));
+                        result.Add(new ModelWeldSegment{FaceKey=key,A=frame.ToWorld(segment.At(lo)),B=frame.ToWorld(segment.At(hi)),
+                            AlongPlate=Sub(frame.ToWorld(across),frame.Origin),
+                            AlongPart=Sub(frame.ToWorld(along),frame.Origin),
+                            PlateNormal=Sub(frame.ToWorld(up),frame.Origin)});
+                    }
+                }
+            }
         }
 
         // Build the same occluding faces as the ordinary parametric HLR once per view.
