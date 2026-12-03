@@ -90,13 +90,13 @@ namespace KotNode.AutoCAD
                 var instance=mark.Instances.Single(i=>i.Id==pair.PrimaryId);
                 var part=mark.Parts.Single(x=>x.Id==instance.PartId);
                 double barRadius=part.Kind==PartKind.Rebar?part.Rebar.Diameter/2:0;
-                var projected=ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius).ToList();
+                var projected=ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius,data.FullCut).ToList();
                 if(!traced)
                 {
                     traced=true;
                     Diagnostics.Step("3D-шов "+data.Name+"; "+part.Kind+"; "+rule.ModelPath.FaceKey+
                         "; участков="+path.Count+"; контуров стержня="+path.Count(s=>s.BarOutlineA!=null)+
-                        "; проекций="+projected.Count+"; dot="+(path.Count==0?0:Math.Abs((new Vector3d(path[0].PlateNormal.X,path[0].PlateNormal.Y,path[0].PlateNormal.Z)).DotProduct((new Vector3d(frame.AxisX.X,frame.AxisX.Y,frame.AxisX.Z)).CrossProduct(new Vector3d(frame.AxisY.X,frame.AxisY.Y,frame.AxisY.Z))))));
+                        "; проекций="+projected.Count+"; разрез="+data.IsSection+"; полный="+data.FullCut+"; dot="+(path.Count==0?0:Math.Abs((new Vector3d(path[0].PlateNormal.X,path[0].PlateNormal.Y,path[0].PlateNormal.Z)).DotProduct((new Vector3d(frame.AxisX.X,frame.AxisX.Y,frame.AxisX.Z)).CrossProduct(new Vector3d(frame.AxisY.X,frame.AxisY.Y,frame.AxisY.Z))))));
                 }
                 foreach(var c in projected)yield return c;
             }

@@ -8,8 +8,56 @@ static class ModelWeldTests
     static void Check(bool condition,string message)
     {if(!condition)throw new Exception(message);Console.WriteLine("PASS model weld: "+message);}
 
+    // Reduced regression fixture from the supplied family: exact bent-bar
+    // dimensions, plate thickness, 3x4 spacing and section 2-2 through bar axis.
+    // Coordinates translated to the plate origin; no project data is stored.
+    static void BentAnchorFullSection()
+    {
+        var mark=new AssemblyMark{Schema=32};
+        var plate=mark.AddPart(new PartDefinition{Name="Plate",Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=1200,Width=1100,Thickness=22}},new RigidPlacement());
+        var bar=mark.AddPart(new PartDefinition{Name="Bent anchor",Kind=PartKind.Rebar,
+            Rebar=new RebarShape{Diameter=20,BendRadii=new List<double>{90},
+                Points=new List<Vector3>{new Vector3(0,0,0),new Vector3(-124.11542731880104,0,0),
+                    new Vector3(-837.820323027551,0,-412.05771365940046)}}},
+            new RigidPlacement{Origin=new Vector3(250,205,-10)});
+        var array=new PlacementRule{Kind=PlacementRuleKind.RectangularArray,TargetInstanceId=bar.Id,
+            ExprX="400",ExprY="230",ExprCount="3",ExprCountY="4"};
+        mark.PlacementRules.Add(array);ParametricEngine.Solve(mark);
+        var def=new WeldDefinition{LegMm=6};mark.WeldDefinitions.Add(def);
+        var rule=new WeldConnectionRule{SourcePrimaryId=bar.Id,SourceSecondaryId=plate.Id,
+            FixedSecondaryId=plate.Id,DefinitionId=def.Id,
+            PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=array.Id},
+            ModelPath=new ModelWeldPath{Top=false,FaceKey="spatial:Rebar:cut:seg:0"}};
+        mark.WeldConnectionRules.Add(rule);
+        var frame=new RigidPlacement{Origin=new Vector3(1050,195,-10),
+            AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,-1,0)};
+        var visibility=ModelWelds.CreateVisibility(mark,frame,true);
+        var pairs=WeldConnections.Resolve(mark,rule).Where(c=>c.State==AnnotationReferenceState.Active).ToList();
+        Check(pairs.Count==12,"bent anchor fixture has twelve active array connections");
+        foreach(var pair in pairs)
+        {
+            var inst=mark.Instances.Single(i=>i.Id==pair.PrimaryId);
+            double center=frame.Origin.Y-inst.Placement.Origin.Y;
+            var image=new ViewWeldOverlay{InstanceId=pair.PrimaryId,SourceKey=ModelWelds.Source(rule.Id),LegMm=6};
+            var projected=ModelWelds.Project(pair.Path,frame,true,pair.PrimaryId,rule.Id,visibility,10,true).ToList();
+            var strokes=ViewWelds.Build(projected,new[]{image},20,out var unmatched);
+            Check(unmatched==0&&strokes.Any(s=>s.Y0>center+10.01||s.Y1>center+10.01)&&
+                strokes.Any(s=>s.Y0<center-10.01||s.Y1<center-10.01)&&
+                strokes.All(s=>Math.Min(s.Y0,s.Y1)>=center+10-1e-6||Math.Max(s.Y0,s.Y1)<=center-10+1e-6),
+                "full section 2-2 draws both rows outside bent anchor "+pair.SlotKey);
+            Check(!WeldSections.ModelSection(pair.Path,frame,image).Any(),
+                "longitudinal weld behind cut is not a transverse weld patch");
+        }
+        var removed=new RigidPlacement{Origin=new Vector3(0,0,1),AxisX=frame.AxisX,AxisY=frame.AxisY};
+        // Normal points down; weld root at z=0 is in the removed half-space.
+        Check(!ModelWelds.Project(pairs[0].Path,removed,true,pairs[0].PrimaryId,rule.Id,null,10,true).Any(),
+            "full section still clips welds in front of cutting plane");
+    }
+
     public static void Run()
     {
+        BentAnchorFullSection();
         var mark=new AssemblyMark{Schema=32};
         var plate=mark.AddPart(new PartDefinition{Name="Плита",Kind=PartKind.RectangularPlate,
             Plate=new RectangularPlateShape{Length=4000,Width=4000,Thickness=12}},new RigidPlacement{

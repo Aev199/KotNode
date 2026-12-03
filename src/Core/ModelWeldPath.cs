@@ -233,9 +233,13 @@ namespace KotNode.Core
 
         public static IEnumerable<ParametricProjection.Curve2> Project(List<ModelWeldSegment> path,
             RigidPlacement frame,bool section,Guid primary,Guid rule,Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null,
-            double tangentBarRadius=0)
+            double tangentBarRadius=0,bool fullCut=false)
         {
             var normal=frame.AxisX.Cross(frame.AxisY);
+            // A full section includes the projection of material behind the cut.
+            // Keep clipping by the section plane, but render uncut longitudinal
+            // welds there by the same rules as an ordinary view.
+            bool showOutline=!section||fullCut;
             for(int i=0;i<path.Count;i++)
             {
                 var a=path[i].A;var b=path[i].B;
@@ -267,7 +271,7 @@ namespace KotNode.Core
                 // the root so coincident flank images can be merged normally.
                 double flankOffset=0;
                 var segment=path[i];
-                bool outline=!section&&segment.PlateNormal!=null&&Math.Abs(segment.PlateNormal.Dot(normal))>.995&&
+                bool outline=showOutline&&segment.PlateNormal!=null&&Math.Abs(segment.PlateNormal.Dot(normal))>.995&&
                     segment.BarOutlineA!=null&&segment.BarOutlineB!=null&&segment.BarFlankDirection!=null;
                 if(outline)
                 {
@@ -278,7 +282,7 @@ namespace KotNode.Core
                     dx=pb.X-pa.X;dy=pb.Y-pa.Y;
                     sx=segment.BarFlankDirection.Dot(frame.AxisX);sy=segment.BarFlankDirection.Dot(frame.AxisY);
                 }
-                else if(!section&&tangentBarRadius>0&&segment.PlateNormal!=null&&
+                else if(showOutline&&tangentBarRadius>0&&segment.PlateNormal!=null&&
                     Math.Abs(segment.PlateNormal.Dot(normal))>1-1e-6&&TangentFlanks(path,segment))
                 {
                     flankOffset=tangentBarRadius;
