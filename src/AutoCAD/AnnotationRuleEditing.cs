@@ -8,13 +8,14 @@ namespace KotNode.AutoCAD
 {
     public sealed partial class AnnotationCommands
     {
-        internal static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule,bool modelWeld=false)
+        internal static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule,Func<PlacementRule,List<ArrayCell>> pickCells=null)
         {
             var array=mark.PlacementRules.FirstOrDefault(r=>r.Id==rule.Scope?.ArrayRuleId&&PlacementArrays.IsArray(r.Kind))??ArrayAnchors.Owner(mark,rule.SourceInstanceId);
             var current=rule.Scope??new AnnotationScope();
             var choices=new Dictionary<string,string>{{"Instance","Один экземпляр"}};
             if(array!=null){choices.Add("Array","Весь массив, включая новые элементы");choices.Add("Role","По расположению: роль / индекс");choices.Add("SelectedCells","Выбранные ячейки массива");}
-            if(array!=null&&(modelWeld||current.SliceKind==ArraySliceKind.Perimeter))choices.Add("Perimeter","Крайние элементы (периметр сетки)");
+            if(array!=null&&(pickCells!=null||current.SliceKind==ArraySliceKind.Perimeter))choices.Add("Perimeter","Крайние элементы (периметр сетки)");
+            if(array!=null&&pickCells!=null)choices.Add("Pick","Выбрать детали на 3D-модели");
             int index=array==null?0:ArrayAnchors.Cells(array).IndexOf(rule.SourceInstanceId),columns=array==null?1:ArrayAnchors.Columns(array);
             if(index<0){var old=array.DormantCells?.FirstOrDefault(c=>c.InstanceId==rule.SourceInstanceId);index=old==null?0:old.Row*columns+old.Column;}
             bool grid=array?.Kind==PlacementRuleKind.RectangularArray;
@@ -39,11 +40,15 @@ namespace KotNode.AutoCAD
                     {double v=f.Value(key);if(v<1||v>200||v!=Math.Round(v))throw new InvalidOperationException("Индекс должен быть целым числом от 1 до 200.");}
                 };
                 if(AcApp.ShowModalDialog(f)!=DialogResult.OK)return false;
-                rule.Scope=new AnnotationScope{SliceKind=f.Get("scope")=="Perimeter"?ArraySliceKind.Perimeter:ArraySliceKind.All,Kind=f.Get("scope")=="Perimeter"?AnnotationScopeKind.Array:(AnnotationScopeKind)Enum.Parse(typeof(AnnotationScopeKind),f.Get("scope")),InstanceId=rule.SourceInstanceId,
+                string choice=f.Get("scope");
+                var cells=choice=="Pick"?pickCells(array):choice=="SelectedCells"?ArrayExclusions.Parse(f.Get("cells"),grid):new List<ArrayCell>();
+                if(cells==null)return false;
+                var kind=choice=="Pick"?AnnotationScopeKind.SelectedCells:choice=="Perimeter"?AnnotationScopeKind.Array:(AnnotationScopeKind)Enum.Parse(typeof(AnnotationScopeKind),choice);
+                rule.Scope=new AnnotationScope{Kind=kind,SliceKind=choice=="Perimeter"?ArraySliceKind.Perimeter:ArraySliceKind.All,InstanceId=rule.SourceInstanceId,
                     ArrayRuleId=array?.Id??Guid.Empty,ColumnRole=(ArrayAnchorRole)Enum.Parse(typeof(ArrayAnchorRole),f.Get("column")),
                     RowRole=grid?(ArrayAnchorRole)Enum.Parse(typeof(ArrayAnchorRole),f.Get("row")):ArrayAnchorRole.First,
                     Column=(int)f.Value("x")-1,Row=grid?(int)f.Value("y")-1:0,
-                    Cells=f.Get("scope")=="SelectedCells"?ArrayExclusions.Parse(f.Get("cells"),grid):new List<ArrayCell>()};
+                    Cells=cells};
                 return true;
             }
         }

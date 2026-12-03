@@ -65,6 +65,21 @@ namespace KotNode.AutoCAD
             }
         }
 
+        static List<ArrayCell> PickCells(Editor ed,PlacementRule array,Dictionary<Guid,BlockReference> refs)
+        {
+            var options=new PromptSelectionOptions{MessageForAdding="\nВыберите детали исходного массива: "};
+            var selection=ed.GetSelection(options);
+            if(selection.Status!=PromptStatus.OK)return null;
+            var picked=new HashSet<ObjectId>(selection.Value.GetObjectIds());
+            var cells=ArrayAnchors.Cells(array);int columns=ArrayAnchors.Columns(array);
+            var result=new List<ArrayCell>();
+            for(int i=0;i<cells.Count;i++)
+                if(refs.TryGetValue(cells[i],out var block)&&picked.Contains(block.ObjectId))
+                    result.Add(new ArrayCell{Column=i%columns,Row=i/columns});
+            if(result.Count!=picked.Count)throw new InvalidOperationException("Выберите только детали этого массива.");
+            return result;
+        }
+
         internal static void EditModelWeld(Document doc)
         {
             using(var tr=doc.Database.TransactionManager.StartTransaction())
@@ -90,7 +105,7 @@ namespace KotNode.AutoCAD
                     else
                     {
                         var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=KotNode.Core.Json.Copy(root.PrimaryScope)};
-                        if(!AnnotationCommands.ConfigureRuleScope(mark,scope,true))return;
+                        if(!AnnotationCommands.ConfigureRuleScope(mark,scope,array=>PickCells(ed,array,refs)))return;
                         root.PrimaryScope=scope.Scope;
                         if(!ConfirmPairs(ed,mark,root))return;
                     }
@@ -104,7 +119,7 @@ namespace KotNode.AutoCAD
                     var path=PickPath(ed,mark,primary,support,pick.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem));
                     if(path==null)return;
                     var draft=new AnnotationRule{SourceInstanceId=primary,Scope=new AnnotationScope{InstanceId=primary}};
-                    if(!AnnotationCommands.ConfigureRuleScope(mark,draft,true))return;
+                    if(!AnnotationCommands.ConfigureRuleScope(mark,draft,array=>PickCells(ed,array,refs)))return;
                     var definition=new WeldDefinition();
                     var selected=new List<AssemblyViews.Entry>();
                     using(var form=new Fields("Сварной шов в модели"))

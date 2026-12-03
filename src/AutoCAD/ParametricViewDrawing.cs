@@ -124,7 +124,7 @@ namespace KotNode.AutoCAD
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
-            
+
             result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
             data.UnmatchedLineOverrides=unmatched;
             if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
@@ -133,10 +133,12 @@ namespace KotNode.AutoCAD
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
             var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark,omitted);
-            data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
+            var cutIds=new HashSet<Guid>(sectionWelds.Select(p=>p.WeldId));
+            var longitudinal=localWelds.Where(w=>!cutIds.Contains(w.Id)||w.SourceKey!=ModelWelds.Source(w.ConnectionRuleId));
+            var weldStrokes=ViewWelds.Build(rawCurves,longitudinal,scale,out var unmatchedWelds,mark,omitted);
+            data.UnmatchedWelds=unmatchedWelds;
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
             var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
