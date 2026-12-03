@@ -176,6 +176,8 @@ namespace KotNode.Core
         {
             if(scope==null||scope.SliceKind==ArraySliceKind.All||array==null)return true;
             int columns=ArrayAnchors.Columns(array),rows=(ArrayAnchors.Cells(array).Count+columns-1)/columns;
+            if(scope.SliceKind==ArraySliceKind.Perimeter)
+                return x==0||x==columns-1||(array.Kind==PlacementRuleKind.RectangularArray&&(y==0||y==rows-1));
             int count=scope.SliceKind==ArraySliceKind.Row?rows:columns;
             var role=scope.SliceKind==ArraySliceKind.Row?scope.RowRole:scope.ColumnRole;
             int idx=scope.SliceKind==ArraySliceKind.Row?scope.Row:scope.Column;

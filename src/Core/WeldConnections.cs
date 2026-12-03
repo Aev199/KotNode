@@ -17,6 +17,7 @@ namespace KotNode.Core
         public WeldPartnerKind PartnerKind { get; set; }
         public Guid FixedSecondaryId { get; set; }
         public Guid SecondaryArrayId { get; set; }
+        public ModelWeldPath ModelPath { get; set; }
         public List<string> SuppressedSlots { get; set; }=new List<string>();
     }
     public sealed class WeldConnection
@@ -41,6 +42,9 @@ namespace KotNode.Core
                 Guard.Require(rule!=null&&rule.Schema==1&&rule.Id!=Guid.Empty&&ids.Add(rule.Id)&&rule.SourcePrimaryId!=Guid.Empty&&rule.SourceSecondaryId!=Guid.Empty&&rule.SourcePrimaryId!=rule.SourceSecondaryId&&
                     rule.DefinitionId!=Guid.Empty&&(mark.WeldDefinitions??new List<WeldDefinition>()).Any(d=>d.Id==rule.DefinitionId),"Повреждено правило сварного соединения или общее определение шва.");
                 AnnotationRules.ValidateScope(rule.PrimaryScope);
+                if(rule.ModelPath!=null)
+                    Guard.Require(mark.Schema>=32 && !string.IsNullOrWhiteSpace(rule.ModelPath.FaceKey),
+                        "Траектория 3D-шва требует версии модели 32 и выбранной грани.");
                 Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
                     (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
                 var suppressed=rule.SuppressedSlots??new List<string>();
@@ -119,6 +123,9 @@ namespace KotNode.Core
                 var state=AnnotationLifecycle.Combine(new[]{a,b});
                 if(slot.Id!=Guid.Empty&&slot.Id==second)state=AnnotationReferenceState.Lost;
                 if(state!=AnnotationReferenceState.Lost&&rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
+                if(state==AnnotationReferenceState.Active&&rule.ModelPath!=null&&
+                    ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey).Count==0)
+                    state=AnnotationReferenceState.Lost;
                 result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state});
             }
             return result;

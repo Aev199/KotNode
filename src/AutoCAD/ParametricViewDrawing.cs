@@ -47,7 +47,7 @@ namespace KotNode.AutoCAD
         }
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
-            var raw=ComputeRawCurves(mark,data);
+            var raw=ComputeResult(mark,data).Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted));
@@ -66,7 +66,27 @@ namespace KotNode.AutoCAD
             return result;
         }
         internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data)
-            =>ComputeResult(mark,data).Curves;
+            {
+            var curves=ComputeResult(mark,data).Curves;
+            curves.AddRange(ModelCurves(mark,data));
+            return curves;
+        }
+
+        static IEnumerable<ParametricProjection.Curve2> ModelCurves(AssemblyMark mark,AssemblyViews.ViewData data)
+        {
+            var presentations=new HashSet<Guid>((data.AnnotationRules??new List<AnnotationRule>())
+                .Where(r=>r.Template?.Weld?.SourceKey==ModelWelds.Source(r.ConnectionRuleId)).Select(r=>r.ConnectionRuleId));
+            if(presentations.Count==0)yield break;
+            var frame=AssemblyViews.ResolveFrame(mark,data);
+            var omitted=new HashSet<Guid>(AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds));
+            foreach(var rule in mark.WeldConnectionRules.Where(r=>r.ModelPath!=null&&presentations.Contains(r.Id)))
+            foreach(var pair in WeldConnections.Resolve(mark,rule))
+            {
+                if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
+                var path=ModelWelds.Contact(mark,pair.PrimaryId,pair.SecondaryId,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id))yield return c;
+            }
+        }
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var frame=AssemblyViews.ResolveFrame(mark,data);
@@ -104,11 +124,13 @@ namespace KotNode.AutoCAD
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
-            if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
+            
             result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
             data.UnmatchedLineOverrides=unmatched;
             if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
+            rawCurves.AddRange(ModelCurves(mark,data));
+            if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
             var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
             var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark,omitted);

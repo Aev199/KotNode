@@ -80,6 +80,7 @@ class Program
   AnnotationViewAndEditorTests.Run();
   AnnotationReviewTests.Run();
   WeldConnectionRuleTests.Run();
+  ModelWeldTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
   LeaderAndSnapTests.Run();

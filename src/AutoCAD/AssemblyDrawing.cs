@@ -60,6 +60,7 @@ namespace KotNode.AutoCAD
         internal static void SaveNodes(Database db,Transaction tr,DrawingNodes nodes)
         {
             nodes.Schema=2;SheetNumbering.Refresh(nodes);nodes.Validate();var root=Root(db,tr);
+            ModelWeldDrawing.Sync(db,tr,nodes);
             Write(root,NodesKey,nodes,tr);
             AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
             // Old readers must reject this DWG, not treat it as empty or overwrite

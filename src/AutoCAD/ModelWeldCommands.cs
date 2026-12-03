@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.GraphicsInterface;
+using KotNode.Core;
+using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace KotNode.AutoCAD
+{
+    public sealed partial class WeldCommands
+    {
+        static PromptResult Preview(Editor ed,IEnumerable<ModelWeldSegment> segments,string prompt,bool cycle)
+        {
+            var manager=TransientManager.CurrentTransientManager;
+            var lines=new List<Line>();
+            using(var ports=new IntegerCollection())
+            try
+            {
+                foreach(var segment in segments)
+                {
+                    var line=new Line(ModelWeldDrawing.Point(segment.A),ModelWeldDrawing.Point(segment.B)){ColorIndex=3};
+                    lines.Add(line);
+                    manager.AddTransient(line,TransientDrawingMode.DirectTopmost,128,ports);
+                }
+                var options=new PromptKeywordOptions(prompt){AllowNone=true};
+                options.Keywords.Add("Accept");
+                if(cycle)options.Keywords.Add("Next");
+                options.Keywords.Default="Accept";
+                return ed.GetKeywords(options);
+            }
+            finally
+            {
+                foreach(var line in lines)
+                {
+                    try{manager.EraseTransient(line,ports);}finally{line.Dispose();}
+                }
+            }
+        }
+
+        static ModelWeldPath PickPath(Editor ed,AssemblyMark mark,Guid primary,Guid support,Point3d pick)
+        {
+            var choices=new List<Tuple<ModelWeldPath,List<ModelWeldSegment>>>();
+            foreach(bool top in new[]{true,false})
+                foreach(var group in ModelWelds.Contact(mark,primary,support,top).GroupBy(s=>s.FaceKey))
+                    choices.Add(Tuple.Create(new ModelWeldPath{Top=top,FaceKey=group.Key},group.ToList()));
+            if(choices.Count==0)throw new InvalidOperationException("На лицевых гранях опорной плиты нет линии контакта с выбранной деталью.");
+            choices=choices.OrderBy(c=>c.Item2.Min(s=>{
+                var a=ModelWeldDrawing.Point(s.A);var ab=ModelWeldDrawing.Point(s.B)-a;
+                double t=Math.Max(0,Math.Min(1,(pick-a).DotProduct(ab)/ab.DotProduct(ab)));
+                return pick.DistanceTo(a+ab*t);
+            })).ToList();
+            int index=0;
+            while(true)
+            {
+                var choice=choices[index];
+                var result=Preview(ed,choice.Item2,"\nУчасток "+(index+1)+" из "+choices.Count+" [Accept/Next] <Accept>: ",true);
+                if(result.Status==PromptStatus.None||result.StringResult=="Accept")return choice.Item1;
+                if(result.Status!=PromptStatus.OK)return null;
+                index=(index+1)%choices.Count;
+            }
+        }
+
+        internal static void EditModelWeld(Document doc)
+        {
+            using(var tr=doc.Database.TransactionManager.StartTransaction())
+            {
+                var mark=Load(doc,tr,out var refs);
+                var ed=doc.Editor;
+                var pick=ed.GetEntity("\nВыберите повторяемую деталь около шва или существующий 3D-шов: ");
+                if(pick.Status!=PromptStatus.OK)return;
+                var views=AssemblyViews.Find(doc.Database,tr,mark).Where(v=>!v.Data.ManualSnapshot&&!string.IsNullOrEmpty(v.Data.GeneratedChildHandle)).ToList();
+                ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,views);
+                var primary=refs.FirstOrDefault(p=>p.Value.ObjectId==pick.ObjectId).Key;
+                if(primary==Guid.Empty)
+                {
+                    var pair=(mark.WeldConnectionRules??new List<WeldConnectionRule>()).Where(r=>r.ModelPath!=null)
+                        .SelectMany(r=>WeldConnections.Resolve(mark,r)).FirstOrDefault(c=>ModelWeldDrawing.Contains(doc.Database,tr,c,pick.ObjectId));
+                    if(pair==null)throw new InvalidOperationException("Выберите деталь или линию шва активного узла.");
+                    var root=mark.WeldConnectionRules.Single(r=>r.Id==pair.RuleId);
+                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude]: ");
+                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");
+                    var action=ed.GetKeywords(edit);
+                    if(action.Status!=PromptStatus.OK)return;
+                    if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(pair.SlotKey);}
+                    else
+                    {
+                        var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=Json.Copy(root.PrimaryScope)};
+                        if(!AnnotationCommands.ConfigureRuleScope(mark,scope,true))return;
+                        root.PrimaryScope=scope.Scope;
+                        if(!ConfirmPairs(ed,mark,root))return;
+                    }
+                }
+                else
+                {
+                    var other=ed.GetEntity("\nВыберите общую опорную плиту: ");
+                    if(other.Status!=PromptStatus.OK)return;
+                    Guid support=refs.FirstOrDefault(p=>p.Value.ObjectId==other.ObjectId).Key;
+                    if(support==Guid.Empty||primary==support)throw new InvalidOperationException("Укажите другую деталь того же узла.");
+                    var path=PickPath(ed,mark,primary,support,pick.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem));
+                    if(path==null)return;
+                    var draft=new AnnotationRule{SourceInstanceId=primary,Scope=new AnnotationScope{InstanceId=primary}};
+                    if(!AnnotationCommands.ConfigureRuleScope(mark,draft,true))return;
+                    var definition=new WeldDefinition();
+                    var selected=new List<AssemblyViews.Entry>();
+                    using(var form=new Fields("Сварной шов в модели"))
+                    {
+                        form.Number("Катет, мм","leg",definition.LegMm);
+                        form.Choice("Выполнение","style",new Dictionary<string,string>{{"Factory","Заводской"},{"Site","Монтажный"}},"Factory");
+                        foreach(var v in views)form.Check("Показать на "+v.Data.Name,v.Data.Id.ToString(),false);
+                        form.ValidateFields=()=>{definition.LegMm=form.Value("leg");definition.Validate();};
+                        if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
+                        definition.LegMm=form.Value("leg");definition.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                        selected.AddRange(views.Where(v=>form.Checked(v.Data.Id.ToString())));
+                    }
+                    mark.Schema=Math.Max(32,mark.Schema);
+                    if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
+                    mark.WeldDefinitions.Add(definition);
+                    var root=new WeldConnectionRule{SourcePrimaryId=primary,SourceSecondaryId=support,FixedSecondaryId=support,
+                        DefinitionId=definition.Id,PrimaryScope=draft.Scope,ModelPath=path};
+                    if(mark.WeldConnectionRules==null)mark.WeldConnectionRules=new List<WeldConnectionRule>();
+                    mark.WeldConnectionRules.Add(root);
+                    if(!ConfirmPairs(ed,mark,root))return;
+                    foreach(var v in selected)v.Data.AnnotationRules.Add(Presentation(v,root,new ViewWeldOverlay{
+                        InstanceId=primary,DefinitionId=definition.Id,SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm}));
+                }
+                foreach(var v in views)AssemblyViews.Save(v.Reference,tr,v.Data);
+                AssemblyViews.Update(doc.Database,tr,mark,refs);
+                AssemblyDrawing.Save(doc.Database,tr,mark);
+                tr.Commit();
+            }
+            Finish(doc);
+        }
+
+        static bool ConfirmPairs(Editor ed,AssemblyMark mark,WeldConnectionRule rule)
+        {
+            var segments=new List<ModelWeldSegment>();
+            int count=0,missing=0;
+            foreach(var pair in WeldConnections.Resolve(mark,rule))
+            {
+                if(pair.State==AnnotationReferenceState.Lost){missing++;continue;}
+                if(pair.State!=AnnotationReferenceState.Active)continue;
+                var path=ModelWelds.Contact(mark,pair.PrimaryId,pair.SecondaryId,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                if(path.Count==0){missing++;continue;}
+                count++;segments.AddRange(path);
+            }
+            if(count==0)throw new InvalidOperationException("В выбранной области нет активных участков контакта.");
+            var answer=Preview(ed,segments,"\nШвов: "+count+", потерянных контактов: "+missing+". Применить [Accept] <Accept>: ",false);
+            return answer.Status==PromptStatus.None||answer.Status==PromptStatus.OK;
+        }
+    }
+}

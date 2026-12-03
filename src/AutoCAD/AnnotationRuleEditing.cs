@@ -8,19 +8,20 @@ namespace KotNode.AutoCAD
 {
     public sealed partial class AnnotationCommands
     {
-        internal static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule)
+        internal static bool ConfigureRuleScope(AssemblyMark mark,AnnotationRule rule,bool modelWeld=false)
         {
             var array=mark.PlacementRules.FirstOrDefault(r=>r.Id==rule.Scope?.ArrayRuleId&&PlacementArrays.IsArray(r.Kind))??ArrayAnchors.Owner(mark,rule.SourceInstanceId);
             var current=rule.Scope??new AnnotationScope();
             var choices=new Dictionary<string,string>{{"Instance","Один экземпляр"}};
             if(array!=null){choices.Add("Array","Весь массив, включая новые элементы");choices.Add("Role","По расположению: роль / индекс");choices.Add("SelectedCells","Выбранные ячейки массива");}
+            if(array!=null&&(modelWeld||current.SliceKind==ArraySliceKind.Perimeter))choices.Add("Perimeter","Крайние элементы (периметр сетки)");
             int index=array==null?0:ArrayAnchors.Cells(array).IndexOf(rule.SourceInstanceId),columns=array==null?1:ArrayAnchors.Columns(array);
             if(index<0){var old=array.DormantCells?.FirstOrDefault(c=>c.InstanceId==rule.SourceInstanceId);index=old==null?0:old.Row*columns+old.Column;}
             bool grid=array?.Kind==PlacementRuleKind.RectangularArray;
             using(var f=new Fields("Область действия оформления"))
             {
                 f.Height=430;
-                f.Choice("Применять к","scope",choices,choices.ContainsKey(current.Kind.ToString())?current.Kind.ToString():"Instance");
+                f.Choice("Применять к","scope",choices,current.SliceKind==ArraySliceKind.Perimeter?"Perimeter":choices.ContainsKey(current.Kind.ToString())?current.Kind.ToString():"Instance");
                 f.Choice("Столбец / элемент","column",Roles(),current.Kind==AnnotationScopeKind.Role?current.ColumnRole.ToString():"Cell");
                 f.Number("Индекс столбца (с 1)","x",current.Kind==AnnotationScopeKind.Role?current.Column+1:index%columns+1);
                 f.Choice("Ряд","row",Roles(),current.Kind==AnnotationScopeKind.Role?current.RowRole.ToString():"Cell");
@@ -38,7 +39,7 @@ namespace KotNode.AutoCAD
                     {double v=f.Value(key);if(v<1||v>200||v!=Math.Round(v))throw new InvalidOperationException("Индекс должен быть целым числом от 1 до 200.");}
                 };
                 if(AcApp.ShowModalDialog(f)!=DialogResult.OK)return false;
-                rule.Scope=new AnnotationScope{Kind=(AnnotationScopeKind)Enum.Parse(typeof(AnnotationScopeKind),f.Get("scope")),InstanceId=rule.SourceInstanceId,
+                rule.Scope=new AnnotationScope{SliceKind=f.Get("scope")=="Perimeter"?ArraySliceKind.Perimeter:ArraySliceKind.All,Kind=f.Get("scope")=="Perimeter"?AnnotationScopeKind.Array:(AnnotationScopeKind)Enum.Parse(typeof(AnnotationScopeKind),f.Get("scope")),InstanceId=rule.SourceInstanceId,
                     ArrayRuleId=array?.Id??Guid.Empty,ColumnRole=(ArrayAnchorRole)Enum.Parse(typeof(ArrayAnchorRole),f.Get("column")),
                     RowRole=grid?(ArrayAnchorRole)Enum.Parse(typeof(ArrayAnchorRole),f.Get("row")):ArrayAnchorRole.First,
                     Column=(int)f.Value("x")-1,Row=grid?(int)f.Value("y")-1:0,

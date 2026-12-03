@@ -7,7 +7,7 @@ namespace KotNode.Core
 {
     // Shared spatial boundary pipeline for extruded profiles. No AutoCAD dependency.
     // Curved profiles are faceted with a bounded sagitta; planar profiles remain exact.
-    internal static class SpatialProjection
+    internal static partial class SpatialProjection
     {
         const double E = 1e-7, Join = 1e-5, Sagitta = .05;
         const double Tau = 2*Math.PI;
@@ -631,6 +631,52 @@ namespace KotNode.Core
             if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
                 Sections(own.SelectMany(f=>CutFace(f,inst.Id)).ToList(),inst.Id,part,result,faces,candidates);
         }
+        static void CollectBody(PartInstance i,PartDefinition p,RigidPlacement frame,bool section,
+            List<Face> faces,List<Segment> candidates,ParametricProjection.Result result)
+        {
+            if(p.Kind==PartKind.Rebar)
+            {
+                AddRebar(i,p,frame,section,faces,candidates,result);
+                return;
+            }
+            if(BeamFlangeNotches.HasCuts(p))
+            {AddNotchedBeam(i,p,frame,section,faces,candidates,result);return;}
+            var profile=Shape(p);
+            Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
+            var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
+            var top=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
+            var own=new List<Face>{
+                new Face(bottom){CutKey=Source(p,"cut:bottom")},
+                new Face(top){CutKey=Source(p,"cut:top")}};
+            for(int k=0;k<bottom.Length;k++)
+            {
+                int n=bottom[k].Count;var side=new Face[n];
+                var bCenter=RingCenter(bottom[k]);var tCenter=RingCenter(top[k]);
+                for(int j=0;j<n;j++)
+                {
+                    int next=(j+1)%n;
+                    Rim(p,profile,k,j,out var rim,out var from,out var to);
+                    side[j]=new Face(new List<Vector3>{bottom[k][j],bottom[k][next],top[k][next],top[k][j]})
+                    {
+                        CutKey=Source(p,rim==null?null:"cut:side:"+rim),CutFrom=from,CutTo=to
+                    };
+                    own.Add(side[j]);
+                    AddEdge(candidates,bottom[k][j],bottom[k][next],i.Id,section,Source(p,rim==null?null:"bottom:"+rim),from,to);
+                    AddEdge(candidates,top[k][j],top[k][next],i.Id,section,Source(p,rim==null?null:"top:"+rim),from,to);
+                }
+                for(int j=0;j<n;j++)
+                {
+                    var a=side[(j+n-1)%n].Normal;var b=side[j].Normal;
+                    double az=a.Z/Math.Sqrt(a.Dot(a)),bz=b.Z/Math.Sqrt(b.Dot(b));
+                    if(profile.Sharp[k].Contains(j)||(az> E&&bz<=E)||(bz>E&&az<=E)||(az< -E&&bz>=-E)||(bz< -E&&az>=-E))
+                        AddEdge(candidates,bottom[k][j],top[k][j],i.Id,section,Source(p,AxialKey(p,profile,k,j,bottom[k][j],top[k][j],bCenter,tCenter)));
+                }
+            }
+            faces.AddRange(own);
+            var all=bottom.Concat(top).SelectMany(r=>r).ToList();
+            if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
+                Sections(own.SelectMany(f=>CutFace(f,i.Id)).ToList(),i.Id,p,result,faces,candidates);
+        }
         internal static ParametricProjection.Result Build(AssemblyMark mark,RigidPlacement frame,bool section,bool showHidden)
         {
             mark.Validate();frame.Validate();
@@ -638,48 +684,7 @@ namespace KotNode.Core
             foreach(var i in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var p=mark.Parts.Single(x=>x.Id==i.PartId);
-                if(p.Kind==PartKind.Rebar)
-                {
-                    AddRebar(i,p,frame,section,faces,candidates,result);
-                    continue;
-                }
-                if(BeamFlangeNotches.HasCuts(p))
-                {AddNotchedBeam(i,p,frame,section,faces,candidates,result);continue;}
-                var profile=Shape(p);
-                Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
-                var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
-                var top=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
-                var own=new List<Face>{
-                    new Face(bottom){CutKey=Source(p,"cut:bottom")},
-                    new Face(top){CutKey=Source(p,"cut:top")}};
-                for(int k=0;k<bottom.Length;k++)
-                {
-                    int n=bottom[k].Count;var side=new Face[n];
-                    var bCenter=RingCenter(bottom[k]);var tCenter=RingCenter(top[k]);
-                    for(int j=0;j<n;j++)
-                    {
-                        int next=(j+1)%n;
-                        Rim(p,profile,k,j,out var rim,out var from,out var to);
-                        side[j]=new Face(new List<Vector3>{bottom[k][j],bottom[k][next],top[k][next],top[k][j]})
-                        {
-                            CutKey=Source(p,rim==null?null:"cut:side:"+rim),CutFrom=from,CutTo=to
-                        };
-                        own.Add(side[j]);
-                        AddEdge(candidates,bottom[k][j],bottom[k][next],i.Id,section,Source(p,rim==null?null:"bottom:"+rim),from,to);
-                        AddEdge(candidates,top[k][j],top[k][next],i.Id,section,Source(p,rim==null?null:"top:"+rim),from,to);
-                    }
-                    for(int j=0;j<n;j++)
-                    {
-                        var a=side[(j+n-1)%n].Normal;var b=side[j].Normal;
-                        double az=a.Z/Math.Sqrt(a.Dot(a)),bz=b.Z/Math.Sqrt(b.Dot(b));
-                        if(profile.Sharp[k].Contains(j)||(az> E&&bz<=E)||(bz>E&&az<=E)||(az< -E&&bz>=-E)||(bz< -E&&az>=-E))
-                            AddEdge(candidates,bottom[k][j],top[k][j],i.Id,section,Source(p,AxialKey(p,profile,k,j,bottom[k][j],top[k][j],bCenter,tCenter)));
-                    }
-                }
-                faces.AddRange(own);
-                var all=bottom.Concat(top).SelectMany(r=>r).ToList();
-                if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
-                    Sections(own.SelectMany(f=>CutFace(f,i.Id)).ToList(),i.Id,p,result,faces,candidates);
+                CollectBody(i,p,frame,section,faces,candidates,result);
             }
             var unique=new Dictionary<string,ParametricProjection.Curve2>();
             var depths=new Dictionary<string,double>();

@@ -1026,6 +1026,12 @@ namespace KotNode.AutoCAD
                 if(!doc.Database.TileMode||doc.Database.Insunits!=UnitsValue.Millimeters)
                     throw new InvalidOperationException("Откройте пространство модели (TILEMODE=1), единицы DWG — миллиметры (INSUNITS=4).");
 
+                var mode=new PromptKeywordOptions("\nГде задать шов [View/Model] <View>: "){AllowNone=true};
+                mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
+                var modeAnswer=ed.GetKeywords(mode);
+                if(modeAnswer.Status!=PromptStatus.OK&&modeAnswer.Status!=PromptStatus.None)return;
+                if(modeAnswer.StringResult=="Model"){WeldCommands.EditModelWeld(doc);return;}
+
                 AssemblyMark editingMark=null;
                 var cache=new List<EditableViewCache>();
                 bool upgradedAny=false;

@@ -50,7 +50,7 @@ namespace KotNode.Core
         public int Precision { get; set; }
     }
     public enum ViewLeaderKind { Position=0, Weld=1, Note=2 }
-    public enum ArraySliceKind { All=0, Row=1, Column=2 }
+    public enum ArraySliceKind { All=0, Row=1, Column=2, Perimeter=3 }
     public sealed class ViewLeader
     {
         public Guid Id { get; set; }=Guid.NewGuid();
