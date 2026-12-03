@@ -33,6 +33,7 @@ namespace KotNode.AutoCAD
                     if(path.Count==0)continue;
                     var definition=mark.WeldDefinitions.Single(x=>x.Id==rule.DefinitionId);
                     var stripes=path.SelectMany(s=>ModelWelds.DisplayStripes(s,definition.LegMm)).ToList();
+                    var panels=path.SelectMany(s=>ModelWelds.DisplayPanels(s,definition.LegMm)).ToList();
                     var key=Key(pair);
                     old.Remove(key);
                     Group group;
@@ -44,28 +45,33 @@ namespace KotNode.AutoCAD
                         groups.SetAt(key,group);tr.AddNewlyCreatedDBObject(group,true);
                     }
                     var ids=group.GetAllEntityIds().Where(id=>!id.IsErased).ToList();
-                    for(int i=0;i<stripes.Count;i++)
+                    var entities=ids.Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Entity>().ToList();
+                    var rails=entities.OfType<Line>().ToList();
+                    var faces=entities.OfType<Face>().ToList();
+                    // Avoid rewriting unchanged annotation geometry on every
+                    // save. Old line-only groups are upgraded in place; the
+                    // logical group key and selection/editing stay the same.
+                    bool unchanged=entities.Count==stripes.Count+panels.Count&&
+                        rails.Count==stripes.Count&&faces.Count==panels.Count&&
+                        rails.Select((line,i)=>line.Layer==Layer&&line.StartPoint.DistanceTo(Point(stripes[i].Item1))<1e-7&&
+                            line.EndPoint.DistanceTo(Point(stripes[i].Item2))<1e-7).All(x=>x)&&faces.All(face=>face.Layer==Layer);
+                    if(unchanged)continue;
+                    if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
+                    if(!group.IsWriteEnabled)group.UpgradeOpen();
+                    foreach(var id in ids)tr.GetObject(id,OpenMode.ForWrite).Erase();
+                    var space=AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite);
+                    void Add(Entity entity)
                     {
-                        var a=Point(stripes[i].Item1);var b=Point(stripes[i].Item2);
-                        if(i<ids.Count)
-                        {
-                            var line=(Line)tr.GetObject(ids[i],OpenMode.ForRead);
-                            if(line.StartPoint.DistanceTo(a)<1e-7&&line.EndPoint.DistanceTo(b)<1e-7&&line.Layer==Layer)continue;
-                            if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
-                            line.UpgradeOpen();line.StartPoint=a;line.EndPoint=b;line.Layer=Layer;line.ColorIndex=256;
-                        }
-                        else
-                        {
-                            if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
-                            var line=new Line(a,b);
-                            line.SetDatabaseDefaults(db);line.Layer=Layer;line.ColorIndex=256;
-                            AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite).AppendEntity(line);
-                            tr.AddNewlyCreatedDBObject(line,true);
-                            if(!group.IsWriteEnabled)group.UpgradeOpen();
-                            group.Append(line.ObjectId);
-                        }
+                        entity.SetDatabaseDefaults(db);entity.Layer=Layer;entity.ColorIndex=256;
+                        space.AppendEntity(entity);tr.AddNewlyCreatedDBObject(entity,true);group.Append(entity.ObjectId);
                     }
-                    foreach(var id in ids.Skip(stripes.Count))tr.GetObject(id,OpenMode.ForWrite).Erase();
+                    foreach(var panel in panels)
+                    {
+                        // Native 3DFACE, not Solid3d: no effect on model HLR,
+                        // part selection/quantities or physical weld section.
+                        Add(new Face(Point(panel[0]),Point(panel[1]),Point(panel[2]),Point(panel[3]),false,false,false,false));
+                    }
+                    foreach(var rail in stripes)Add(new Line(Point(rail.Item1),Point(rail.Item2)));
                 }
             }
             foreach(string key in old)

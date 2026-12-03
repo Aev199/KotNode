@@ -204,19 +204,48 @@ namespace KotNode.Core
 
         static Vector3 Offset(Vector3 p,Vector3 u,double a,Vector3 v,double b)
             =>new Vector3(p.X+(u?.X??0)*a+(v?.X??0)*b,p.Y+(u?.Y??0)*a+(v?.Y??0)*b,p.Z+(u?.Z??0)*a+(v?.Z??0)*b);
-        // Three selectable spatial lines on the exposed fillet surface, rather than
-        // the buried root line. The small lift avoids coincident CAD surfaces.
+        // Three rails of a raised presentation ribbon. They are NOT the
+        // physical root or a weld solid and never enter HLR, mass or sections.
+        // A tangent round bar has nearly parallel fillet directions; give that
+        // narrow groove a readable display width rather than coincident rails.
         public static IEnumerable<Tuple<Vector3,Vector3>> DisplayStripes(ModelWeldSegment s,double leg)
         {
             var up=s.PlateNormal??s.AlongPart;var across=s.AlongPlate;
             var along=s.AlongPart;
             if(along==null||along.Dot(along)<1e-12)along=up;
-            const double lift=.2;
-            foreach(double fraction in new[]{.15,.5,.85})
+            double size=Math.Max(leg,2);
+            const double lift=.25;
+            bool narrow=along!=null&&across!=null&&along.Dot(across)>.92;
+            foreach(double fraction in new[]{0.0,.5,1.0})
             {
-                var a=Offset(Offset(s.A,up,lift,across,lift),across,leg*fraction,along,leg*(1-fraction));
-                var b=Offset(Offset(s.B,up,lift,across,lift),across,leg*fraction,along,leg*(1-fraction));
-                yield return Tuple.Create(a,b);
+                double a,b,c;
+                if(narrow)
+                {
+                    a=size*(.4+.9*fraction);
+                    b=0;
+                    c=lift+(fraction==.5?size*.35:0);
+                }
+                else
+                {
+                    a=lift+size*fraction;
+                    b=size*(1-fraction);
+                    c=lift+(fraction==.5?size*.28:0);
+                }
+                Vector3 Rail(Vector3 point)=>Offset(Offset(point,up,c,across,a),along,b,null,0);
+                yield return Tuple.Create(Rail(s.A),Rail(s.B));
+            }
+        }
+
+        // Each adjacent rail pair bounds one planar quadrilateral. The crown
+        // gives the surface contrast in shaded visual styles, while the rails
+        // themselves remain selectable and readable in wireframe.
+        public static IEnumerable<Vector3[]> DisplayPanels(ModelWeldSegment s,double leg)
+        {
+            var rails=DisplayStripes(s,leg).ToList();
+            for(int i=1;i<rails.Count;i++)
+            {
+                var a=rails[i-1];var b=rails[i];
+                yield return new[]{a.Item1,a.Item2,b.Item2,b.Item1};
             }
         }
 

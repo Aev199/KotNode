@@ -64,7 +64,22 @@ namespace KotNode.AutoCAD
                 Layer(part.Key+"_CUT",part.Value,LineWeight.LineWeight035);
             }
             Layer("NA_WELD",111,LineWeight.LineWeight018);
-            Layer(ModelWeldDrawing.Layer,141,LineWeight.LineWeight050);
+            Layer(ModelWeldDrawing.Layer,4,LineWeight.LineWeight050);
+            // One-time upgrade of the old stock cyan; preserve custom colors
+            // and all subsequent user edits to the layer.
+            const string weldStamp="KNOTNODE_MODEL_WELD_PALETTE_2";
+            if(!root.Contains(weldStamp))
+            {
+                var weldLayer=(LayerTableRecord)tr.GetObject(layers[ModelWeldDrawing.Layer],OpenMode.ForRead);
+                if(weldLayer.Color.ColorMethod==ColorMethod.ByAci&&weldLayer.Color.ColorIndex==141)
+                {
+                    if(!weldLayer.IsWriteEnabled)weldLayer.UpgradeOpen();
+                    weldLayer.Color=Color.FromColorIndex(ColorMethod.ByAci,4);
+                }
+                if(!root.IsWriteEnabled)root.UpgradeOpen();
+                var record=new Xrecord();root.SetAt(weldStamp,record);tr.AddNewlyCreatedDBObject(record,true);
+                using(var data=new ResultBuffer(new TypedValue((int)DxfCode.Int32,1)))record.Data=data;
+            }
             Layer(Dimensions,51,LineWeight.LineWeight018);
             Layer(Leaders,241,LineWeight.LineWeight018);
             Layer(Tables,254,LineWeight.LineWeight018);

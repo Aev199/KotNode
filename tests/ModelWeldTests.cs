@@ -95,6 +95,16 @@ static class ModelWeldTests
         var tangentPath=ModelWelds.Contact(mark,tangent.Id,plate.Id,false);
         Check(tangentPath.Count==2&&tangentPath.Select(s=>s.FaceKey).Distinct().Count()==1&&
             tangentPath[0].AlongPlate.Dot(tangentPath[1].AlongPlate)<-.9,"one tangent contact contains both physical flanks");
+        foreach(var segment in tangentPath)
+        {
+            var display=ModelWelds.DisplayStripes(segment,6).ToList();
+            var panels=ModelWelds.DisplayPanels(segment,6).ToList();
+            Check(display.Count==3&&panels.Count==2&&panels.All(p=>p.Length==4&&
+                (p[1].X-p[0].X)*(p[1].X-p[0].X)>1),"each longitudinal weld flank has two nonzero shaded panels");
+            var first=display[0].Item1;var middle=display[1].Item1;var last=display[2].Item1;
+            Check(Math.Abs(last.Y-first.Y)>4&&middle.Z<Math.Min(first.Z,last.Z)-1,
+                "tangent groove has readable width and raised crown");
+        }
         var tangentId=Guid.NewGuid();
         foreach(var view in new[]{bottomView,new RigidPlacement{AxisX=new Vector3(-1,0,0),AxisY=new Vector3(0,1,0)}})
         {
