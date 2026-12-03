@@ -18,7 +18,7 @@ namespace KotNode.AutoCAD
         {
             var manager=TransientManager.CurrentTransientManager;
             var lines=new List<Line>();
-            using(var ports=new IntegerCollection())
+            var ports=new IntegerCollection();
             try
             {
                 foreach(var segment in segments)
@@ -89,7 +89,7 @@ namespace KotNode.AutoCAD
                     if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(pair.SlotKey);}
                     else
                     {
-                        var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=Json.Copy(root.PrimaryScope)};
+                        var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=KotNode.Core.Json.Copy(root.PrimaryScope)};
                         if(!AnnotationCommands.ConfigureRuleScope(mark,scope,true))return;
                         root.PrimaryScope=scope.Scope;
                         if(!ConfirmPairs(ed,mark,root))return;
