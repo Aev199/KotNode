@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Runtime;
+using KotNode.Core;
 using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
 [assembly: ExtensionApplication(typeof(KotNode.AutoCAD.CombGripRepair))]
 namespace KotNode.AutoCAD
@@ -36,7 +38,10 @@ namespace KotNode.AutoCAD
         {
             if(documents.ContainsKey(doc))return;
             var state=new State();
-            state.Modified=(sender,e)=>{if(state.Tracking&&e.DBObject is MLeader&&!e.DBObject.ObjectId.IsNull)state.Changed.Add(e.DBObject.ObjectId);};
+            state.Modified=(sender,e)=>{
+                if(state.Tracking&&!e.DBObject.ObjectId.IsNull&&(e.DBObject is MLeader||e.DBObject is Polyline||e.DBObject is Line||e.DBObject is MText))
+                    state.Changed.Add(e.DBObject.ObjectId);
+            };
             documents.Add(doc,state);
             doc.Database.ObjectModified+=state.Modified;
             doc.CommandWillStart+=Starting;doc.CommandEnded+=Ended;
@@ -53,7 +58,7 @@ namespace KotNode.AutoCAD
         static bool Grip(string name)
         {
             name=(name??"").TrimStart('_','.').ToUpperInvariant();
-            return name=="GRIP_STRETCH"||name=="GRIP_MOVE"||name=="STRETCH";
+            return name=="GRIP_STRETCH"||name=="GRIP_MOVE"||name=="STRETCH"||name=="MOVE";
         }
         void Starting(object sender,CommandEventArgs e)
         {
@@ -74,15 +79,45 @@ namespace KotNode.AutoCAD
             try
             {
                 bool changed=false;
+                var calloutViews=new HashSet<Guid>();
+                var titleViews=new HashSet<Guid>();
                 using(doc.LockDocument())
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     foreach(var id in ids)
                     {
-                        if(id.IsErased||!(tr.GetObject(id,OpenMode.ForRead) is MLeader leader))continue;
-                        var tag=ViewAnnotationDrawing.ReadTag(leader,tr);
-                        if(tag?.Kind!="leader"||tag.LeaderLines==null||tag.LeaderLines.Length<2)continue;
-                        changed|=ViewAnnotationDrawing.RepairCombRail(leader,tag.LeaderLines);
+                        if(id.IsErased)continue;
+                        var ent=tr.GetObject(id,OpenMode.ForRead) as Entity;
+                        if(ent==null)continue;
+                        var tag=ViewAnnotationDrawing.ReadTag(ent,tr);
+                        if(tag==null)continue;
+                        if(ent is MLeader leader&&tag.Kind=="leader"&&tag.LeaderLines!=null&&tag.LeaderLines.Length>=2)
+                            changed|=ViewAnnotationDrawing.RepairCombRail(leader,tag.LeaderLines);
+                        else if(tag.Kind=="callout_start"||tag.Kind=="callout_end"||tag.Kind=="callout_view")
+                            calloutViews.Add(tag.ViewId);
+                        else if(tag.Kind=="title")
+                            titleViews.Add(tag.ViewId);
+                    }
+                    if(calloutViews.Count>0||titleViews.Count>0)
+                    {
+                        var mark=AssemblyDrawing.Load(doc.Database,tr);
+                        if(mark!=null)
+                        {
+                            var views=AssemblyViews.Find(doc.Database,tr,mark);
+                            bool savedMark=false;
+                            foreach(var entry in views.Where(v=>calloutViews.Contains(v.Data.Id)||titleViews.Contains(v.Data.Id)))
+                            {
+                                ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
+                                if(calloutViews.Contains(entry.Data.Id))
+                                {
+                                    ViewAnnotationDrawing.Sync(doc.Database,tr,mark,entry,ParametricViewDrawing.ComputeRawCurves(mark,entry.Data),false);
+                                    changed=true;
+                                }
+                                AssemblyViews.Save(entry.Reference,tr,entry.Data);
+                                savedMark=true;
+                            }
+                            if(savedMark)AssemblyDrawing.Save(doc.Database,tr,mark);
+                        }
                     }
                     tr.Commit();
                 }

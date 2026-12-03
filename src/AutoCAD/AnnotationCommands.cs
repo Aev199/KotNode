@@ -353,7 +353,9 @@ namespace KotNode.AutoCAD
                 ViewDimension chainOwner=null;
                 var dim=tag.Kind=="dim"?ArrayAnnotations.Find(RuleViewAnnotations.CachedDimensions(data),tag.AnnotationId,out chainOwner):null;
                 var leader=(tag.Kind=="leader"||tag.Kind=="comb")?RuleViewAnnotations.CachedLeaders(data).SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
-                if(dim==null&&leader==null)throw new InvalidOperationException("Запись оформления не найдена.");
+                bool isCallout=tag.Kind=="callout_start"||tag.Kind=="callout_end"||tag.Kind=="callout_view"||tag.Kind=="callout_aux";
+                var callout=isCallout?RuleViewAnnotations.CachedCallouts(data).SingleOrDefault(c=>c.Id==tag.AnnotationId):null;
+                if(dim==null&&leader==null&&callout==null)throw new InvalidOperationException("Запись оформления не найдена.");
                 var ruleMember=AnnotationRules.Members(data.AnnotationRules).FirstOrDefault(m=>m.Id==tag.AnnotationId);
                 if(delete)
                 {
@@ -362,6 +364,20 @@ namespace KotNode.AutoCAD
                     {
                         if(dim!=null)data.Dimensions?.Remove(chainOwner);
                         if(leader!=null)data.Leaders?.Remove(leader);
+                        if(callout!=null)data.SectionCallouts?.Remove(callout);
+                    }
+                }
+                else if(callout!=null)
+                {
+                    using(var form=new Fields(callout.SingleArrow?"Изменить обозначение вида":"Изменить обозначение разреза"))
+                    {
+                        form.TextField("Обозначение","label",callout.Label);
+                        form.Check("Поменять направление взгляда","flip",false);
+                        form.Check("Сбросить смещения ручек","resetOffsets",false);
+                        if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
+                        callout.Label=string.IsNullOrWhiteSpace(form.Get("label"))?callout.Label:form.Get("label").Trim();
+                        if(form.Checked("flip"))callout.DirectionSign=callout.DirectionSign>=0?-1:1;
+                        if(form.Checked("resetOffsets")){callout.StartOffsetX=0;callout.StartOffsetY=0;callout.EndOffsetX=0;callout.EndOffsetY=0;}
                     }
                 }
                 else

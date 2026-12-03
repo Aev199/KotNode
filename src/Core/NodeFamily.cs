@@ -34,6 +34,7 @@ namespace KotNode.Core
         public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
         public bool ShowTitle { get; set; }
         public string TitleOverride { get; set; }
+        public double? TitleOffsetX { get; set; }
         public double? TitleOffsetY { get; set; }
     }
     public sealed class NodeFamilyTemplate

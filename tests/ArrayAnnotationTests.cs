@@ -223,5 +223,23 @@ static class ArrayAnnotationTests
         double vx=extDims[0].B.X-extDims[0].Center.X,vy=extDims[0].B.Y-extDims[0].Center.Y;
         double angDeg=Math.Acos((ux*vx+uy*vy)/(Math.Sqrt(ux*ux+uy*uy)*Math.Sqrt(vx*vx+vy*vy)))*180.0/Math.PI;
         Check(Math.Abs(angDeg-30.0)<1e-4,"Angular dimension over AllowExtension virtual corner measures exact 30 degrees");
+
+        // ViewSectionCallout StartOffset/EndOffset move both section cut strokes and SingleArrow view callouts cleanly
+        var movedSection=new ViewSectionCallout{Label="1-1",DirectionSign=1,StartOffsetX=10,StartOffsetY=20,EndOffsetX=-5,EndOffsetY=20,
+            Start=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=0},
+            End=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=1}};
+        var resSec=ViewAnnotations.ResolveSectionCallouts(new[]{movedSection},new[]{
+            new ParametricProjection.Curve2{InstanceId=bar.Id,SourceKey="top:edge:0",X0=0,Y0=0,X1=100,Y1=0,SourceFrom=0,SourceTo=1}
+        },null,20,out var resLost,inclPlate);
+        Check(resLost==0&&resSec.Count==1&&Math.Abs(resSec[0].Start.X-10)<1e-6&&Math.Abs(resSec[0].Start.Y-20)<1e-6&&
+            Math.Abs(resSec[0].End.X-95)<1e-6&&Math.Abs(resSec[0].End.Y-20)<1e-6,"ResolveSectionCallouts applies StartOffset/EndOffset to 2-sided callouts");
+        var movedArrow=new ViewSectionCallout{Label="Вид Г",SingleArrow=true,DirectionSign=-1,StartOffsetY=200,EndOffsetX=40,EndOffsetY=200,
+            Start=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=0.2},
+            End=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=0.8}};
+        var resArr=ViewAnnotations.ResolveSectionCallouts(new[]{movedArrow},new[]{
+            new ParametricProjection.Curve2{InstanceId=bar.Id,SourceKey="top:edge:0",X0=0,Y0=0,X1=100,Y1=0,SourceFrom=0,SourceTo=1}
+        },null,20,out var arrLost,inclPlate);
+        Check(arrLost==0&&resArr.Count==1&&Math.Abs(resArr[0].ArrowTip.X-50)<1e-6&&Math.Abs(resArr[0].ArrowTip.Y-200)<1e-6&&
+            Math.Abs(resArr[0].ArrowTail.X-90)<1e-6,"ResolveSectionCallouts shifts SingleArrow tip and tail independently");
     }
 }

@@ -118,8 +118,7 @@ namespace KotNode.AutoCAD
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
             var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
-            var callouts=ViewAnnotations.BuildSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(rules.Callouts),rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark,omitted);
-            data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts+rules.LostRules;
+            data.UnmatchedAnnotations=unmatchedAxes+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
             var id=table.Add(block);tr.AddNewlyCreatedDBObject(block,true);
@@ -192,53 +191,6 @@ namespace KotNode.AutoCAD
                         entity.LinetypeId=centerType;
                         entity.LinetypeScale=ltScale;
                     }
-            }
-            if(callouts.ThickLines.Count>0||callouts.ThinLines.Count>0)
-            {
-                var textStyle=ViewAnnotationDrawing.TextStyleId(db,tr);
-                foreach(var s in callouts.ThickLines)
-                    using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
-                    {
-                        var lid=AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
-                        var e=(Entity)tr.GetObject(lid,OpenMode.ForWrite);
-                        e.LineWeight=LineWeight.LineWeight050;
-                    }
-                foreach(var s in callouts.ThinLines)
-                    using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
-                        AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
-                foreach(var tri in callouts.Arrows)
-                {
-                    var solid=new Solid(new Point3d(tri.Item1.X,tri.Item1.Y,0),new Point3d(tri.Item2.X,tri.Item2.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0));
-                    solid.SetDatabaseDefaults(db);solid.Layer=CadPalette.SectionMarks;solid.ColorIndex=256;
-                    block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
-                }
-                foreach(var lbl in callouts.Labels)
-                {
-                    var txt=new DBText{TextString=lbl.Item3,Position=new Point3d(lbl.Item1.X,lbl.Item1.Y,0),Height=lbl.Item2,TextStyleId=textStyle,Layer=CadPalette.SectionMarks};
-                    txt.SetDatabaseDefaults(db);txt.Layer=CadPalette.SectionMarks;txt.ColorIndex=256;
-                    block.AppendEntity(txt);tr.AddNewlyCreatedDBObject(txt,true);
-                }
-            }
-            if(data.ShowTitle&&chains.Count>0)
-            {
-                string title=string.IsNullOrWhiteSpace(data.TitleOverride)?data.Name:data.TitleOverride;
-                if(!string.IsNullOrWhiteSpace(title))
-                {
-                    var textStyle=ViewAnnotationDrawing.TextStyleId(db,tr);
-                    var pts=chains.SelectMany(ch=>ch.Segments).SelectMany(s=>new[]{s.At(0),s.At(.5),s.At(1)}).ToList();
-                    double minX=pts.Min(p=>p.X),maxX=pts.Max(p=>p.X),maxY=pts.Max(p=>p.Y);
-                    double titleY=maxY+(data.TitleOffsetY??(8.0*scale));
-                    var mt=new MText();
-                    mt.SetDatabaseDefaults(db);
-                    mt.TextStyleId=textStyle;
-                    mt.TextHeight=3.5*scale;
-                    mt.Attachment=AttachmentPoint.BottomCenter;
-                    mt.Location=new Point3d((minX+maxX)/2,titleY,0);
-                    mt.Contents=title;
-                    mt.Layer=CadPalette.SectionMarks;
-                    mt.ColorIndex=256;
-                    block.AppendEntity(mt);tr.AddNewlyCreatedDBObject(mt,true);
-                }
             }
             if(data.NoHatch)return id;
             int index=0;

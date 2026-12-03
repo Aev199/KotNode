@@ -579,6 +579,24 @@ namespace KotNode.AutoCAD
                         AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
                         Assert(managedDim.TextPosition.DistanceTo(draggedText)<1e-5,
                             "Manually dragged native dimension text survives rebuild and family export capture",log);
+                        // Section callouts and view titles live in ModelSpace with persistent grip offsets
+                        topEntry.Data.ShowTitle=true;topEntry.Data.TitleOverride="Тест вида";
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        var calloutPoly=annotationSpace.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead) as Polyline)
+                            .FirstOrDefault(p=>p!=null&&ViewAnnotationDrawing.ReadTag(p,tr)?.Kind=="callout_start");
+                        var titleMt=annotationSpace.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead) as MText)
+                            .FirstOrDefault(m=>m!=null&&ViewAnnotationDrawing.ReadTag(m,tr)?.Kind=="title");
+                        Assert(calloutPoly!=null&&titleMt!=null,"Native ModelSpace section callout and title entities created",log);
+                        calloutPoly.UpgradeOpen();calloutPoly.TransformBy(Matrix3d.Displacement(new Vector3d(12,-18,0)));
+                        titleMt.UpgradeOpen();titleMt.Location+=new Vector3d(25,15,0);
+                        var draggedTitlePt=titleMt.Location;
+                        ViewAnnotationDrawing.CaptureOffsets(scratch,tr,topEntry);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        var updatedCallout=topEntry.Data.SectionCallouts.First();
+                        Assert(Math.Abs(updatedCallout.StartOffsetX-12)<1e-5&&Math.Abs(updatedCallout.StartOffsetY-(-18))<1e-5,
+                            "Dragged callout endpoint persists StartOffset across rebuild",log);
+                        Assert(titleMt.Location.DistanceTo(draggedTitlePt)<1e-5,
+                            "Dragged native view title persists across rebuild",log);
                         var shell=(BlockTableRecord)tr.GetObject(topEntry.Reference.BlockTableRecord,OpenMode.ForWrite);
                         var userLine=new Line(new Point3d(-10,-10,0),new Point3d(10,10,0));
                         shell.AppendEntity(userLine);tr.AddNewlyCreatedDBObject(userLine,true);

@@ -91,6 +91,25 @@ namespace KotNode.Core
         public ViewAnchor End { get; set; }
         public int DirectionSign { get; set; }=1;
         public bool SingleArrow { get; set; }
+        public double StartOffsetX { get; set; }
+        public double StartOffsetY { get; set; }
+        public double EndOffsetX { get; set; }
+        public double EndOffsetY { get; set; }
+    }
+    public sealed class ResolvedSectionCallout
+    {
+        public ViewSectionCallout Source { get; set; }
+        public Point2 AnchorStart { get; set; }
+        public Point2 AnchorEnd { get; set; }
+        public Point2 Start { get; set; }
+        public Point2 End { get; set; }
+        public Point2 ArrowTip { get; set; }
+        public Point2 ArrowTail { get; set; }
+        public Point2 StrokeA0 { get; set; }
+        public Point2 StrokeA1 { get; set; }
+        public Point2 StrokeB0 { get; set; }
+        public Point2 StrokeB1 { get; set; }
+        public CalloutGraphics Graphics { get; set; }=new CalloutGraphics();
     }
     public sealed class ResolvedDimension
     {
@@ -557,10 +576,10 @@ namespace KotNode.Core
             }
             return result;
         }
-        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
+        public static List<ResolvedSectionCallout> ResolveSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
-            var g=new CalloutGraphics();unmatched=0;
-            if(callouts==null)return g;
+            var resolved=new List<ResolvedSectionCallout>();unmatched=0;
+            if(callouts==null)return resolved;
             double scale=annotationScale>0?annotationScale:20;
             double h=2.5*scale;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
@@ -570,49 +589,74 @@ namespace KotNode.Core
                 ValidateAnchor(c.Start);ValidateAnchor(c.End);
                 var state=AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(c.Start),lifecycle.Anchor(c.End)});
                 if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
-                var a=ResolveAnchor(c.Start,curves,null,scale,out _,null,mark);
-                var b=ResolveAnchor(c.End,curves,null,scale,out _,null,mark);
-                if(a==null||b==null||Dist(a,b)<=1e-6){unmatched++;continue;}
-                double dx=b.X-a.X,dy=b.Y-a.Y,len=Math.Sqrt(dx*dx+dy*dy);
-                double tx=dx/len,ty=dy/len;
+                var a0=ResolveAnchor(c.Start,curves,null,scale,out _,null,mark);
+                var b0=ResolveAnchor(c.End,curves,null,scale,out _,null,mark);
+                if(a0==null||b0==null||Dist(a0,b0)<=1e-6){unmatched++;continue;}
+                double dx0=b0.X-a0.X,dy0=b0.Y-a0.Y,len0=Math.Sqrt(dx0*dx0+dy0*dy0);
+                double tx0=dx0/len0,ty0=dy0/len0;
                 int dir=c.DirectionSign>=0?1:-1;
-                double nx=-ty*dir,ny=tx*dir;
+                double nx0=-ty0*dir,ny0=tx0*dir;
                 double strokeLen=3.2*h,over=1.5*h;
-                var pA=new Point2(a.X-tx*over,a.Y-ty*over);
-                var pB=new Point2(b.X+tx*over,b.Y+ty*over);
                 string label=c.TargetViewId!=Guid.Empty&&viewNameLookup!=null?viewNameLookup(c.TargetViewId):null;
                 if(string.IsNullOrWhiteSpace(label))label=string.IsNullOrWhiteSpace(c.Label)?"1":c.Label;
+                var g=new CalloutGraphics();
                 if(c.SingleArrow)
                 {
                     string viewLetter=string.IsNullOrWhiteSpace(c.Label)?label.Trim():c.Label.Trim();
                     if(viewLetter.StartsWith("Вид ",StringComparison.OrdinalIgnoreCase))viewLetter=viewLetter.Substring(4).Trim();
-                    var arrowTip=new Point2((a.X+b.X)/2,(a.Y+b.Y)/2);
-                    var arrowTail=new Point2(arrowTip.X-nx*h*4.5,arrowTip.Y-ny*h*4.5);
+                    var tip0=new Point2((a0.X+b0.X)/2,(a0.Y+b0.Y)/2);
+                    var tail0=new Point2(tip0.X-nx0*h*4.5,tip0.Y-ny0*h*4.5);
+                    var arrowTip=new Point2(tip0.X+c.StartOffsetX,tip0.Y+c.StartOffsetY);
+                    var arrowTail=new Point2(tail0.X+c.EndOffsetX,tail0.Y+c.EndOffsetY);
+                    double adx=arrowTip.X-arrowTail.X,ady=arrowTip.Y-arrowTail.Y,alen=Math.Sqrt(adx*adx+ady*ady);
+                    double nx=alen>1e-6?adx/alen:nx0,ny=alen>1e-6?ady/alen:ny0;
+                    double tx=ny*dir,ty=-nx*dir;
                     g.ThinLines.Add(new AxisStroke{X0=arrowTail.X,Y0=arrowTail.Y,X1=arrowTip.X,Y1=arrowTip.Y});
                     var base1=new Point2(arrowTip.X-nx*h*1.1+tx*h*0.32,arrowTip.Y-ny*h*1.1+ty*h*0.32);
                     var base2=new Point2(arrowTip.X-nx*h*1.1-tx*h*0.32,arrowTip.Y-ny*h*1.1-ty*h*0.32);
                     g.Arrows.Add(Tuple.Create(arrowTip,base1,base2));
                     var textAt=new Point2(arrowTail.X-nx*h*0.4-tx*h*1.4,arrowTail.Y-ny*h*0.4-ty*h*0.4);
                     g.Labels.Add(Tuple.Create(textAt,h*1.4,viewLetter));
+                    resolved.Add(new ResolvedSectionCallout{Source=c,AnchorStart=tip0,AnchorEnd=tail0,ArrowTip=arrowTip,ArrowTail=arrowTail,Graphics=g});
                     continue;
                 }
-                // Extract short tag if view name is "1-1" -> "1"
+                var a=new Point2(a0.X+c.StartOffsetX,a0.Y+c.StartOffsetY);
+                var b=new Point2(b0.X+c.EndOffsetX,b0.Y+c.EndOffsetY);
+                if(Dist(a,b)<=1e-6){a=a0;b=b0;}
+                double dx=b.X-a.X,dy=b.Y-a.Y,len=Math.Sqrt(dx*dx+dy*dy);
+                double tx2=dx/len,ty2=dy/len,nx2=-ty2*dir,ny2=tx2*dir;
+                var pA=new Point2(a.X-tx2*over,a.Y-ty2*over);
+                var pB=new Point2(b.X+tx2*over,b.Y+ty2*over);
+                var endA=new Point2(pA.X+tx2*strokeLen,pA.Y+ty2*strokeLen);
+                var endB=new Point2(pB.X-tx2*strokeLen,pB.Y-ty2*strokeLen);
                 int dash=label.IndexOf('-');
                 string markText=dash>0?label.Substring(0,dash).Trim():label.Trim();
-                foreach(var pair in new[]{Tuple.Create(pA,1.0),Tuple.Create(pB,-1.0)})
+                foreach(var pair in new[]{Tuple.Create(pA,1.0,endA),Tuple.Create(pB,-1.0,endB)})
                 {
-                    var tip=pair.Item1;double sgn=pair.Item2;
-                    var end=new Point2(tip.X+tx*sgn*strokeLen,tip.Y+ty*sgn*strokeLen);
+                    var tip=pair.Item1;double sgn=pair.Item2;var end=pair.Item3;
                     g.ThickLines.Add(new AxisStroke{X0=tip.X,Y0=tip.Y,X1=end.X,Y1=end.Y});
-                    var arrowTip=new Point2(tip.X+tx*sgn*strokeLen*0.35,tip.Y+ty*sgn*strokeLen*0.35);
-                    var arrowTail=new Point2(arrowTip.X-nx*h*2.0,arrowTip.Y-ny*h*2.0);
+                    var arrowTip=new Point2(tip.X+tx2*sgn*strokeLen*0.35,tip.Y+ty2*sgn*strokeLen*0.35);
+                    var arrowTail=new Point2(arrowTip.X-nx2*h*2.0,arrowTip.Y-ny2*h*2.0);
                     g.ThinLines.Add(new AxisStroke{X0=arrowTail.X,Y0=arrowTail.Y,X1=arrowTip.X,Y1=arrowTip.Y});
-                    var base1=new Point2(arrowTip.X-nx*h*0.9+tx*h*0.25,arrowTip.Y-ny*h*0.9+ty*h*0.25);
-                    var base2=new Point2(arrowTip.X-nx*h*0.9-tx*h*0.25,arrowTip.Y-ny*h*0.9-ty*h*0.25);
+                    var base1=new Point2(arrowTip.X-nx2*h*0.9+tx2*h*0.25,arrowTip.Y-ny2*h*0.9+ty2*h*0.25);
+                    var base2=new Point2(arrowTip.X-nx2*h*0.9-tx2*h*0.25,arrowTip.Y-ny2*h*0.9-ty2*h*0.25);
                     g.Arrows.Add(Tuple.Create(arrowTip,base1,base2));
-                    var textAt=new Point2(arrowTail.X-nx*h*0.6-tx*sgn*h*0.5,arrowTail.Y-ny*h*0.6-ty*sgn*h*0.5);
+                    var textAt=new Point2(arrowTail.X-nx2*h*0.6-tx2*sgn*h*0.5,arrowTail.Y-ny2*h*0.6-ty2*sgn*h*0.5);
                     g.Labels.Add(Tuple.Create(textAt,h*1.4,markText));
                 }
+                resolved.Add(new ResolvedSectionCallout{Source=c,AnchorStart=a0,AnchorEnd=b0,Start=a,End=b,StrokeA0=pA,StrokeA1=endA,StrokeB0=pB,StrokeB1=endB,Graphics=g});
+            }
+            return resolved;
+        }
+        public static CalloutGraphics BuildSectionCallouts(IEnumerable<ViewSectionCallout> callouts,IEnumerable<ParametricProjection.Curve2> rawCurves,Func<Guid,string> viewNameLookup,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
+        {
+            var g=new CalloutGraphics();
+            foreach(var item in ResolveSectionCallouts(callouts,rawCurves,viewNameLookup,annotationScale,out unmatched,mark,omittedInstances))
+            {
+                g.ThickLines.AddRange(item.Graphics.ThickLines);
+                g.ThinLines.AddRange(item.Graphics.ThinLines);
+                g.Arrows.AddRange(item.Graphics.Arrows);
+                g.Labels.AddRange(item.Graphics.Labels);
             }
             return g;
         }

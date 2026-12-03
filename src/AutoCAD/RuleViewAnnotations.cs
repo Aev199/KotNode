@@ -9,5 +9,7 @@ namespace KotNode.AutoCAD
             =>(data.Dimensions??new List<ViewDimension>()).Concat(AnnotationRules.Members(data.AnnotationRules).Where(m=>m.Content?.Dimension!=null).Select(m=>m.Content.Dimension));
         internal static IEnumerable<ViewLeader> CachedLeaders(AssemblyViews.ViewData data)
             =>(data.Leaders??new List<ViewLeader>()).Concat(AnnotationRules.Members(data.AnnotationRules).Where(m=>m.Content?.Leader!=null).Select(m=>m.Content.Leader));
+        internal static IEnumerable<ViewSectionCallout> CachedCallouts(AssemblyViews.ViewData data)
+            =>(data.SectionCallouts??new List<ViewSectionCallout>()).Concat(AnnotationRules.Members(data.AnnotationRules).Where(m=>m.Content?.Callout!=null).Select(m=>m.Content.Callout));
     }
 }
