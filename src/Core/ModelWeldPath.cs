@@ -17,6 +17,10 @@ namespace KotNode.Core
         public Vector3 AlongPlate { get; set; }
         public Vector3 AlongPart { get; set; }
         public Vector3 PlateNormal { get; set; }
+        // Derived drawing geometry; never persisted as part of the weld rule.
+        public Vector3 BarOutlineA { get; set; }
+        public Vector3 BarOutlineB { get; set; }
+        public Vector3 BarFlankDirection { get; set; }
         public string FaceKey { get; set; }
     }
 
@@ -67,8 +71,41 @@ namespace KotNode.Core
             // Recover the straight tangent span analytically, using the same
             // trimmed centreline and semantic span key as AddRebar.
             if(part.Kind==PartKind.Rebar)
+            {
                 AddTangentRebarContacts(primary,part,frame,profile,top,faceKey,result);
+                AttachBarFlankOutlines(primary,part,frame,result);
+            }
             return result;
+        }
+
+        // Derive the drawing outline of each real longitudinal flank from
+        // the round bar axis and radius, even when the two roots are distinct.
+        static void AttachBarFlankOutlines(PartInstance primary,PartDefinition part,RigidPlacement frame,
+            List<ModelWeldSegment> result)
+        {
+            var bar=part.Rebar;double radius=bar.Diameter/2;
+            for(int i=0;i<bar.Points.Count-1;i++)
+            {
+                var a=View(primary.Placement.ToWorld(bar.Points[i]),frame);
+                var b=View(primary.Placement.ToWorld(bar.Points[i+1]),frame);
+                var dir=Sub(b,a);double length=Math.Sqrt(dir.Dot(dir));
+                if(length<=Join||Math.Abs(dir.Z)>length*.001)continue;
+                var transverse=Norm(P(-dir.Y,dir.X));
+                var worldTransverse=Sub(frame.ToWorld(transverse),frame.Origin);
+                string key=Source(part,"cut:seg:"+i);
+                foreach(var s in result.Where(s=>s.FaceKey==key))
+                {
+                    var ra=View(s.A,frame);var rb=View(s.B,frame);
+                    double da=Sub(ra,a).Dot(transverse),db=Sub(rb,a).Dot(transverse);
+                    double mid=(da+db)/2;
+                    double orientation=Math.Abs(mid)>Join?mid:s.AlongPlate.Dot(worldTransverse);
+                    if(Math.Abs(orientation)<=E)continue;
+                    double side=orientation>0?1:-1;
+                    s.BarOutlineA=frame.ToWorld(Add(ra,Mul(transverse,side*radius-da)));
+                    s.BarOutlineB=frame.ToWorld(Add(rb,Mul(transverse,side*radius-db)));
+                    s.BarFlankDirection=Mul(worldTransverse,side);
+                }
+            }
         }
 
         static void AddTangentRebarContacts(PartInstance primary,PartDefinition part,RigidPlacement frame,
@@ -230,7 +267,18 @@ namespace KotNode.Core
                 // the root so coincident flank images can be merged normally.
                 double flankOffset=0;
                 var segment=path[i];
-                if(!section&&tangentBarRadius>0&&segment.PlateNormal!=null&&
+                bool outline=!section&&segment.PlateNormal!=null&&Math.Abs(segment.PlateNormal.Dot(normal))>.995&&
+                    segment.BarOutlineA!=null&&segment.BarOutlineB!=null&&segment.BarFlankDirection!=null;
+                if(outline)
+                {
+                    var oa=Offset(segment.BarOutlineA,frame.Origin,-1,null,0);
+                    var ob=Offset(segment.BarOutlineB,frame.Origin,-1,null,0);
+                    pa=new Point2(oa.Dot(frame.AxisX),oa.Dot(frame.AxisY));
+                    pb=new Point2(ob.Dot(frame.AxisX),ob.Dot(frame.AxisY));
+                    dx=pb.X-pa.X;dy=pb.Y-pa.Y;
+                    sx=segment.BarFlankDirection.Dot(frame.AxisX);sy=segment.BarFlankDirection.Dot(frame.AxisY);
+                }
+                else if(!section&&tangentBarRadius>0&&segment.PlateNormal!=null&&
                     Math.Abs(segment.PlateNormal.Dot(normal))>1-1e-6&&TangentFlanks(path,segment))
                 {
                     flankOffset=tangentBarRadius;
@@ -240,8 +288,8 @@ namespace KotNode.Core
                 }
                 // Sample just outside the displayed flank. For all ordinary
                 // seams the sample remains at the actual root.
-                var av=Offset(a,segment.PlateNormal,.05,segment.AlongPlate,flankOffset+.05);
-                var bv=Offset(b,segment.PlateNormal,.05,segment.AlongPlate,flankOffset+.05);
+                var av=Offset(outline?segment.BarOutlineA:a,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
+                var bv=Offset(outline?segment.BarOutlineB:b,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
                 var ranges=visibility==null?new List<Tuple<double,double,bool>>{Tuple.Create(0.0,1.0,false)}:visibility(av,bv);
                 foreach(var range in ranges)
                 {

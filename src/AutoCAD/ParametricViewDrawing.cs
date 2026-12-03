@@ -81,6 +81,8 @@ namespace KotNode.AutoCAD
             var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
             var omitted=new HashSet<Guid>(AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds));
             foreach(var rule in mark.WeldConnectionRules.Where(r=>r.ModelPath!=null&&presentations.Contains(r.Id)))
+            {
+            bool traced=false;
             foreach(var pair in WeldConnections.Resolve(mark,rule))
             {
                 if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
@@ -88,7 +90,16 @@ namespace KotNode.AutoCAD
                 var instance=mark.Instances.Single(i=>i.Id==pair.PrimaryId);
                 var part=mark.Parts.Single(x=>x.Id==instance.PartId);
                 double barRadius=part.Kind==PartKind.Rebar?part.Rebar.Diameter/2:0;
-                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius))yield return c;
+                var projected=ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius).ToList();
+                if(!traced)
+                {
+                    traced=true;
+                    Diagnostics.Step("3D-шов "+data.Name+"; "+part.Kind+"; "+rule.ModelPath.FaceKey+
+                        "; участков="+path.Count+"; контуров стержня="+path.Count(s=>s.BarOutlineA!=null)+
+                        "; проекций="+projected.Count+"; dot="+(path.Count==0?0:Math.Abs(path[0].PlateNormal.Dot(frame.AxisX.Cross(frame.AxisY)))));
+                }
+                foreach(var c in projected)yield return c;
+            }
             }
         }
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)

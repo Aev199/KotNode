@@ -76,6 +76,27 @@ static class ModelWeldTests
         Check(resizedProjection.Any(c=>c.Y0>10.999)&&resizedProjection.Any(c=>c.Y0< -10.999),
             "new diameter moves both projected weld rows");
 
+        // A slightly embedded round bar has two distinct longitudinal roots
+        // inside its silhouette. Both signs must nevertheless lie outside it.
+        foreach(var point in tangentPart.Rebar.Points)point.Z=-9;
+        var embedded=ModelWelds.Contact(mark,tangent.Id,plate.Id,false,tangentPath[0].FaceKey);
+        Check(embedded.Count==2&&embedded.All(s=>s.BarOutlineA!=null)&&
+            embedded.Any(s=>s.A.Y>1)&&embedded.Any(s=>s.A.Y< -1),
+            "partially embedded round bar has distinct longitudinal roots");
+        var embeddedProjection=ModelWelds.Project(embedded,bottomView,false,tangent.Id,tangentId,
+            ModelWelds.CreateVisibility(mark,bottomView,false),11).ToList();
+        Check(embeddedProjection.Count==2&&embeddedProjection.Any(c=>c.Y0>10.999)&&embeddedProjection.Any(c=>c.Y0< -10.999),
+            "distinct roots use both actual bar outlines");
+        var embeddedImage=new ViewWeldOverlay{InstanceId=tangent.Id,SourceKey=ModelWelds.Source(tangentId)};
+        var embeddedStrokes=ViewWelds.Build(embeddedProjection,new[]{embeddedImage},20,out _);
+        Check(embeddedStrokes.Any(s=>s.Y0>11.01||s.Y1>11.01)&&embeddedStrokes.Any(s=>s.Y0< -11.01||s.Y1< -11.01)&&
+            embeddedStrokes.All(s=>Math.Min(s.Y0,s.Y1)>=11-1e-6||Math.Max(s.Y0,s.Y1)<=-11+1e-6),
+            "partially embedded anchor shows two external rows");
+        var nearBottom=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,-Math.Cos(.03),Math.Sin(.03))};
+        var tilted=ModelWelds.Project(embedded,nearBottom,false,tangent.Id,tangentId,null,11).ToList();
+        Check(tilted.Count==2&&tilted.Any(c=>c.Y0>10.9)&&tilted.Any(c=>c.Y0< -10.9),
+            "slightly tilted underside view also separates the two flanks");
+
         var tangentSide=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
         var edgeCurves=ModelWelds.Project(tangentPath,tangentSide,false,tangent.Id,tangentId,null,10).ToList();
         var edgeImage=new ViewWeldOverlay{InstanceId=tangent.Id,SourceKey=ModelWelds.Source(tangentId)};
