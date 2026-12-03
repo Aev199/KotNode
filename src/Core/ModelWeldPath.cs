@@ -221,7 +221,10 @@ namespace KotNode.Core
                 double a,b,c;
                 if(narrow)
                 {
-                    a=size*(.4+.9*fraction);
+                    // The crown must stay outside the circular body, not disappear into it.
+                    // Use the actual outline distance when the longitudinal bar is known.
+                    double distance=s.BarOutlineA==null?0:new Vector3(s.BarOutlineA.X-s.A.X,s.BarOutlineA.Y-s.A.Y,s.BarOutlineA.Z-s.A.Z).Dot(across);
+                    a=Math.Max(size*.4,distance*.65)+size*.9*fraction;
                     b=0;
                     c=lift+(fraction==.5?size*.35:0);
                 }

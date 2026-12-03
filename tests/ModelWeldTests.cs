@@ -101,9 +101,11 @@ static class ModelWeldTests
             var panels=ModelWelds.DisplayPanels(segment,6).ToList();
             Check(display.Count==3&&panels.Count==2&&panels.All(p=>p.Length==4&&
                 (p[1].X-p[0].X)*(p[1].X-p[0].X)>1),"each longitudinal weld flank has two nonzero shaded panels");
-            var first=display[0].Item1;var middle=display[1].Item1;var last=display[2].Item1;
-            Check(Math.Abs(last.Y-first.Y)>4&&middle.Z<Math.Min(first.Z,last.Z)-1,
+            var first=display[0].Item1;var middle=display[1].Item1;var outerRail=display[2].Item1;
+            Check(Math.Abs(outerRail.Y-first.Y)>4&&middle.Z<Math.Min(first.Z,outerRail.Z)-1,
                 "tangent groove has readable width and raised crown");
+            Check(display.All(r=>new[]{r.Item1,r.Item2}.All(p=>p.Y*p.Y+(p.Z+10)*(p.Z+10)>100)),
+                "raised ribbon rails stay outside tangent cylindrical body");
         }
         var tangentId=Guid.NewGuid();
         foreach(var view in new[]{bottomView,new RigidPlacement{AxisX=new Vector3(-1,0,0),AxisY=new Vector3(0,1,0)}})
