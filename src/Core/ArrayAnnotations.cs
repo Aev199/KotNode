@@ -52,13 +52,32 @@ namespace KotNode.Core
             {copy.Secondary.InstanceId=id;copy.Secondary.ArrayRuleId=Guid.Empty;}
             return copy;
         }
+        static int SliceIndex(ArrayAnchorRole role,int explicitIndex,int count)
+        {
+            switch(role){case ArrayAnchorRole.First:return 0;case ArrayAnchorRole.Last:return Math.Max(0,count-1);case ArrayAnchorRole.Middle:return Math.Max(0,(count-1)/2);default:return explicitIndex;}
+        }
         public static List<ViewAnchor> LeaderTargets(ViewLeader leader,AssemblyMark mark)
         {
             if(leader.TargetConnectionRuleId!=Guid.Empty)
             {
                 var connectionRule=mark?.WeldConnectionRules?.FirstOrDefault(r=>r.Id==leader.TargetConnectionRuleId);
                 if(connectionRule==null)return new List<ViewAnchor>();
-                return WeldConnections.Resolve(mark,connectionRule).Select(c=>{
+                var conns=WeldConnections.Resolve(mark,connectionRule);
+                if(leader.TargetSliceKind!=ArraySliceKind.All)
+                {
+                    var scopeRule=mark?.PlacementRules.FirstOrDefault(r=>r.Id==connectionRule.PrimaryScope.ArrayRuleId&&PlacementArrays.IsArray(r.Kind));
+                    if(scopeRule!=null)
+                    {
+                        var cells=ArrayAnchors.Cells(scopeRule);int columns=ArrayAnchors.Columns(scopeRule),rows=(cells.Count+columns-1)/columns;
+                        int target=SliceIndex(leader.TargetSliceRole,leader.TargetSliceIndex,leader.TargetSliceKind==ArraySliceKind.Row?rows:columns);
+                        conns=conns.Where(c=>{
+                            var parts=(c.SlotKey??"").Split(':');
+                            return parts.Length==2&&int.TryParse(parts[0],out var x)&&int.TryParse(parts[1],out var y)&&
+                                (leader.TargetSliceKind==ArraySliceKind.Row?y:x)==target;
+                        }).ToList();
+                    }
+                }
+                return conns.Select(c=>{
                     var anchor=Json.Copy(leader.Target);anchor.WeldId=c.Id;anchor.WeldConnectionRuleId=connectionRule.Id;anchor.WeldConnectionSlot=c.SlotKey;return anchor;
                 }).ToList();
             }
@@ -66,7 +85,14 @@ namespace KotNode.Core
                 return new[]{leader.Target}.Concat(leader.ExtraTargets??new List<ViewAnchor>()).ToList();
             var rule=mark?.PlacementRules.SingleOrDefault(r=>r.Id==leader.TargetArrayId&&PlacementArrays.IsArray(r.Kind));
             if(rule==null)return new List<ViewAnchor>();
-            return ArrayAnchors.Cells(rule).Where(id=>ArrayExclusions.IsActive(mark,id))
+            var list=ArrayAnchors.Cells(rule);
+            if(leader.TargetSliceKind!=ArraySliceKind.All)
+            {
+                int columns=ArrayAnchors.Columns(rule),rows=(list.Count+columns-1)/columns;
+                int target=SliceIndex(leader.TargetSliceRole,leader.TargetSliceIndex,leader.TargetSliceKind==ArraySliceKind.Row?rows:columns);
+                list=list.Where((id,i)=>(leader.TargetSliceKind==ArraySliceKind.Row?i/columns:i%columns)==target).ToList();
+            }
+            return list.Where(id=>ArrayExclusions.IsActive(mark,id))
                 .Select(id=>OnInstance(leader.Target,id)).ToList();
         }
         sealed class Station

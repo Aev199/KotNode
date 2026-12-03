@@ -19,6 +19,7 @@ namespace KotNode.Core
         public ArrayAnchorRole RowRole { get; set; }
         public int Column { get; set; }
         public int Row { get; set; }
+        public ArraySliceKind SliceKind { get; set; }
         public List<ArrayCell> Cells { get; set; }=new List<ArrayCell>();
     }
     // One typed payload. Weld images reference a separate logical connection rule.
@@ -36,7 +37,7 @@ namespace KotNode.Core
         {
             if(Dimension!=null){yield return Dimension.AnchorA;if(Dimension.AnchorB!=null)yield return Dimension.AnchorB;if(Dimension.Vertex!=null)yield return Dimension.Vertex;}
             if(Leader!=null){yield return Leader.Target;foreach(var a in Leader.ExtraTargets??new List<ViewAnchor>())yield return a;}
-            if(Axis!=null)yield return Axis.Center;
+            if(Axis!=null){yield return Axis.Center;if(Axis.End!=null)yield return Axis.End;}
             if(Break!=null){yield return Break.A;yield return Break.B;}
             if(Callout!=null){yield return Callout.Start;yield return Callout.End;}
             if(Weld!=null)foreach(var a in new[]{Weld.SectionAnchor,Weld.SecondSectionAnchor,Weld.EndSectionAnchor,Weld.StartBoundary?.Edge,Weld.EndBoundary?.Edge}.Where(a=>a!=null))yield return a;
@@ -152,7 +153,8 @@ namespace KotNode.Core
             Guard.Require(scope!=null,"Не задана область действия оформления.");
                 Guard.Require(Enum.IsDefined(typeof(AnnotationScopeKind),scope.Kind)&&
                     (scope.Kind==AnnotationScopeKind.Instance?scope.InstanceId!=Guid.Empty:scope.ArrayRuleId!=Guid.Empty),"Не задана область действия оформления.");
-                Guard.Require(Enum.IsDefined(typeof(ArrayAnchorRole),scope.ColumnRole)&&Enum.IsDefined(typeof(ArrayAnchorRole),scope.RowRole)&&scope.Column>=0&&scope.Column<200&&scope.Row>=0&&scope.Row<200,"Повреждена роль оформления.");
+                Guard.Require(Enum.IsDefined(typeof(ArrayAnchorRole),scope.ColumnRole)&&Enum.IsDefined(typeof(ArrayAnchorRole),scope.RowRole)&&
+                    Enum.IsDefined(typeof(ArraySliceKind),scope.SliceKind)&&scope.Column>=0&&scope.Column<200&&scope.Row>=0&&scope.Row<200,"Повреждена роль оформления.");
                 var cells=scope.Cells??new List<ArrayCell>();
                 Guard.Require(cells.Count<=200&&cells.All(c=>c!=null&&c.Column>=0&&c.Column<200&&c.Row>=0&&c.Row<200)&&cells.Select(c=>c.Column+":"+c.Row).Distinct().Count()==cells.Count&&
                     (scope.Kind!=AnnotationScopeKind.SelectedCells||cells.Count>0),"Неверные выбранные ячейки оформления.");
@@ -170,6 +172,17 @@ namespace KotNode.Core
             if(a.InstanceId==from){a.InstanceId=to;a.ArrayRuleId=Guid.Empty;}
             Remap(a.Secondary,from,to);
         }
+        internal static bool MatchesSlice(AnnotationScope scope,PlacementRule array,int x,int y)
+        {
+            if(scope==null||scope.SliceKind==ArraySliceKind.All||array==null)return true;
+            int columns=ArrayAnchors.Columns(array),rows=(ArrayAnchors.Cells(array).Count+columns-1)/columns;
+            int count=scope.SliceKind==ArraySliceKind.Row?rows:columns;
+            var role=scope.SliceKind==ArraySliceKind.Row?scope.RowRole:scope.ColumnRole;
+            int idx=scope.SliceKind==ArraySliceKind.Row?scope.Row:scope.Column;
+            int target;
+            switch(role){case ArrayAnchorRole.First:target=0;break;case ArrayAnchorRole.Last:target=Math.Max(0,count-1);break;case ArrayAnchorRole.Middle:target=Math.Max(0,(count-1)/2);break;default:target=idx;break;}
+            return (scope.SliceKind==ArraySliceKind.Row?y:x)==target;
+        }
         internal static IEnumerable<KeyValuePair<string,Guid>> Targets(AssemblyMark mark,AnnotationRule rule)
         {
             var scope=rule.Scope;
@@ -186,6 +199,7 @@ namespace KotNode.Core
             {
                 int x=i%columns,y=i/columns;
                 if(scope.Kind==AnnotationScopeKind.SelectedCells&&!(scope.Cells??new List<ArrayCell>()).Any(c=>c.Column==x&&c.Row==y))continue;
+                if(scope.Kind==AnnotationScopeKind.Array&&!MatchesSlice(scope,array,x,y))continue;
                 yield return new KeyValuePair<string,Guid>(x+":"+y,cells[i]);
             }
         }
@@ -205,8 +219,15 @@ namespace KotNode.Core
                     if(connectionRule==null){result.LostRules++;continue;}
                     Guard.Require(rule.SourceInstanceId==connectionRule.SourcePrimaryId,"Исходная деталь изображения не совпадает с соединением.");
                     Guard.Require(new[]{rule.Template.Weld.InstanceId}.Concat(rule.Template.Anchors().SelectMany(ReferenceInstances)).All(id=>id==connectionRule.SourcePrimaryId||id==connectionRule.SourceSecondaryId),"Кромки изображения должны принадлежать двум участникам соединения.");
+                    var sliceArray=rule.Scope.Kind==AnnotationScopeKind.Array&&rule.Scope.SliceKind!=ArraySliceKind.All
+                        ?mark.PlacementRules.FirstOrDefault(r=>r.Id==rule.Scope.ArrayRuleId&&PlacementArrays.IsArray(r.Kind)):null;
                     foreach(var connection in WeldConnections.Resolve(mark,connectionRule))
                     {
+                        if(sliceArray!=null)
+                        {
+                            var xy=(connection.SlotKey??"").Split(':');
+                            if(xy.Length!=2||!int.TryParse(xy[0],out var sx)||!int.TryParse(xy[1],out var sy)||!MatchesSlice(rule.Scope,sliceArray,sx,sy))continue;
+                        }
                         if(connection.State!=AnnotationReferenceState.Active){if(connection.State==AnnotationReferenceState.Lost)result.LostRules++;continue;}
                         var member=rule.Members!=null&&rule.Members.TryGetValue(connection.SlotKey,out var existing)?existing:null;
                         if(member?.Suppressed==true)continue;

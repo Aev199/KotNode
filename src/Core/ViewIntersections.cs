@@ -46,6 +46,11 @@ namespace KotNode.Core
         public static Point2 Resolve(ViewAnchor anchor,IList<ParametricProjection.Curve2> curves,AssemblyMark mark)
         {
             var second=ArrayAnchors.Current(mark,anchor.Secondary);if(second==null)return null;
+            if(anchor.AllowExtension)
+            {
+                var first=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=anchor.InstanceId,SourceKey=anchor.SourceKey,Param=anchor.Param};
+                return WeldSections.TryCorner(first,second,curves,out var corner,out _,out _,true)?corner:null;
+            }
             Point2 best=null;double score=double.PositiveInfinity;
             foreach(var a in curves.Where(c=>!c.Circular&&c.InstanceId==anchor.InstanceId&&c.SourceKey==anchor.SourceKey))
             foreach(var b in curves.Where(c=>!c.Circular&&c.InstanceId==second.InstanceId&&c.SourceKey==second.SourceKey))

@@ -87,6 +87,9 @@ namespace KotNode.AutoCAD
             public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
             public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
             public int UnmatchedAnnotations { get; set; }
+            public bool ShowTitle { get; set; }
+            public string TitleOverride { get; set; }
+            public double? TitleOffsetY { get; set; }
         }
         internal sealed class Entry
         {

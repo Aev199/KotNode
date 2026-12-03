@@ -59,7 +59,7 @@ namespace KotNode.AutoCAD
             foreach(var weld in d.Welds??new List<ViewWeldOverlay>()){result.Add(weld.StartBoundary?.Edge);result.Add(weld.EndBoundary?.Edge);}
             foreach(var item in d.Breaks??new List<ViewBreak>()){result.Add(item.A);result.Add(item.B);}
             foreach(var leader in d.Leaders??new List<ViewLeader>()){result.Add(leader.Target);result.AddRange(leader.ExtraTargets??new List<ViewAnchor>());}
-            foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
+            foreach(var axis in d.Axes??new List<ViewAxisMark>()){result.Add(axis.Center);result.Add(axis.End);}
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
             result.AddRange((d.AnnotationRules??new List<AnnotationRule>()).SelectMany(r=>r.Template.Anchors()));
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
@@ -217,6 +217,27 @@ namespace KotNode.AutoCAD
                     var txt=new DBText{TextString=lbl.Item3,Position=new Point3d(lbl.Item1.X,lbl.Item1.Y,0),Height=lbl.Item2,TextStyleId=textStyle,Layer=CadPalette.SectionMarks};
                     txt.SetDatabaseDefaults(db);txt.Layer=CadPalette.SectionMarks;txt.ColorIndex=256;
                     block.AppendEntity(txt);tr.AddNewlyCreatedDBObject(txt,true);
+                }
+            }
+            if(data.ShowTitle&&chains.Count>0)
+            {
+                string title=string.IsNullOrWhiteSpace(data.TitleOverride)?data.Name:data.TitleOverride;
+                if(!string.IsNullOrWhiteSpace(title))
+                {
+                    var textStyle=ViewAnnotationDrawing.TextStyleId(db,tr);
+                    var pts=chains.SelectMany(ch=>ch.Segments).SelectMany(s=>new[]{s.At(0),s.At(.5),s.At(1)}).ToList();
+                    double minX=pts.Min(p=>p.X),maxX=pts.Max(p=>p.X),maxY=pts.Max(p=>p.Y);
+                    double titleY=maxY+(data.TitleOffsetY??(8.0*scale));
+                    var mt=new MText();
+                    mt.SetDatabaseDefaults(db);
+                    mt.TextStyleId=textStyle;
+                    mt.TextHeight=3.5*scale;
+                    mt.Attachment=AttachmentPoint.BottomCenter;
+                    mt.Location=new Point3d((minX+maxX)/2,titleY,0);
+                    mt.Contents=title;
+                    mt.Layer=CadPalette.SectionMarks;
+                    mt.ColorIndex=256;
+                    block.AppendEntity(mt);tr.AddNewlyCreatedDBObject(mt,true);
                 }
             }
             if(data.NoHatch)return id;

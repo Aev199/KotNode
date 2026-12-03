@@ -42,7 +42,7 @@ namespace KotNode.AutoCAD
                         Pipe=new PipeShape{OuterDiameter=20,Thickness=2,Length=200}},new RigidPlacement());
                     mark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.LinearArray,TargetInstanceId=seed.Id,ExprX="500",ExprCount="2"});
                     ParametricEngine.Solve(mark);
-                    var refs=AssemblyDrawing.Synchronize(db,tr,mark);AssemblyDrawing.Save(db,tr,mark);
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
                     var reference=AssemblyViews.Create(db,tr,mark,refs,new AssemblyViews.ViewData{Name="Массив",Frame=new RigidPlacement(),AnnotationScale=20,ParametricPrototype=true},Point3d.Origin);
                     var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     var anchor=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1};
@@ -73,8 +73,9 @@ namespace KotNode.AutoCAD
                         "Comb grip repair restores the rail without moving the arrow",log);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(Math.Abs(entry.Data.Leaders[0].CombLanding.X+30)<1e-5&&Math.Abs(entry.Data.Leaders[0].CombLanding.Y+55)<1e-5,"Moved comb shelf persists after associative regeneration",log);
-                    mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
-                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    var growDraft=KotNode.Core.Json.Copy(mark);growDraft.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(growDraft);
+                    ParametricCommands.ApplyParameterDraft(db,tr,mark,growDraft,refs);
+                    entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     Assert(entities().OfType<Dimension>().Count()==2&&entities().OfType<MLeader>().Count()==1,"Native interval and tooth counts follow array growth",log);
                     var lastId=ArrayAnchors.Cells(mark.PlacementRules.Last()).Last();
                     var lastAnchor=KotNode.Core.Json.Copy(anchor);lastAnchor.InstanceId=lastId;
@@ -122,10 +123,13 @@ namespace KotNode.AutoCAD
                     Assert(Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&repeated.Members["1:0"].Edits.Fields.Contains("OffsetY"),
                         "Native dimension grip becomes an individual rule override",log);
                     repeated.Members["2:0"].Suppressed=true;
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
                     foreach(var count in new[]{2,4})
                     {
-                        mark.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
-                        AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                        var countDraft=KotNode.Core.Json.Copy(mark);countDraft.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(countDraft);
+                        ParametricCommands.ApplyParameterDraft(db,tr,mark,countDraft,refs);
+                        entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                        repeated=entry.Data.AnnotationRules.Single(r=>r.Id==repeated.Id);
                     }
                     Assert(entities().OfType<Dimension>().Count()==3&&Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&
                         !entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==repeated.Members["2:0"].Id),
@@ -140,7 +144,7 @@ namespace KotNode.AutoCAD
                     Assert(entities().Count==0,"Removing an explicit rule erases all its native results",log);
                     var support=mark.AddPart(new PartDefinition{Name="Опора соединений",Kind=PartKind.RectangularPlate,
                         Plate=new RectangularPlateShape{Length=2500,Width=200,Thickness=12}},new RigidPlacement());
-                    refs=AssemblyDrawing.Synchronize(db,tr,mark);mark.Schema=Math.Max(mark.Schema,31);
+                    refs=AssemblyDrawing.Synchronize(db,tr,mark,true);mark.Schema=Math.Max(mark.Schema,31);
                     var weldDefinition=new WeldDefinition{LegMm=5,Style=ViewWeldStyle.Factory};mark.WeldDefinitions.Add(weldDefinition);
                     var connectionRule=new WeldConnectionRule{SourcePrimaryId=seed.Id,SourceSecondaryId=support.Id,DefinitionId=weldDefinition.Id,FixedSecondaryId=support.Id,
                         PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id}};
@@ -156,10 +160,13 @@ namespace KotNode.AutoCAD
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Assert(entities().OfType<MLeader>().Count()==2&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0,
                         "Logical connection produces native weld graphics and an independent leader",log);
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
                     foreach(var count in new[]{2,5})
                     {
-                        mark.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
-                        AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                        var countDraft=KotNode.Core.Json.Copy(mark);countDraft.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(countDraft);
+                        ParametricCommands.ApplyParameterDraft(db,tr,mark,countDraft,refs);
+                        entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                        weldPresentation=entry.Data.AnnotationRules.Single(r=>r.Id==weldPresentation.Id);
                         Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==count&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0&&
                             entities().OfType<MLeader>().Count()==(count==2?1:2),"Native weld rule grows and restores its logical leader at count "+count,log);
                         var combEntity=entities().OfType<MLeader>().Single(l=>ViewAnnotationDrawing.ReadTag(l,tr)?.AnnotationId==automaticWeldLeader.Id);
@@ -201,7 +208,7 @@ namespace KotNode.AutoCAD
                     var mark=new AssemblyMark{Schema=31};
                     var seed=mark.AddPart(new PartDefinition{Name="Пластина",Kind=PartKind.RectangularPlate,
                         Plate=new RectangularPlateShape{Length=120,Width=80,Thickness=8}},new RigidPlacement());
-                    var refs=AssemblyDrawing.Synchronize(db,tr,mark);AssemblyDrawing.Save(db,tr,mark);
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
                     for(int n=0;n<2;n++)
                     {
                         var data=new AssemblyViews.ViewData{Name="Восстановление "+n,Frame=new RigidPlacement(),ParametricPrototype=true,AnnotationScale=20};
@@ -494,6 +501,7 @@ namespace KotNode.AutoCAD
                         Assert(nativeWeld.ArrowSymbolId==selectedArrow&&weldAnnotation.HasArrowOverride&&
                             KotNode.Core.Json.Copy(weldAnnotation).ArrowBlockHandle==selectedArrow.Handle.ToString(),
                             "Manual native arrow type survives repeated rebuilds and serialization",log);
+                        weldAnnotation.HasArrowOverride=false;weldAnnotation.ArrowBlockHandle=null;
                         var angular=new ViewDimension{Kind=ViewDimensionKind.Angular,Vertex=snapCenter.Anchor,
                             AnchorA=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=0},
                             AnchorB=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=.125},OffsetX=80,OffsetY=40};

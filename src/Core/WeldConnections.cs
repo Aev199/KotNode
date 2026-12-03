@@ -95,7 +95,12 @@ namespace KotNode.Core
                 }
                 yield break;
             }
-            for(int i=0;i<cells.Count;i++)yield return new Slot{Key=i%count+":"+i/count,Id=cells[i],X=i%count,Y=i/count};
+            for(int i=0;i<cells.Count;i++)
+            {
+                int sx=i%count,sy=i/count;
+                if(!AnnotationRules.MatchesSlice(scope,array,sx,sy))continue;
+                yield return new Slot{Key=sx+":"+sy,Id=cells[i],X=sx,Y=sy};
+            }
             foreach(var cell in array.DormantCells??new List<ArraySlotIdentity>())
                 yield return new Slot{Key=cell.Column+":"+cell.Row,Id=cell.InstanceId,X=cell.Column,Y=cell.Row};
         }

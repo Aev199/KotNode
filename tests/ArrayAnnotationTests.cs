@@ -122,5 +122,106 @@ static class ArrayAnnotationTests
         m.AnnotationScale=50;m.Schema=22;m.Validate();Check(Json.Copy(m).AnnotationScale==50,"node scale persists in model JSON");
         foreach(var value in new[]{0.0,-1,1001,double.NaN,double.PositiveInfinity})
         {var bad=Json.Copy(m);bad.AnnotationScale=value;bool rejected=false;try{bad.Validate();}catch(InvalidDataException){rejected=true;}Check(rejected,"reject invalid node scale "+value);}
+
+        // Row/column sliced comb leaders, arbitrary grid sizes (1x1..5x6), weld rules, and inclined axes
+        var gm=new AssemblyMark{Schema=31};
+        gm.Parameters.Add(new MarkParameter{Name="Nx",Value=3});
+        gm.Parameters.Add(new MarkParameter{Name="Ny",Value=4});
+        var plate=gm.AddPart(new PartDefinition{Name="Плита",Position="1",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=2000,Width=2000,Thickness=22}},new RigidPlacement());
+        var rebar=gm.AddPart(new PartDefinition{Name="Анкер",Position="6",IncludeInSpec=true,Kind=PartKind.Rebar,
+            Rebar=new RebarShape{Diameter=20,BendRadii=new List<double>{90},Points=new List<Vector3>{new Vector3(0,0,0),new Vector3(100,0,0),new Vector3(100,0,-800)}}},
+            new RigidPlacement{Origin=new Vector3(200,200,0)});
+        gm.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.RectangularArray,TargetInstanceId=rebar.Id,ExprX="300",ExprY="300",ExprCount="Nx",ExprCountY="Ny"});
+        ParametricEngine.Solve(gm);
+        var gRule=gm.PlacementRules.Single();
+        var gDef=new WeldDefinition{LegMm=6,Style=ViewWeldStyle.Factory};gm.WeldDefinitions.Add(gDef);
+        var gConn=new WeldConnectionRule{SourcePrimaryId=rebar.Id,SourceSecondaryId=plate.Id,FixedSecondaryId=plate.Id,DefinitionId=gDef.Id,
+            PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=gRule.Id}};
+        gm.WeldConnectionRules.Add(gConn);
+        var gCurves=ParametricProjection.BuildStable(gm,new RigidPlacement(),false,true).Curves;
+        var rebarEdge=gCurves.First(c=>c.InstanceId==rebar.Id&&ViewLineOverrides.HasSource(c));
+        var gWeldPres=new AnnotationRule{Schema=2,OwnerViewId=Guid.NewGuid(),SourceInstanceId=rebar.Id,ConnectionRuleId=gConn.Id,Scope=Json.Copy(gConn.PrimaryScope),
+            Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=rebar.Id,SourceKey=rebarEdge.SourceKey,DefinitionId=gDef.Id}}};
+        var gRowPos=new ViewLeader{Kind=ViewLeaderKind.Position,Target=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=rebar.Id,Axis=0,Sign=1},
+            TargetArrayId=gRule.Id,TargetSliceKind=ArraySliceKind.Row,TargetSliceRole=ArrayAnchorRole.Last,LandingOffsetX=80,LandingOffsetY=-100};
+        var gRowWeldSample=AnnotationRules.Expand(gm,gWeldPres.OwnerViewId,new[]{gWeldPres},false).Welds.First();
+        var gRowWeld=new ViewLeader{Kind=ViewLeaderKind.Weld,Target=WeldConnections.Anchor(gRowWeldSample),
+            TargetConnectionRuleId=gConn.Id,TargetSliceKind=ArraySliceKind.Row,TargetSliceRole=ArrayAnchorRole.First,
+            FullWeldLabel=true,WeldDesignation="Н1-Рш",WeldStandard="ГОСТ 14098-91",LandingOffsetX=80,LandingOffsetY=120};
+        var gChainX=new ViewDimension{Kind=ViewDimensionKind.Horizontal,AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=rebar.Id,Axis=0,Sign=1},
+            OffsetY=-80,Chain=new ViewDimensionChain{ArrayRuleId=gRule.Id,AcrossColumns=true,
+                Start=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=plate.Id,Axis=0,Sign=-1},
+                End=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=plate.Id,Axis=0,Sign=1}}};
+        foreach(var cfg in new[]{Tuple.Create(3,4),Tuple.Create(1,1),Tuple.Create(1,4),Tuple.Create(4,1),Tuple.Create(5,6),Tuple.Create(3,4)})
+        {
+            gm.Parameters[0].Value=cfg.Item1;gm.Parameters[1].Value=cfg.Item2;ParametricEngine.Solve(gm);
+            var curCurves=ParametricProjection.BuildStable(gm,new RigidPlacement(),false,true).Curves;
+            var expandedWelds=AnnotationRules.Expand(gm,gWeldPres.OwnerViewId,new[]{gWeldPres},false).Welds;
+            var resolvedWeldLeaders=ViewAnnotations.ResolveLeaders(new[]{gRowWeld},gm,curCurves,expandedWelds,20,out var lLostW);
+            var resolvedPosLeaders=ViewAnnotations.ResolveLeaders(new[]{gRowPos},gm,curCurves,expandedWelds,20,out var lLostP);
+            var resolvedGridX=ViewAnnotations.ResolveDimensions(new[]{gChainX},curCurves,expandedWelds,20,out var lLostD,null,gm);
+            Check(expandedWelds.Count==cfg.Item1*cfg.Item2&&lLostW==0&&lLostP==0&&lLostD==0&&
+                resolvedWeldLeaders.Single().Tips.Count==cfg.Item1&&resolvedPosLeaders.Single().Tips.Count==cfg.Item1&&
+                resolvedGridX.Count==cfg.Item1+1,"grid "+cfg.Item1+"x"+cfg.Item2+" keeps row-sliced combs, weld count and chain with zero unmatched");
+        }
+        // Out-of-cut-plane active cells on section view skip without false unmatched
+        var oneRowIds=ArrayAnchors.Cells(gm.PlacementRules.Single()).Take(3).ToList();
+        var sectionOnlyCurves=ParametricProjection.BuildStable(gm,new RigidPlacement(),false,true).Curves
+            .Where(c=>oneRowIds.Contains(c.InstanceId)||c.InstanceId==plate.Id).ToList();
+        var allRowsPos=new ViewLeader{Kind=ViewLeaderKind.Position,Target=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=rebar.Id,Axis=0,Sign=1},
+            TargetArrayId=gRule.Id,LandingOffsetX=80,LandingOffsetY=-100};
+        var partialSec=ViewAnnotations.ResolveLeaders(new[]{allRowsPos},gm,sectionOnlyCurves,null,20,out var secLost);
+        Check(secLost==0&&partialSec.Single().Tips.Count==3,"section view seeing only one row skips unprojected active cells without unmatched");
+        ViewAnnotations.ResolveLeaders(new[]{allRowsPos},gm,new List<ParametricProjection.Curve2>(),null,20,out var allMissingLost);
+        Check(allMissingLost>0,"completely absent curves still report lost array leader");
+        // Inclined centerline axis and SingleArrow view-direction callout
+        var inclPlate=new AssemblyMark();
+        var bar=inclPlate.AddPart(new PartDefinition{Name="Труба",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=100,Width=20,Thickness=10}},new RigidPlacement());
+        var iCurves=new List<ParametricProjection.Curve2>{
+            new ParametricProjection.Curve2{InstanceId=bar.Id,SourceKey="top:edge:0",X0=0,Y0=0,X1=86.602540378,Y1=50,SourceFrom=0,SourceTo=1}};
+        var iAxis=new ViewAxisMark{OverhangScale=1,
+            Center=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=0},
+            End=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=1}};
+        var axStrokes=ViewAnnotations.BuildAxes(new[]{iAxis},iCurves,20,out var axLost,inclPlate);
+        Check(axLost==0&&axStrokes.Count==1&&Math.Abs((axStrokes[0].X1-axStrokes[0].X0)-(100+40)*Math.Cos(Math.PI/6))<1e-5&&
+            Math.Abs((axStrokes[0].Y1-axStrokes[0].Y0)-(100+40)*Math.Sin(Math.PI/6))<1e-5,"inclined axis extends with overhang along rotated endpoints");
+        var singleCallout=new ViewSectionCallout{Label="Вид Г",SingleArrow=true,DirectionSign=1,
+            Start=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=0},
+            End=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=bar.Id,SourceKey="top:edge:0",Param=1}};
+        var cg=ViewAnnotations.BuildSectionCallouts(new[]{singleCallout},iCurves,null,20,out var cLost,inclPlate);
+        Check(cLost==0&&cg.ThickLines.Count==0&&cg.ThinLines.Count==1&&cg.Arrows.Count==1&&cg.Labels.Single().Item3=="Г","single-arrow callout renders arrow and short view letter without thick cut strokes");
+
+        // AnnotationScope.SliceKind filters AnnotationRule (Line and Weld) to front row across 3x4 -> 5x6
+        var rowLineRule=new AnnotationRule{OwnerViewId=gWeldPres.OwnerViewId,SourceInstanceId=rebar.Id,
+            Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=gRule.Id,SliceKind=ArraySliceKind.Row,RowRole=ArrayAnchorRole.First},
+            Template=new AnnotationTemplate{Line=new ViewLineOverride{InstanceId=rebar.Id,SourceKey="anchor",Mode=ViewLineMode.Hidden,Scope=ViewLineScope.Edge}}};
+        var rowWeldRule=new AnnotationRule{Schema=2,OwnerViewId=gWeldPres.OwnerViewId,SourceInstanceId=rebar.Id,ConnectionRuleId=gConn.Id,
+            Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=gRule.Id,SliceKind=ArraySliceKind.Row,RowRole=ArrayAnchorRole.First},
+            Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=rebar.Id,SourceKey=rebarEdge.SourceKey,DefinitionId=gDef.Id}}};
+        gm.Parameters[0].Value=5;gm.Parameters[1].Value=6;ParametricEngine.Solve(gm);
+        var sliceExp=AnnotationRules.Expand(gm,gWeldPres.OwnerViewId,new[]{rowLineRule,rowWeldRule},false);
+        Check(sliceExp.Lines.Count==5&&sliceExp.Welds.Count==5&&sliceExp.LostRules==0,"AnnotationScope.SliceKind=Row isolates only front row (5 of 30) for lines and welds");
+
+        // EdgeIntersection with AllowExtension=true resolves virtual corner for Angular dimensions across a bend gap
+        var gapId=Guid.NewGuid();var platId=Guid.NewGuid();
+        double s30=Math.Sin(Math.PI/6),c30=Math.Cos(Math.PI/6);
+        var extCurves=new List<ParametricProjection.Curve2>{
+            new ParametricProjection.Curve2{InstanceId=platId,SourceKey="plat:bot",X0=0,Y0=0,X1=200,Y1=0,SourceFrom=0,SourceTo=1},
+            new ParametricProjection.Curve2{InstanceId=gapId,SourceKey="bar:leg",X0=100,Y0=-13.4,X1=100-200*c30,Y1=-13.4-200*s30,SourceFrom=0,SourceTo=1}
+        };
+        var strictVtx=new ViewAnchor{Kind=ViewAnchorKind.EdgeIntersection,InstanceId=gapId,SourceKey="bar:leg",Param=0.5,
+            Secondary=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=platId,SourceKey="plat:bot",Param=0.1}};
+        var extVtx=new ViewAnchor{Kind=ViewAnchorKind.EdgeIntersection,InstanceId=gapId,SourceKey="bar:leg",Param=0.5,AllowExtension=true,
+            Secondary=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=platId,SourceKey="plat:bot",Param=0.1}};
+        var legEnd=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=gapId,SourceKey="bar:leg",Param=0.5};
+        var platEnd=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=platId,SourceKey="plat:bot",Param=0.05};
+        ViewAnnotations.ResolveDimensions(new[]{new ViewDimension{Kind=ViewDimensionKind.Angular,Vertex=strictVtx,AnchorA=platEnd,AnchorB=legEnd}},extCurves,null,20,out var strictLost);
+        var extDims=ViewAnnotations.ResolveDimensions(new[]{new ViewDimension{Kind=ViewDimensionKind.Angular,Vertex=extVtx,AnchorA=platEnd,AnchorB=legEnd}},extCurves,null,20,out var extLost);
+        Check(strictLost==1&&extLost==0&&extDims.Count==1,"EdgeIntersection AllowExtension=true resolves non-touching bend corner");
+        double ux=extDims[0].A.X-extDims[0].Center.X,uy=extDims[0].A.Y-extDims[0].Center.Y;
+        double vx=extDims[0].B.X-extDims[0].Center.X,vy=extDims[0].B.Y-extDims[0].Center.Y;
+        double angDeg=Math.Acos((ux*vx+uy*vy)/(Math.Sqrt(ux*ux+uy*uy)*Math.Sqrt(vx*vx+vy*vy)))*180.0/Math.PI;
+        Check(Math.Abs(angDeg-30.0)<1e-4,"Angular dimension over AllowExtension virtual corner measures exact 30 degrees");
     }
 }

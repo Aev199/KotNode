@@ -32,6 +32,9 @@ namespace KotNode.Core
         public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
         public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
         public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
+        public bool ShowTitle { get; set; }
+        public string TitleOverride { get; set; }
+        public double? TitleOffsetY { get; set; }
     }
     public sealed class NodeFamilyTemplate
     {
@@ -67,7 +70,7 @@ namespace KotNode.Core
                     .Concat((v.Welds??new List<ViewWeldOverlay>()).SelectMany(w=>new[]{w.StartBoundary?.Edge,w.EndBoundary?.Edge}))
                     .Concat((v.Breaks??new List<ViewBreak>()).SelectMany(b=>new[]{b.A,b.B}))
                     .Concat((v.Leaders??new List<ViewLeader>()).SelectMany(l=>new[]{l.Target}.Concat(l.ExtraTargets??new List<ViewAnchor>())))
-                    .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
+                    .Concat((v.Axes??new List<ViewAxisMark>()).SelectMany(a=>new[]{a.Center,a.End}))
                     .Concat((v.SectionCallouts??new List<ViewSectionCallout>()).SelectMany(c=>new[]{c.Start,c.End}));
                 Guard.Require(Schema>=2||!anchors.Any(a=>a!=null&&a.ArrayRuleId!=Guid.Empty),"Роли массива требуют семейства версии 2 (Knot 0.3.15).");
             }

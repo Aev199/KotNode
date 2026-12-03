@@ -24,6 +24,7 @@ namespace KotNode.Core
         public Guid WeldConnectionRuleId { get; set; }
         public string WeldConnectionSlot { get; set; }
         public ViewAnchor Secondary { get; set; }
+        public bool AllowExtension { get; set; }
     }
     public sealed class AnchorSnap
     {
@@ -49,6 +50,7 @@ namespace KotNode.Core
         public int Precision { get; set; }
     }
     public enum ViewLeaderKind { Position=0, Weld=1, Note=2 }
+    public enum ArraySliceKind { All=0, Row=1, Column=2 }
     public sealed class ViewLeader
     {
         public Guid Id { get; set; }=Guid.NewGuid();
@@ -57,6 +59,9 @@ namespace KotNode.Core
         public List<ViewAnchor> ExtraTargets { get; set; }=new List<ViewAnchor>();
         public Guid TargetArrayId { get; set; }
         public Guid TargetConnectionRuleId { get; set; }
+        public ArraySliceKind TargetSliceKind { get; set; }
+        public ArrayAnchorRole TargetSliceRole { get; set; }
+        public int TargetSliceIndex { get; set; }
         public Point2 CombLanding { get; set; }
         public double LandingOffsetX { get; set; }
         public double LandingOffsetY { get; set; }
@@ -72,6 +77,7 @@ namespace KotNode.Core
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public ViewAnchor Center { get; set; }
+        public ViewAnchor End { get; set; }
         public bool Horizontal { get; set; }=true;
         public bool Vertical { get; set; }=true;
         public double OverhangScale { get; set; }=2.5;
@@ -84,6 +90,7 @@ namespace KotNode.Core
         public ViewAnchor Start { get; set; }
         public ViewAnchor End { get; set; }
         public int DirectionSign { get; set; }=1;
+        public bool SingleArrow { get; set; }
     }
     public sealed class ResolvedDimension
     {
@@ -168,6 +175,8 @@ namespace KotNode.Core
                 !Guard.Finite(l.LandingOffsetX)||!Guard.Finite(l.LandingOffsetY))
                 throw new InvalidDataException("Повреждена запись ассоциативной выноски.");
             if(l.CombLanding!=null&&(!Guard.Finite(l.CombLanding.X)||!Guard.Finite(l.CombLanding.Y)))throw new InvalidDataException("Повреждено положение общей полки.");
+            Guard.Require(Enum.IsDefined(typeof(ArraySliceKind),l.TargetSliceKind)&&
+                Enum.IsDefined(typeof(ArrayAnchorRole),l.TargetSliceRole)&&l.TargetSliceIndex>=0,"Повреждена фильтрация гребёнки массива.");
             ValidateAnchor(l.Target);
             if(l.TargetConnectionRuleId!=Guid.Empty&&(l.Kind!=ViewLeaderKind.Weld||l.Target.WeldConnectionRuleId!=l.TargetConnectionRuleId||l.TargetArrayId!=Guid.Empty))throw new InvalidDataException("Гребёнка соединений требует правила соединения и соответствующего шаблона привязки.");
             foreach(var target in l.ExtraTargets??new List<ViewAnchor>())ValidateAnchor(target);
@@ -483,13 +492,13 @@ namespace KotNode.Core
                 }
                 var targets=l.Kind==ViewLeaderKind.Weld&&l.TargetArrayId!=Guid.Empty
                     ?ArrayWeldAnnotations.Targets(l,mark,weldList):ArrayAnnotations.LeaderTargets(l,mark);
-                var tips=new List<Point2>();ViewAnchor first=null;
+                var tips=new List<Point2>();ViewAnchor first=null;int unresolvedActive=0;
                 foreach(var target in targets)
                 {
                     var state=lifecycle.Anchor(target);
                     if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                     var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);
-                    if(point==null){if(l.TargetConnectionRuleId==Guid.Empty)unmatched++;continue;}
+                    if(point==null){if(l.TargetConnectionRuleId==Guid.Empty&&l.TargetArrayId==Guid.Empty)unmatched++;else unresolvedActive++;continue;}
                     if(tips.Any(p=>Dist(p,point)<1e-6))continue;
                     if(first!=null&&l.Kind!=ViewLeaderKind.Weld&&string.IsNullOrWhiteSpace(l.CustomText))
                     {
@@ -508,7 +517,7 @@ namespace KotNode.Core
                     }
                     if(first==null)first=target;tips.Add(point);
                 }
-                if(tips.Count==0){if(targets.Count==0)unmatched++;continue;}
+                if(tips.Count==0){if(targets.Count==0||unresolvedActive>0)unmatched++;continue;}
                 var tip=tips[0];var landing=l.CombLanding??new Point2(tip.X+l.LandingOffsetX,tip.Y+l.LandingOffsetY);
                 var label=Json.Copy(l);label.Target=first;
                 result.Add(new ResolvedLeader{Source=l,Tip=tip,Tips=tips,Landing=landing,Text=FormatLeaderText(label,mark,weldList)});
@@ -525,6 +534,19 @@ namespace KotNode.Core
             foreach(var ax in axes)
             {
                 ValidateAnchor(ax.Center);
+                if(ax.End!=null)
+                {
+                    ValidateAnchor(ax.End);
+                    var pairState=AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(ax.Center),lifecycle.Anchor(ax.End)});
+                    if(pairState!=AnnotationReferenceState.Active){if(pairState==AnnotationReferenceState.Lost)unmatched++;continue;}
+                    var p0=ResolveAnchor(ax.Center,curves,null,scale,out _,null,mark);
+                    var p1=ResolveAnchor(ax.End,curves,null,scale,out _,null,mark);
+                    if(p0==null||p1==null||Dist(p0,p1)<=1e-6){unmatched++;continue;}
+                    double len=Dist(p0,p1),tx=(p1.X-p0.X)/len,ty=(p1.Y-p0.Y)/len;
+                    double over=(ax.OverhangScale>0?ax.OverhangScale:2.5)*scale;
+                    result.Add(new AxisStroke{X0=p0.X-tx*over,Y0=p0.Y-ty*over,X1=p1.X+tx*over,Y1=p1.Y+ty*over});
+                    continue;
+                }
                 var state=lifecycle.Anchor(ax.Center);
                 if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 var center=ResolveAnchor(ax.Center,curves,null,scale,out var r,null,mark);
@@ -560,6 +582,20 @@ namespace KotNode.Core
                 var pB=new Point2(b.X+tx*over,b.Y+ty*over);
                 string label=c.TargetViewId!=Guid.Empty&&viewNameLookup!=null?viewNameLookup(c.TargetViewId):null;
                 if(string.IsNullOrWhiteSpace(label))label=string.IsNullOrWhiteSpace(c.Label)?"1":c.Label;
+                if(c.SingleArrow)
+                {
+                    string viewLetter=string.IsNullOrWhiteSpace(c.Label)?label.Trim():c.Label.Trim();
+                    if(viewLetter.StartsWith("Вид ",StringComparison.OrdinalIgnoreCase))viewLetter=viewLetter.Substring(4).Trim();
+                    var arrowTip=new Point2((a.X+b.X)/2,(a.Y+b.Y)/2);
+                    var arrowTail=new Point2(arrowTip.X-nx*h*4.5,arrowTip.Y-ny*h*4.5);
+                    g.ThinLines.Add(new AxisStroke{X0=arrowTail.X,Y0=arrowTail.Y,X1=arrowTip.X,Y1=arrowTip.Y});
+                    var base1=new Point2(arrowTip.X-nx*h*1.1+tx*h*0.32,arrowTip.Y-ny*h*1.1+ty*h*0.32);
+                    var base2=new Point2(arrowTip.X-nx*h*1.1-tx*h*0.32,arrowTip.Y-ny*h*1.1-ty*h*0.32);
+                    g.Arrows.Add(Tuple.Create(arrowTip,base1,base2));
+                    var textAt=new Point2(arrowTail.X-nx*h*0.4-tx*h*1.4,arrowTail.Y-ny*h*0.4-ty*h*0.4);
+                    g.Labels.Add(Tuple.Create(textAt,h*1.4,viewLetter));
+                    continue;
+                }
                 // Extract short tag if view name is "1-1" -> "1"
                 int dash=label.IndexOf('-');
                 string markText=dash>0?label.Substring(0,dash).Trim():label.Trim();
