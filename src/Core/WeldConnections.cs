@@ -28,6 +28,7 @@ namespace KotNode.Core
         public Guid PrimaryId { get; internal set; }
         public Guid SecondaryId { get; internal set; }
         public AnnotationReferenceState State { get; internal set; }
+        public List<ModelWeldSegment> Path { get; internal set; }
     }
     public static class WeldConnections
     {
@@ -122,11 +123,14 @@ namespace KotNode.Core
                 var b=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell&&partner==null?AnnotationReferenceState.Lost:second==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(second);
                 var state=AnnotationLifecycle.Combine(new[]{a,b});
                 if(slot.Id!=Guid.Empty&&slot.Id==second)state=AnnotationReferenceState.Lost;
-                if(state!=AnnotationReferenceState.Lost&&rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
-                if(state==AnnotationReferenceState.Active&&rule.ModelPath!=null&&
-                    ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey).Count==0)
-                    state=AnnotationReferenceState.Lost;
-                result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state});
+                if(state!=AnnotationReferenceState.Lost&&(rule.SuppressedSlots?.Contains(slot.Key)==true||rule.SuppressedSlots?.Contains("instance:"+slot.Id.ToString("N"))==true))state=AnnotationReferenceState.Dormant;
+                List<ModelWeldSegment> path=null;
+                if(state==AnnotationReferenceState.Active&&rule.ModelPath!=null)
+                {
+                    path=ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                    if(path.Count==0)state=AnnotationReferenceState.Lost;
+                }
+                result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state,Path=path});
             }
             return result;
         }

@@ -14,6 +14,8 @@ namespace KotNode.Core
     {
         public Vector3 A { get; set; }
         public Vector3 B { get; set; }
+        public Vector3 AlongPlate { get; set; }
+        public Vector3 AlongPart { get; set; }
         public string FaceKey { get; set; }
     }
 
@@ -44,7 +46,18 @@ namespace KotNode.Core
                     if(Dist2(a,b)<=Join*Join)continue;
                     var mid=segment.At((cuts[k-1]+cuts[k])/2);
                     if(!Inside(mid,profile.Rings[0],true)||profile.Rings.Skip(1).Any(h=>Inside(mid,h,false)))continue;
-                    result.Add(new ModelWeldSegment{FaceKey=face.CutKey,A=frame.ToWorld(a),B=frame.ToWorld(b)});
+                    var n=Norm(face.Normal);
+                    var axis=part.Kind==PartKind.Rebar?null:primary.Placement.AxisX.Cross(primary.Placement.AxisY);
+                    if(axis!=null&&(face.CutKey.EndsWith(":bottom")||face.CutKey.EndsWith(":top")))
+                    {
+                        var localAxis=Sub(View(Add(frame.Origin,axis),frame),View(frame.Origin,frame));
+                        if((n.Dot(localAxis)>0)==face.CutKey.EndsWith(":bottom"))n=Mul(n,-1);
+                    }
+                    var across=Norm(new Vector3(n.X,n.Y,0));
+                    var up=new Vector3(0,0,top?1:-1);
+                    var along=Norm(Sub(up,Mul(n,n.Dot(up))));
+                    result.Add(new ModelWeldSegment{FaceKey=face.CutKey,A=frame.ToWorld(a),B=frame.ToWorld(b),
+                        AlongPlate=Sub(frame.ToWorld(across),frame.Origin),AlongPart=Sub(frame.ToWorld(along),frame.Origin)});
                 }
             }
             return result;

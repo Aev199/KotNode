@@ -86,7 +86,7 @@ namespace KotNode.AutoCAD
                     edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");
                     var action=ed.GetKeywords(edit);
                     if(action.Status!=PromptStatus.OK)return;
-                    if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(pair.SlotKey);}
+                    if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(root.PrimaryScope.Kind==AnnotationScopeKind.Role?"instance:"+pair.PrimaryId.ToString("N"):pair.SlotKey);}
                     else
                     {
                         var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=KotNode.Core.Json.Copy(root.PrimaryScope)};
@@ -125,8 +125,14 @@ namespace KotNode.AutoCAD
                     if(mark.WeldConnectionRules==null)mark.WeldConnectionRules=new List<WeldConnectionRule>();
                     mark.WeldConnectionRules.Add(root);
                     if(!ConfirmPairs(ed,mark,root))return;
-                    foreach(var v in selected)v.Data.AnnotationRules.Add(Presentation(v,root,new ViewWeldOverlay{
-                        InstanceId=primary,DefinitionId=definition.Id,SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm}));
+                    foreach(var v in selected)
+                    {
+                        var image=Presentation(v,root,new ViewWeldOverlay{InstanceId=primary,DefinitionId=definition.Id,
+                            SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm});
+                        // The connection owns the perimeter. An unrestricted presentation follows later scope edits.
+                        image.Scope.SliceKind=ArraySliceKind.All;
+                        v.Data.AnnotationRules.Add(image);
+                    }
                 }
                 foreach(var v in views)AssemblyViews.Save(v.Reference,tr,v.Data);
                 AssemblyViews.Update(doc.Database,tr,mark,refs);
@@ -144,7 +150,7 @@ namespace KotNode.AutoCAD
             {
                 if(pair.State==AnnotationReferenceState.Lost){missing++;continue;}
                 if(pair.State!=AnnotationReferenceState.Active)continue;
-                var path=ModelWelds.Contact(mark,pair.PrimaryId,pair.SecondaryId,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                var path=pair.Path;
                 if(path.Count==0){missing++;continue;}
                 count++;segments.AddRange(path);
             }

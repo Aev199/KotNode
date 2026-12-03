@@ -242,6 +242,56 @@ namespace KotNode.Core
             }
             return inside||nearest<=1e-9?0:nearest;
         }
+        static List<Point2> SlicePrism(List<Vector3> points)
+        {
+            var hits=new List<Point2>();
+            Action<Vector3> add=p=>{
+                var q=new Point2(p.X,p.Y);
+                if(!hits.Any(h=>(h.X-q.X)*(h.X-q.X)+(h.Y-q.Y)*(h.Y-q.Y)<1e-12))hits.Add(q);
+            };
+            var edges=new[]{new[]{0,1},new[]{1,2},new[]{2,0},new[]{3,4},new[]{4,5},new[]{5,3},new[]{0,3},new[]{1,4},new[]{2,5}};
+            foreach(var e in edges)
+            {
+                var a=points[e[0]];var b=points[e[1]];
+                if(Math.Abs(a.Z)<1e-7)add(a);
+                if(a.Z*b.Z<0)
+                {
+                    double t=a.Z/(a.Z-b.Z);
+                    add(new Vector3(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,0));
+                }
+            }
+            if(hits.Count<3)return hits;
+            double cx=hits.Average(p=>p.X),cy=hits.Average(p=>p.Y);
+            hits=hits.OrderBy(p=>Math.Atan2(p.Y-cy,p.X-cx)).ToList();
+            return hits;
+        }
+
+        public static IEnumerable<WeldCutPatch> ModelSection(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld)
+        {
+            var normal=frame.AxisX.Cross(frame.AxisY);
+            Vector3 InView(Vector3 p)
+            {
+                var d=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);
+                return new Vector3(d.Dot(frame.AxisX),d.Dot(frame.AxisY),d.Dot(normal));
+            }
+            foreach(var s in path)
+            {
+                var a=InView(s.A);var b=InView(s.B);
+                if(Math.Abs(a.Z-b.Z)<1e-7||Math.Min(a.Z,b.Z)>1e-7||Math.Max(a.Z,b.Z)<-1e-7)continue;
+                var points=new List<Vector3>();
+                foreach(var end in new[]{s.A,s.B})
+                {
+                    points.Add(InView(end));
+                    foreach(var dir in new[]{s.AlongPlate,s.AlongPart})points.Add(InView(new Vector3(
+                        end.X+weld.LegMm*dir.X,end.Y+weld.LegMm*dir.Y,end.Z+weld.LegMm*dir.Z)));
+                }
+                var hits=SlicePrism(points);
+                if(hits.Count<3)continue;
+                double t=a.Z/(a.Z-b.Z);
+                yield return new WeldCutPatch{WeldId=weld.Id,Root=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y)),Points=hits};
+            }
+        }
+
         public static List<WeldCutPatch> Build(AssemblyMark mark,RigidPlacement frame,IEnumerable<ViewWeldOverlay> welds)
         {
             var result=new List<WeldCutPatch>();frame.Validate();
@@ -273,25 +323,8 @@ namespace KotNode.Core
                 double axial=(w.From+(w.To-w.From)*fraction)*shape.Length;
                 var root=inst.Placement.ToWorld(new Vector3(r*ux,r*uy,axial));
                 if(!PipeContact(mark,root))continue;
-                var hits=new List<Point2>();
-                Action<Vector3> add=p=>{
-                    var q=new Point2(p.X,p.Y);
-                    if(!hits.Any(h=>(h.X-q.X)*(h.X-q.X)+(h.Y-q.Y)*(h.Y-q.Y)<1e-12))hits.Add(q);
-                };
-                var edges=new[]{new[]{0,1},new[]{1,2},new[]{2,0},new[]{3,4},new[]{4,5},new[]{5,3},new[]{0,3},new[]{1,4},new[]{2,5}};
-                foreach(var e in edges)
-                {
-                    var a=points[e[0]];var b=points[e[1]];
-                    if(Math.Abs(a.Z)<1e-7)add(a);
-                    if(a.Z*b.Z<0)
-                    {
-                        double t=a.Z/(a.Z-b.Z);
-                        add(new Vector3(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,0));
-                    }
-                }
+                var hits=SlicePrism(points);
                 if(hits.Count<3)continue;
-                double cx=hits.Average(p=>p.X),cy=hits.Average(p=>p.Y);
-                hits=hits.OrderBy(p=>Math.Atan2(p.Y-cy,p.X-cx)).ToList();
                 var rd=new Vector3(root.X-frame.Origin.X,root.Y-frame.Origin.Y,root.Z-frame.Origin.Z);
                 result.Add(new WeldCutPatch{WeldId=w.Id,Root=new Point2(rd.Dot(frame.AxisX),rd.Dot(frame.AxisY)),Points=hits});
             }

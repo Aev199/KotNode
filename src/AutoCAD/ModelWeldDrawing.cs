@@ -18,13 +18,14 @@ namespace KotNode.AutoCAD
             var groups=(DBDictionary)tr.GetObject(db.GroupDictionaryId,OpenMode.ForRead);
             var old=new HashSet<string>(groups.Cast<DBDictionaryEntry>().Select(e=>e.Key)
                 .Where(k=>k.StartsWith(Prefix,StringComparison.Ordinal)));
+            bool layerReady=false;
             foreach(var mark in nodes.Nodes)
             foreach(var rule in mark.WeldConnectionRules??Enumerable.Empty<WeldConnectionRule>())
             {
                 if(rule.ModelPath==null)continue;
                 foreach(var pair in WeldConnections.Resolve(mark,rule).Where(c=>c.State==AnnotationReferenceState.Active))
                 {
-                    var path=ModelWelds.Contact(mark,pair.PrimaryId,pair.SecondaryId,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                    var path=pair.Path;
                     if(path.Count==0)continue;
                     var key=Key(pair);
                     old.Remove(key);
@@ -48,7 +49,8 @@ namespace KotNode.AutoCAD
                         }
                         else
                         {
-                            var line=new Line(a,b){ColorIndex=6};
+                            if(!layerReady){CadPalette.Ensure(db,tr);layerReady=true;}
+                            var line=new Line(a,b){Layer=AssemblyViews.WeldLayer,ColorIndex=256};
                             AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite).AppendEntity(line);
                             tr.AddNewlyCreatedDBObject(line,true);
                             if(!group.IsWriteEnabled)group.UpgradeOpen();

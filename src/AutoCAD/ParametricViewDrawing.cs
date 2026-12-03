@@ -83,7 +83,7 @@ namespace KotNode.AutoCAD
             foreach(var pair in WeldConnections.Resolve(mark,rule))
             {
                 if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
-                var path=ModelWelds.Contact(mark,pair.PrimaryId,pair.SecondaryId,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                var path=pair.Path;
                 foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id))yield return c;
             }
         }

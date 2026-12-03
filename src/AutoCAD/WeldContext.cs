@@ -88,7 +88,21 @@ namespace KotNode.AutoCAD
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var lifecycle=new AnnotationLifecycle(mark,all,omitted);
             var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
-            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark,omitted));
+            var local=All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
+            if(data.IsSection)
+            {
+                var frame=AssemblyViews.ResolveFrame(mark,data);
+                foreach(var group in local.Where(w=>w.ConnectionRuleId!=Guid.Empty&&w.SourceKey==ModelWelds.Source(w.ConnectionRuleId)&&w.ShowInSections!=false)
+                    .GroupBy(w=>w.ConnectionRuleId))
+                {
+                    var rule=mark.WeldConnectionRules.First(r=>r.Id==group.Key);
+                    var pairs=WeldConnections.Resolve(mark,rule).Where(c=>c.Path!=null&&!omitted.Contains(c.PrimaryId)&&!omitted.Contains(c.SecondaryId)).ToDictionary(c=>c.Id);
+                    foreach(var weld in group)
+                        if(pairs.TryGetValue(weld.ConnectionId,out var pair))
+                            patches.AddRange(WeldSections.ModelSection(pair.Path,frame,weld));
+                }
+            }
+            patches.AddRange(WeldSections.BuildLocal(raw,local,out _,mark,omitted));
             return patches;
         }
         internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)

@@ -50,6 +50,9 @@ static class ModelWeldTests
             Origin=new Vector3(0,0,12),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)});
         var sides=ModelWelds.Contact(mark,rib.Id,plate.Id,true)
             .Where(s=>Math.Abs(s.B.X-s.A.X)>79).ToList();
+        var cut=new RigidPlacement{Origin=new Vector3(40,0,0),AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)};
+        var patches=WeldSections.ModelSection(sides,cut,new ViewWeldOverlay{LegMm=6}).ToList();
+        Check(patches.Count==2&&patches.All(p=>p.Points.Count==3),"section crosses both rib toes as independent triangles");
         Check(sides.Count==2&&sides[0].FaceKey!=sides[1].FaceKey,"opposite sides of a rib are independently selectable");
     }
 }
