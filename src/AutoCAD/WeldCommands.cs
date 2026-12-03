@@ -39,6 +39,14 @@ namespace KotNode.AutoCAD
                     if(pick.Status!=PromptStatus.OK)return;
                     var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance());
                     if(hit==null)throw new InvalidOperationException("Шов не найден. Укажите его графику, при необходимости обновите виды.");
+                    var captured=AssemblyViews.Find(doc.Database,tr,mark);captured.RemoveAll(v=>v.Data.Id==hit.Source.Owner.Data.Id);captured.Add(hit.Source.Owner);
+                    foreach(var view in captured){ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,view);AssemblyViews.Save(view.Reference,tr,view.Data);}
+                    var action=ManageConnection(doc,tr,mark,hit);
+                    if(action==ConnectionAction.Cancelled)return;
+                    if(action==ConnectionAction.Completed)
+                    {
+                        foreach(var view in AssemblyViews.Find(doc.Database,tr,mark).Where(v=>!v.Data.ManualSnapshot&&!string.IsNullOrEmpty(v.Data.GeneratedChildHandle)))AssemblyViews.Rebuild(doc.Database,tr,mark,refs,view,false);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();Finish(doc);return;
+                    }
                     var weld=hit.Source.Weld;var effective=WeldCatalog.Effective(mark,weld);
                     if(weld.TeeAutomaticT1)
                     {
@@ -78,6 +86,7 @@ namespace KotNode.AutoCAD
                     else using(var form=new Fields("Сварной шов — общий катет для вида и сечения"))
                     {
                         var definition=mark.WeldDefinitions.First(d=>d.Id==weld.DefinitionId);
+                        if(weld.ConnectionRuleId!=Guid.Empty)form.ReadOnlyText("Правило соединения","connection","Катет и тип общие для всех соединений правила и их изображений. Положение и видимость меняются для выбранного изображения.");
                         if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип, катет и размер треугольника изменяются для всей группы; видимость — только для выбранного изображения.");
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
                         form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
@@ -98,13 +107,15 @@ namespace KotNode.AutoCAD
                         var style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         WeldCatalog.Set(mark,weld.DefinitionId,form.Value("leg"),style);
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
-                        foreach(var w in hit.Source.Owner.Data.Welds.Where(w=>w.Id==group||w.GroupId==group))
+                        foreach(var w in hit.Source.Owner.Data.Welds.Concat(new[]{weld}).Where(w=>w.Id==group||w.GroupId==group).Distinct())
                         {
                             w.LegMm=form.Value("leg");w.Style=style;w.IsHidden=form.Checked("hidden");
                             if(w.SecondSectionAnchor==null){w.OffsetMm=form.Value("offset");w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));}
                             w.ShowInSections=form.Checked("section");
                         }
                     }
+                    WeldContext.Capture(hit.Source);
+                    AssemblyViews.Save(hit.Source.Owner.Reference,tr,hit.Source.Owner.Data);
                     AssemblyViews.Rebuild(doc.Database,tr,mark,refs,hit.Source.Owner);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
                     if(weld.IsHidden)mark.Schema=Math.Max(mark.Schema,19);

@@ -19,6 +19,8 @@ namespace KotNode.Core
             var visibility=members.ToDictionary(w=>w.Id,w=>WeldCatalog.Effective(mark,w).IsHidden);
             mark.Schema=Math.Max(mark.Schema,27);mark.WeldDefinitions.Add(definition);
             foreach(var w in members){w.IsHidden=visibility[w.Id];w.DefinitionId=definition.Id;w.LegMm=leg;w.Style=style;}
+            foreach(var rule in mark.WeldConnectionRules??new List<WeldConnectionRule>())
+                if(definitions.Contains(rule.DefinitionId))rule.DefinitionId=definition.Id;
             return definition.Id;
         }
         public static HashSet<Guid> RemovalIds(IList<ViewWeldOverlay> all,Guid selected,bool wholeGroup)

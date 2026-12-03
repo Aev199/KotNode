@@ -17,6 +17,13 @@ namespace KotNode.Core
         {
             switch(role){case ArrayAnchorRole.First:return 0;case ArrayAnchorRole.Last:return count-1;case ArrayAnchorRole.Middle:return (count-1)/2;default:return cell;}
         }
+        public static Guid Slot(PlacementRule rule,ViewAnchor anchor)
+        {
+            var cells=Cells(rule);int columns=Columns(rule),rows=(cells.Count+columns-1)/columns;
+            int x=Index(anchor.ColumnRole,anchor.Column,columns),y=Index(anchor.RowRole,anchor.Row,rows);
+            if(x<0||x>=columns||y<0||y>=rows||y*columns+x>=cells.Count)return Guid.Empty;
+            return cells[y*columns+x];
+        }
         public static ViewAnchor Current(AssemblyMark mark,ViewAnchor anchor)
         {
             if(anchor==null)return null;
@@ -24,10 +31,7 @@ namespace KotNode.Core
             if(mark==null)return null;
             var rule=mark.PlacementRules.SingleOrDefault(r=>r.Id==anchor.ArrayRuleId&&PlacementArrays.IsArray(r.Kind));
             if(rule==null)return null;
-            var cells=Cells(rule);int columns=Columns(rule),rows=(cells.Count+columns-1)/columns;
-            int x=Index(anchor.ColumnRole,anchor.Column,columns),y=Index(anchor.RowRole,anchor.Row,rows);
-            if(x<0||x>=columns||y<0||y>=rows||y*columns+x>=cells.Count)return null;
-            var id=cells[y*columns+x];
+            var id=Slot(rule,anchor);if(id==Guid.Empty)return null;
             if(!mark.Instances.Any(i=>i.Id==id)||!ArrayExclusions.IsActive(mark,id))return null;
             var copy=Json.Copy(anchor);copy.InstanceId=id;copy.ArrayRuleId=Guid.Empty;
             if(copy.Secondary!=null&&copy.Secondary.InstanceId==anchor.InstanceId&&copy.Secondary.ArrayRuleId==Guid.Empty)copy.Secondary.InstanceId=id;

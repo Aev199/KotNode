@@ -375,21 +375,22 @@ namespace KotNode.AutoCAD
                         {
                             var stale=AssemblyViews.IsStale(view.Data,hash);
                             if(stale)staleCount++;
-                            unmatchedCount+=view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds;
+                            unmatchedCount+=view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations;
                             bool legacy=!view.Data.ManualSnapshot&&string.IsNullOrEmpty(view.Data.GeneratedChildHandle);
                             int overrideCount=view.Data.LineOverrides?.Count??0;
                             int weldCount=view.Data.Welds?.Count??0;
                             var label=(view.Data.FullCut?"Разрез: ":view.Data.IsSection?"Сечение: ":"Вид: ")+view.Data.Name
                                 +(view.Data.ManualSnapshot?" [FLATSHOT]":legacy?" [старый формат]":"")
                                 +(overrideCount>0?" [правок: "+overrideCount+"]":"")
+                                +((view.Data.AnnotationRules?.Count??0)>0?" [правил: "+view.Data.AnnotationRules.Count+"]":"")
                                 +(weldCount>0?" [швов: "+weldCount+"]":"")
                                 +(stale?" [обновить]":"")
-                                +(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds>0?" [неприменённых: "+(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds)+"]":"");
+                                +(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations>0?" [неприменённых: "+(view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations)+"]":"");
                             var key=view.Data.Id.ToString("D");
                             var node=branch.Nodes.Add(label);
                             node.Tag=new NodeTag{Kind=view.Data.ManualSnapshot?NodeKind.ManualView:legacy?NodeKind.LegacyView:NodeKind.View,Key=key};
                             node.ToolTipText=(stale?"Требуется перестроение. ":"Актуально. ")+"Масштаб 1:"+(view.Data.AnnotationScale>0?view.Data.AnnotationScale:20);
-                            if(stale||view.Data.UnmatchedLineOverrides>0||view.Data.UnmatchedWelds>0)node.ForeColor=Color.DarkRed;
+                            if(stale||view.Data.UnmatchedLineOverrides>0||view.Data.UnmatchedWelds>0||view.Data.UnmatchedAnnotations>0)node.ForeColor=Color.DarkRed;
                             if(key==previous)selected=node;
                         }
                         branch.Expand();

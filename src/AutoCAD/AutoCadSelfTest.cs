@@ -42,7 +42,7 @@ namespace KotNode.AutoCAD
                         Pipe=new PipeShape{OuterDiameter=20,Thickness=2,Length=200}},new RigidPlacement());
                     mark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.LinearArray,TargetInstanceId=seed.Id,ExprX="500",ExprCount="2"});
                     ParametricEngine.Solve(mark);
-                    var refs=AssemblyDrawing.Synchronize(db,tr,mark);AssemblyDrawing.Save(db,tr,mark);
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
                     var reference=AssemblyViews.Create(db,tr,mark,refs,new AssemblyViews.ViewData{Name="Массив",Frame=new RigidPlacement(),AnnotationScale=20,ParametricPrototype=true},Point3d.Origin);
                     var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     var anchor=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1};
@@ -73,8 +73,9 @@ namespace KotNode.AutoCAD
                         "Comb grip repair restores the rail without moving the arrow",log);
                     AssemblyViews.Rebuild(db,tr,mark,refs,entry);
                     Assert(Math.Abs(entry.Data.Leaders[0].CombLanding.X+30)<1e-5&&Math.Abs(entry.Data.Leaders[0].CombLanding.Y+55)<1e-5,"Moved comb shelf persists after associative regeneration",log);
-                    mark.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(mark);refs=AssemblyDrawing.Synchronize(db,tr,mark);
-                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    var growDraft=KotNode.Core.Json.Copy(mark);growDraft.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(growDraft);
+                    ParametricCommands.ApplyParameterDraft(db,tr,mark,growDraft,refs);
+                    entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     Assert(entities().OfType<Dimension>().Count()==2&&entities().OfType<MLeader>().Count()==1,"Native interval and tooth counts follow array growth",log);
                     var lastId=ArrayAnchors.Cells(mark.PlacementRules.Last()).Last();
                     var lastAnchor=KotNode.Core.Json.Copy(anchor);lastAnchor.InstanceId=lastId;
@@ -88,6 +89,9 @@ namespace KotNode.AutoCAD
                     ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
                     entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
                     Assert(!entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==direct.Id),"Missing array cell hides its direct native dimension",log);
+                    Assert(entry.Data.UnmatchedAnnotations==0&&entry.Data.UnmatchedWelds==0&&
+                        entry.Data.Dimensions.Any(d=>d.Id==direct.Id)&&entry.Data.Welds.Any(w=>w.InstanceId==lastId),
+                        "Dormant native dimension and weld keep their definitions without false lost-reference diagnostics",log);
                     draft=KotNode.Core.Json.Copy(mark);draft.PlacementRules.Last().ExprCount="3";ParametricEngine.Solve(draft);
                     ParametricCommands.ApplyParameterDraft(db,tr,mark,draft,refs);
                     entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
@@ -105,7 +109,165 @@ namespace KotNode.AutoCAD
                     Assert(entities().OfType<Dimension>().All(d=>Math.Abs(d.Dimscale-50)<1e-6)&&Math.Abs(leader.ArrowSize-125)<1e-6,"Node scale controls native dimensions and comb arrow sizes",log);
                     entry.Data.Dimensions.Clear();entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
                     Assert(entities().Count==0,"Deleting rules removes native chain, label, rail and teeth",log);
+                    var repeated=new AnnotationRule{OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,
+                        Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id},
+                        Template=new AnnotationTemplate{Dimension=new ViewDimension{OffsetY=70,
+                            AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                            AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1}}}};
+                    entry.Data.AnnotationRules.Add(repeated);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==3,"Explicit annotation rule creates three native dimensions",log);
+                    var editedId=repeated.Members["1:0"].Id;
+                    var edited=entities().OfType<RotatedDimension>().Single(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==editedId);
+                    edited.UpgradeOpen();edited.DimLinePoint+=new Vector3d(0,31,0);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&repeated.Members["1:0"].Edits.Fields.Contains("OffsetY"),
+                        "Native dimension grip becomes an individual rule override",log);
+                    repeated.Members["2:0"].Suppressed=true;
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
+                    foreach(var count in new[]{2,4})
+                    {
+                        var countDraft=KotNode.Core.Json.Copy(mark);countDraft.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(countDraft);
+                        ParametricCommands.ApplyParameterDraft(db,tr,mark,countDraft,refs);
+                        entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                        repeated=entry.Data.AnnotationRules.Single(r=>r.Id==repeated.Id);
+                    }
+                    Assert(entities().OfType<Dimension>().Count()==3&&Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5&&
+                        !entities().OfType<Dimension>().Any(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.AnnotationId==repeated.Members["2:0"].Id),
+                        "Rule growth creates new native dimensions while retaining grips and deleted-cell exceptions",log);
+                    repeated.Template.Dimension.OffsetY=140;AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(Math.Abs(repeated.Members["0:0"].Content.Dimension.OffsetY-140)<1e-5&&Math.Abs(repeated.Members["1:0"].Content.Dimension.OffsetY-101)<1e-5,
+                        "Common template edits preserve individual native overrides",log);
+                    var persisted=AssemblyViews.Find(db,tr,mark).Single(e=>e.Data.Id==entry.Data.Id).Data.AnnotationRules.Single();
+                    Assert(persisted.OwnerViewId==entry.Data.Id&&persisted.Members["1:0"].Id==editedId&&persisted.Members["2:0"].Suppressed,
+                        "Native DWG metadata preserves explicit rule ownership, IDs and exceptions",log);
+                    entry.Data.AnnotationRules.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().Count==0,"Removing an explicit rule erases all its native results",log);
+                    var support=mark.AddPart(new PartDefinition{Name="Опора соединений",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=2500,Width=200,Thickness=12}},new RigidPlacement());
+                    refs=AssemblyDrawing.Synchronize(db,tr,mark,true);mark.Schema=Math.Max(mark.Schema,31);
+                    var weldDefinition=new WeldDefinition{LegMm=5,Style=ViewWeldStyle.Factory};mark.WeldDefinitions.Add(weldDefinition);
+                    var connectionRule=new WeldConnectionRule{SourcePrimaryId=seed.Id,SourceSecondaryId=support.Id,DefinitionId=weldDefinition.Id,FixedSecondaryId=support.Id,
+                        PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id}};
+                    mark.WeldConnectionRules.Add(connectionRule);
+                    var weldEdge=ParametricViewDrawing.ComputeRawCurves(mark,entry.Data).First(c=>c.InstanceId==seed.Id&&ViewLineOverrides.HasSource(c));
+                    var weldPresentation=new AnnotationRule{Schema=2,OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,ConnectionRuleId=connectionRule.Id,Scope=KotNode.Core.Json.Copy(connectionRule.PrimaryScope),
+                        Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=seed.Id,SourceKey=weldEdge.SourceKey,DefinitionId=weldDefinition.Id}}};
+                    entry.Data.AnnotationRules.Add(weldPresentation);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    var logicalWeld=AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Single(w=>w.ConnectionSlotKey=="3:0");
+                    entry.Data.Leaders.Add(new ViewLeader{Kind=ViewLeaderKind.Weld,Target=WeldConnections.Anchor(logicalWeld),LandingOffsetX=80,LandingOffsetY=80});
+                    var automaticWeldLeader=new ViewLeader{Kind=ViewLeaderKind.Weld,Target=WeldConnections.Anchor(logicalWeld),TargetConnectionRuleId=connectionRule.Id,CombLanding=new Point2(80,80)};
+                    entry.Data.Leaders.Add(automaticWeldLeader);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<MLeader>().Count()==2&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0,
+                        "Logical connection produces native weld graphics and an independent leader",log);
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
+                    foreach(var count in new[]{2,5})
+                    {
+                        var countDraft=KotNode.Core.Json.Copy(mark);countDraft.PlacementRules.Last().ExprCount=count.ToString();ParametricEngine.Solve(countDraft);
+                        ParametricCommands.ApplyParameterDraft(db,tr,mark,countDraft,refs);
+                        entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                        weldPresentation=entry.Data.AnnotationRules.Single(r=>r.Id==weldPresentation.Id);
+                        Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==count&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0&&
+                            entities().OfType<MLeader>().Count()==(count==2?1:2),"Native weld rule grows and restores its logical leader at count "+count,log);
+                        var combEntity=entities().OfType<MLeader>().Single(l=>ViewAnnotationDrawing.ReadTag(l,tr)?.AnnotationId==automaticWeldLeader.Id);
+                        Assert(combEntity.GetLeaderIndexes().Cast<int>().Sum(i=>combEntity.GetLeaderLineIndexes(i).Count)==count,
+                            "Native automatic weld comb follows the connection count "+count,log);
+                    }
+                    entry.Data.Leaders.Clear();AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(AnnotationRules.Expand(mark,entry.Data.Id,new[]{weldPresentation},false).Welds.Count==5,
+                        "Removing a native weld leader leaves all repeated welds intact",log);
+                    entry.Data.AnnotationRules.Add(repeated);
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    entry.Data.IncludedPartIds=new List<Guid>{support.PartId};
+                    AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().Count()==0&&entry.Data.UnmatchedWelds==0&&entry.Data.UnmatchedAnnotations==0,
+                        "View composition omission hides repeated dimensions and two-part welds without losing bindings",log);
+                    entry.Data.IncludedPartIds=null;AssemblyViews.Rebuild(db,tr,mark,refs,entry);
+                    Assert(entities().OfType<Dimension>().Count()==4&&repeated.Members["1:0"].Edits.Fields.Contains("OffsetY"),
+                        "Restoring view composition returns native dimensions and their saved manual edits",log);
+                    AnnotationRuleDiagnostics.Suppress(repeated,"4:0",true);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==3,"Editor suppression removes exactly one generated native dimension",log);
+                    AnnotationRuleDiagnostics.Reset(repeated,"4:0",false);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(entities().OfType<Dimension>().Count()==4,"Editor reset restores only the selected native rule member",log);
+                    var lineRule=new AnnotationRule{OwnerViewId=entry.Data.Id,SourceInstanceId=seed.Id,
+                        Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=mark.PlacementRules.Last().Id},
+                        Template=new AnnotationTemplate{Line=new ViewLineOverride{InstanceId=seed.Id,SourceKey=weldEdge.SourceKey,Mode=ViewLineMode.Suppressed,Scope=ViewLineScope.Fragment,From=.2,To=.8}}};
+                    entry.Data.AnnotationRules.Add(lineRule);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    Assert(lineRule.Members.Count==5&&entry.Data.UnmatchedLineOverrides==0,"Repeated fragment line rules match every current array instance",log);
                     tr.Commit();
+                }
+            });
+        }
+
+        static void CheckRuleRecovery(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                var ids=new List<Guid>();
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=new AssemblyMark{Schema=31};
+                    var seed=mark.AddPart(new PartDefinition{Name="Пластина",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=120,Width=80,Thickness=8}},new RigidPlacement());
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
+                    for(int n=0;n<2;n++)
+                    {
+                        var data=new AssemblyViews.ViewData{Name="Восстановление "+n,Frame=new RigidPlacement(),ParametricPrototype=true,AnnotationScale=20};
+                        data.AnnotationRules.Add(new AnnotationRule{OwnerViewId=data.Id,SourceInstanceId=seed.Id,Scope=new AnnotationScope{InstanceId=seed.Id},
+                            Template=new AnnotationTemplate{Dimension=new ViewDimension{OffsetY=70,
+                                AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                                AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1}}}});
+                        AssemblyViews.Create(db,tr,mark,refs,data,new Point3d(n*500,0,0));ids.Add(data.Id);
+                    }
+                    var entries=AssemblyViews.Find(db,tr,mark);
+                    foreach(var entry in entries)
+                    {
+                        var dim=AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                            .Select(id=>tr.GetObject(id,OpenMode.ForRead) as Entity).OfType<RotatedDimension>()
+                            .Single(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.ViewId==entry.Data.Id);
+                        dim.UpgradeOpen();dim.DimLinePoint+=new Vector3d(0,31,0);
+                    }
+                    AnnotationCommands.CaptureRuleOffsets(db,tr,entries);
+                    foreach(var entry in entries)
+                    {
+                        var rule=entry.Data.AnnotationRules.Single();var member=rule.Members.Single();
+                        Assert(member.Value.Edits.Fields.Contains("OffsetY")&&Math.Abs(member.Value.Edits.Values.Dimension.OffsetY-101)<1e-6,
+                            "Global rule mutation captures manual dimension grips on every view before resetting bindings",log);
+                        AnnotationRuleDiagnostics.Reset(rule,member.Key,true);entry.Data.SourceHash="";
+                        if(entry.Data.Id==ids[0]){entry.Data.FrameAnchorId=Guid.NewGuid();entry.Data.RelativeFrame=new RigidPlacement();}
+                        AssemblyViews.Save(entry.Reference,tr,entry.Data);
+                    }
+                    tr.Commit();
+                }
+                var errors=AnnotationCommands.RebuildRuleEdits(db,ids);
+                Assert(errors.Count==1,"Broken plane rolls back only its graphic rebuild; the other view still updates",log);
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=AssemblyDrawing.Load(db,tr);var entries=AssemblyViews.Find(db,tr,mark);
+                    var broken=entries.Single(e=>e.Data.Id==ids[0]);var healthy=entries.Single(e=>e.Data.Id==ids[1]);
+                    Assert(broken.Data.SourceHash==""&&healthy.Data.SourceHash==AssemblyViews.Signature(mark),
+                        "Failed rebuild retains saved repair metadata and stale state while healthy view is stamped current",log);
+                    broken.Data.FrameAnchorId=null;broken.Data.RelativeFrame=null;AssemblyViews.Save(broken.Reference,tr,broken.Data);tr.Commit();
+                }
+                Assert(AnnotationCommands.RebuildRuleEdits(db,new[]{ids[0]}).Count==0,"Saved view repair can be completed after restoring its plane",log);
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=AssemblyDrawing.Load(db,tr);var entries=AssemblyViews.Find(db,tr,mark);
+                    Assert(entries.All(e=>Math.Abs(e.Data.AnnotationRules.Single().Members.Values.Single().Content.Dimension.OffsetY-101)<1e-6),
+                        "Independent view rebuilds preserve captured manual offsets after a binding reset",log);
+                    var owner=entries[0];var primary=mark.Instances[0];
+                    var secondary=mark.AddPart(new PartDefinition{Name="Опора",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=200,Width=200,Thickness=20}},new RigidPlacement());
+                    var definition=new WeldDefinition();mark.WeldDefinitions.Add(definition);
+                    var root=new WeldConnectionRule{SourcePrimaryId=primary.Id,SourceSecondaryId=secondary.Id,FixedSecondaryId=secondary.Id,
+                        DefinitionId=definition.Id,PrimaryScope=new AnnotationScope{InstanceId=primary.Id}};mark.WeldConnectionRules.Add(root);
+                    var rule=new AnnotationRule{Schema=2,ConnectionRuleId=root.Id,OwnerViewId=owner.Data.Id,SourceInstanceId=primary.Id,
+                        Scope=KotNode.Core.Json.Copy(root.PrimaryScope),Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=primary.Id,SourceKey="edge"}}};
+                    var weld=AnnotationRules.Expand(mark,owner.Data.Id,new[]{rule},false).Welds.Single();
+                    var member=new AnnotationRuleMember{Id=weld.Id};rule.Members.Add(weld.ConnectionSlotKey,member);owner.Data.AnnotationRules.Add(rule);
+                    var source=new WeldContext.Source{Owner=owner,Weld=KotNode.Core.Json.Copy(weld),OriginalWeld=KotNode.Core.Json.Copy(weld),RuleMember=member};
+                    source.Weld.OffsetMm=19;WeldContext.Capture(source);
+                    Assert(member.Edits.Fields.Contains("OffsetMm")&&member.Edits.Values.Weld.OffsetMm==19,
+                        "Weld editing restores an absent runtime baseline after a failed view rebuild",log);
                 }
             });
         }
@@ -164,6 +326,7 @@ namespace KotNode.AutoCAD
                 });
 
                 CheckArrayAnnotations(log);
+                CheckRuleRecovery(log);
 
                 // --- TEST 1: All 6 ACIS Solid3d part types + Views + Hatch + Line Overrides + Welds + Annotations + Tables ---
                 using(var scratch=new Database(true,true))
@@ -338,6 +501,7 @@ namespace KotNode.AutoCAD
                         Assert(nativeWeld.ArrowSymbolId==selectedArrow&&weldAnnotation.HasArrowOverride&&
                             KotNode.Core.Json.Copy(weldAnnotation).ArrowBlockHandle==selectedArrow.Handle.ToString(),
                             "Manual native arrow type survives repeated rebuilds and serialization",log);
+                        weldAnnotation.HasArrowOverride=false;weldAnnotation.ArrowBlockHandle=null;
                         var angular=new ViewDimension{Kind=ViewDimensionKind.Angular,Vertex=snapCenter.Anchor,
                             AnchorA=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=0},
                             AnchorB=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=pipeRim.InstanceId,SourceKey=pipeRim.SourceKey,Param=.125},OffsetX=80,OffsetY=40};
@@ -415,6 +579,24 @@ namespace KotNode.AutoCAD
                         AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
                         Assert(managedDim.TextPosition.DistanceTo(draggedText)<1e-5,
                             "Manually dragged native dimension text survives rebuild and family export capture",log);
+                        // Section callouts and view titles live in ModelSpace with persistent grip offsets
+                        topEntry.Data.ShowTitle=true;topEntry.Data.TitleOverride="Тест вида";
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        var calloutPoly=annotationSpace.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead) as Polyline)
+                            .FirstOrDefault(p=>p!=null&&ViewAnnotationDrawing.ReadTag(p,tr)?.Kind=="callout_start");
+                        var titleMt=annotationSpace.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead) as MText)
+                            .FirstOrDefault(m=>m!=null&&ViewAnnotationDrawing.ReadTag(m,tr)?.Kind=="title");
+                        Assert(calloutPoly!=null&&titleMt!=null,"Native ModelSpace section callout and title entities created",log);
+                        calloutPoly.UpgradeOpen();calloutPoly.TransformBy(Matrix3d.Displacement(new Vector3d(12,-18,0)));
+                        titleMt.UpgradeOpen();titleMt.Location+=new Vector3d(25,15,0);
+                        var draggedTitlePt=titleMt.Location;
+                        ViewAnnotationDrawing.CaptureOffsets(scratch,tr,topEntry);
+                        AssemblyViews.Rebuild(scratch,tr,mark,refs,topEntry);
+                        var updatedCallout=topEntry.Data.SectionCallouts.First();
+                        Assert(Math.Abs(updatedCallout.StartOffsetX-12)<1e-5&&Math.Abs(updatedCallout.StartOffsetY-(-18))<1e-5,
+                            "Dragged callout endpoint persists StartOffset across rebuild",log);
+                        Assert(titleMt.Location.DistanceTo(draggedTitlePt)<1e-5,
+                            "Dragged native view title persists across rebuild",log);
                         var shell=(BlockTableRecord)tr.GetObject(topEntry.Reference.BlockTableRecord,OpenMode.ForWrite);
                         var userLine=new Line(new Point3d(-10,-10,0),new Point3d(10,10,0));
                         shell.AppendEntity(userLine);tr.AddNewlyCreatedDBObject(userLine,true);

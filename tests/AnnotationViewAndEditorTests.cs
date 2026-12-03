@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using KotNode.Core;
+static class AnnotationViewAndEditorTests
+{
+    static int checks;
+    static void Check(bool ok,string message){if(!ok)throw new Exception(message);checks++;Console.WriteLine("PASS annotation view/editor: "+message);}
+    static ViewAnchor Anchor(Guid id,double t=.5)=>new ViewAnchor{InstanceId=id,SourceKey="edge",Param=t};
+    static List<ParametricProjection.Curve2> Curves(AssemblyMark mark)=>mark.Instances.Select((i,n)=>new ParametricProjection.Curve2{InstanceId=i.Id,SourceKey="edge",SourceFrom=0,SourceTo=1,X0=n*100,Y0=0,X1=n*100+40,Y1=0}).ToList();
+    public static void Run()
+    {
+        var mark=new AssemblyMark{Schema=31};
+        var support=mark.AddPart(new PartDefinition{Name="Опора",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=1000,Width=1000,Thickness=20}},new RigidPlacement());
+        var rib=mark.AddPart(new PartDefinition{Name="Ребро",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=40,Width=80,Thickness=8}},new RigidPlacement());
+        mark.PlacementRules.Add(new PlacementRule{Kind=PlacementRuleKind.RectangularArray,TargetInstanceId=rib.Id,ExprCount="3",ExprCountY="2",ExprX="100",ExprY="100"});ParametricEngine.Solve(mark);
+        var array=mark.PlacementRules[0];var viewId=Guid.NewGuid();var raw=Curves(mark);
+        var omitted=AnnotationViewContext.OmittedInstances(mark,new[]{support.PartId});var shown=raw.Where(c=>!omitted.Contains(c.InstanceId)).ToList();
+        Check(omitted.Count==6&&AnnotationViewContext.OmittedInstances(mark,null).Count==0,"view composition omits all instances of a part, null includes all");
+        string saved=Json.Write(mark);
+        var dimension=new ViewDimension{AnchorA=Anchor(rib.Id,0),AnchorB=Anchor(rib.Id,1),OffsetY=30,TextOverride="ручной",TextOffsetX=5,TextOffsetY=6};
+        Check(ViewAnnotations.ResolveDimensions(new[]{dimension},shown,null,20,out var lost,null,mark,omitted).Count==0&&lost==0,"omitted dimension sleeps without a missing-edge error");
+        var leader=new ViewLeader{Kind=ViewLeaderKind.Note,CustomText="ребро",Target=Anchor(rib.Id),LandingOffsetX=70};
+        Check(ViewAnnotations.ResolveLeaders(new[]{leader},mark,shown,null,20,out lost,null,omitted).Count==0&&lost==0,"omitted leader retains its landing");
+        var comb=Json.Copy(leader);comb.TargetArrayId=array.Id;
+        Check(ViewAnnotations.ResolveLeaders(new[]{comb},mark,shown,null,20,out lost,null,omitted).Count==0&&lost==0,"fully omitted automatic comb sleeps");
+        Check(ViewAnnotations.BuildAxes(new[]{new ViewAxisMark{Center=Anchor(rib.Id)}},shown,20,out lost,mark,omitted).Count==0&&lost==0,"omitted axes sleep");
+        Check(ViewAnnotations.BuildSectionCallouts(new[]{new ViewSectionCallout{Start=Anchor(rib.Id,0),End=Anchor(rib.Id,1)}},shown,null,20,out lost,mark,omitted).Labels.Count==0&&lost==0,"omitted section callout sleeps");
+        Check(ViewBreaks.Build(new ViewBreak{A=Anchor(rib.Id,0),B=Anchor(rib.Id,1)},shown,mark,omitted).Count==0,"omitted break sleeps");
+        var weld=new ViewWeldOverlay{InstanceId=rib.Id,SourceKey="edge"};
+        Check(ViewWelds.Build(shown,new[]{weld},20,out lost,mark,omitted).Count==0&&lost==0,"omitted weld sleeps");
+        var section=Json.Copy(weld);section.SectionOnly=true;section.SectionAnchor=Anchor(rib.Id);
+        Check(WeldSections.BuildLocal(shown,new[]{section},out lost,mark,omitted).Count==0&&lost==0,"omitted local section weld sleeps");
+        Check(ViewAnnotations.ResolveAnchor(Anchor(rib.Id),raw,null,20,out _,null,mark,omitted)==null,"explicit view context rejects stale geometry from omitted instance");
+        Check(ViewAnnotations.ResolveDimensions(new[]{dimension},shown,null,20,out lost,null,mark).Count==0&&lost==1,"same missing edge on an included active part remains lost");
+        var restored=ViewAnnotations.ResolveDimensions(new[]{dimension},raw,null,20,out lost,null,mark).Single();
+        Check(lost==0&&restored.Source.TextOverride=="ручной"&&restored.Source.TextOffsetX==5&&Json.Write(mark)==saved,"restoring view composition preserves settings and quantities");
+        var rule=new AnnotationRule{OwnerViewId=viewId,SourceInstanceId=rib.Id,Scope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=array.Id},Template=new AnnotationTemplate{Dimension=dimension}};
+        AnnotationRules.Expand(mark,viewId,new[]{rule});var ruleBefore=Json.Write(rule);
+        var diagnostic=AnnotationRuleDiagnostics.Inspect(mark,rule,omitted);
+        Check(diagnostic.Count==6&&diagnostic.All(d=>d.State==AnnotationReferenceState.Dormant&&d.Reason.Contains("состава вида")),"diagnostics distinguish omitted view composition from model exclusions");
+        Check(Json.Write(rule)==ruleBefore,"opening diagnostics never changes grip baselines or member history");
+        Check(AnnotationRuleDiagnostics.Inspect(mark,rule,null,t=>false).All(d=>d.State==AnnotationReferenceState.Lost),"diagnostics detect active parts with broken geometry");
+        AnnotationRuleDiagnostics.Suppress(rule,"2:1",true);var member=rule.Members["2:1"];var originalId=member.Id;
+        member.Content.Dimension.TextOverride="особый";member.Content.Dimension.OffsetY=93;member.Content.Dimension.AnchorA.SourceKey="old";AnnotationRules.CaptureEdits(new[]{rule});
+        mark.PlacementRules[0].ExprCount="1";mark.PlacementRules[0].ExprCountY="1";ParametricEngine.Solve(mark);
+        diagnostic=AnnotationRuleDiagnostics.Inspect(mark,rule);
+        Check(diagnostic.Count==6&&diagnostic.Single(d=>d.Slot=="2:1").Reason.Contains("пользователем")&&diagnostic.Count(d=>d.State==AnnotationReferenceState.Active)==1,"suppression and dormant cells remain inspectable after shrinking");
+        rule=Json.Copy(rule);AnnotationRuleDiagnostics.Reset(rule,"2:1",true);
+        Check(rule.Members["2:1"].Suppressed&&!rule.Members["2:1"].Edits.Fields.Contains("AnchorA")&&rule.Members["2:1"].Edits.Fields.Contains("TextOverride"),"resetting only bindings preserves text, layout and suppression");
+        mark.PlacementRules[0].ExprCount="3";mark.PlacementRules[0].ExprCountY="2";ParametricEngine.Solve(mark);AnnotationRuleDiagnostics.Suppress(rule,"2:1",false);
+        var expansion=AnnotationRules.Expand(mark,viewId,new[]{rule});var child=expansion.Dimensions.Single(d=>d.Id==originalId);
+        Check(child.TextOverride=="особый"&&child.OffsetY==93&&child.AnchorA.SourceKey=="edge","regrowth restores edited member with inherited repaired bindings");
+        rule.Scope.Kind=AnnotationScopeKind.SelectedCells;rule.Scope.Cells=new List<ArrayCell>{new ArrayCell{Column=0,Row=0},new ArrayCell{Column=9,Row=9}};
+        diagnostic=AnnotationRuleDiagnostics.Inspect(mark,rule);
+        Check(diagnostic.Single(d=>d.Slot=="2:1").State==AnnotationReferenceState.Dormant&&diagnostic.Single(d=>d.Slot=="9:9").State==AnnotationReferenceState.Dormant,"old cached and future selected slots do not masquerade as active");
+        var single=new AnnotationRule{OwnerViewId=viewId,SourceInstanceId=rib.Id,Scope=new AnnotationScope{InstanceId=rib.Id},Template=new AnnotationTemplate{Dimension=Json.Copy(dimension)}};
+        AnnotationRules.Expand(mark,viewId,new[]{single});var oldMember=single.Members.Values.Single();oldMember.Content.Dimension.OffsetY=82;AnnotationRules.CaptureEdits(new[]{single});
+        AnnotationRuleDiagnostics.ReplaceSource(mark,single,support.Id);var replacement=AnnotationRules.Expand(mark,viewId,new[]{single}).Dimensions.Single();
+        Check(single.Members.Count==1&&replacement.AnchorA.InstanceId==support.Id&&replacement.OffsetY==82,"changing single-instance source transfers member edits to the new logical slot");
+        AnnotationRuleDiagnostics.Reset(single,single.Members.Keys.Single(),false);
+        Check(AnnotationRules.Expand(mark,viewId,new[]{single}).Dimensions.Single().OffsetY==30,"full member reset returns to common template");
+        var definition=new WeldDefinition{LegMm=5};mark.WeldDefinitions.Add(definition);
+        var root=new WeldConnectionRule{SourcePrimaryId=rib.Id,SourceSecondaryId=support.Id,DefinitionId=definition.Id,FixedSecondaryId=support.Id,PrimaryScope=new AnnotationScope{Kind=AnnotationScopeKind.Array,ArrayRuleId=array.Id}};mark.WeldConnectionRules.Add(root);
+        var image=new AnnotationRule{Schema=2,OwnerViewId=viewId,SourceInstanceId=rib.Id,ConnectionRuleId=root.Id,Scope=Json.Copy(root.PrimaryScope),Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=rib.Id,SourceKey="edge",StartBoundary=new WeldBoundary{Edge=Anchor(support.Id)}}}};
+        var images=AnnotationRules.Expand(mark,viewId,new[]{image});
+        var omitSupport=AnnotationViewContext.OmittedInstances(mark,new[]{rib.PartId});
+        Check(AnnotationRuleDiagnostics.Inspect(mark,image,omitSupport).All(d=>d.State==AnnotationReferenceState.Dormant),"two-part connection sleeps when its support is omitted from the view");
+        var weldTarget=WeldConnections.Anchor(images.Welds[0]);
+        Check(new AnnotationLifecycle(mark,images.Welds,omitSupport).Anchor(weldTarget)==AnnotationReferenceState.Dormant,"logical weld midpoint inherits omitted secondary participant");
+        image.Members["1:0"].Content.Weld.OffsetMm=17;AnnotationRules.CaptureEdits(new[]{image});
+        var replacementSupport=mark.AddPart(new PartDefinition{Name="Новая опора",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=1000,Width=1000,Thickness=20}},new RigidPlacement());
+        var canonical=WeldConnections.BindAnchor(mark,root.Id,"0:0",Anchor(support.Id));var logicalId=images.Welds[0].ConnectionId;
+        AnnotationRuleDiagnostics.ReplaceParticipants(mark,root,rib.Id,replacementSupport.Id,new[]{image},new[]{canonical});
+        var changedImages=AnnotationRules.Expand(mark,viewId,new[]{image});
+        Check(root.Id==image.ConnectionRuleId&&changedImages.Welds[0].ConnectionId==logicalId&&changedImages.Welds.Single(w=>w.ConnectionSlotKey=="1:0").OffsetMm==17,"participant replacement preserves connection identity and individual presentation offsets");
+        Check(canonical.InstanceId==replacementSupport.Id&&changedImages.Welds.All(w=>w.StartBoundary.Edge.InstanceId==replacementSupport.Id),"participant replacement remaps templates and canonical point leaders");
+        root.SuppressedSlots.Add("1:0");
+        Check(AnnotationRules.Expand(mark,viewId,new[]{image}).Welds.Count==5&&new AnnotationLifecycle(mark).Anchor(WeldConnections.Anchor(changedImages.Welds.Single(w=>w.ConnectionSlotKey=="1:0")))==AnnotationReferenceState.Dormant,"logical pair suppression affects all presentations and its leader dependency");
+        mark.PlacementRules.Clear();
+        Check(AnnotationRuleDiagnostics.Inspect(mark,rule).All(d=>d.State==AnnotationReferenceState.Lost),"deleting source array reports lost even for formerly suppressed cells");
+        // Ordered line matching must include preceding edits for Segment selection.
+        var line=new ViewLineOverride{InstanceId=rib.Id,SourceKey="edge",Mode=ViewLineMode.Hidden,Scope=ViewLineScope.Fragment,From=.2,To=.8};
+        var segment=new ViewLineOverride{InstanceId=rib.Id,SourceKey="edge",Mode=ViewLineMode.Suppressed,Scope=ViewLineScope.Segment,SelectedHidden=true,From=.3,To=.7};
+        var matches=new List<bool>();var lines=ViewLineOverrides.Apply(raw,new[]{line,segment},true,out lost,mark,null,matches);
+        Check(lost==0&&matches.SequenceEqual(new[]{true,true})&&lines.Where(c=>c.InstanceId==rib.Id).All(c=>!c.Hidden),"whole-journal diagnostics respect preceding hidden fragment edits");
+        ViewLineOverrides.Apply(shown,new[]{line},true,out lost,mark,omitted);
+        Check(lost==0,"omitted line edits sleep without false errors");
+        Console.WriteLine(checks+" annotation view/editor checks passed");
+    }
+}

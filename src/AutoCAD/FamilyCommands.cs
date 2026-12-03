@@ -76,7 +76,9 @@ namespace KotNode.AutoCAD
                                 Dimensions=vt.Dimensions??new List<ViewDimension>(),
                                 Leaders=vt.Leaders??new List<ViewLeader>(),
                                 Axes=vt.Axes??new List<ViewAxisMark>(),
-                                SectionCallouts=vt.SectionCallouts??new List<ViewSectionCallout>()
+                                SectionCallouts=vt.SectionCallouts??new List<ViewSectionCallout>(),
+                                AnnotationRules=vt.AnnotationRules??new List<AnnotationRule>(),
+                                ShowTitle=vt.ShowTitle,TitleOverride=vt.TitleOverride,TitleOffsetX=vt.TitleOffsetX,TitleOffsetY=vt.TitleOffsetY
                             };
                             var vref=AssemblyViews.Create(doc.Database,tr,mark,refs,data,new Point3d(vt.OffsetX,vt.OffsetY,0));
                             FamilyManualGraphics.Import(doc.Database,tr,vref,vt.ManualGraphicsDwg);
@@ -163,11 +165,13 @@ namespace KotNode.AutoCAD
                         Dimensions=ModelJson.Copy(e.Data.Dimensions??new List<ViewDimension>()),
                         Leaders=ModelJson.Copy(e.Data.Leaders??new List<ViewLeader>()),
                         Axes=ModelJson.Copy(e.Data.Axes??new List<ViewAxisMark>()),
-                        SectionCallouts=ModelJson.Copy(e.Data.SectionCallouts??new List<ViewSectionCallout>())
+                        SectionCallouts=ModelJson.Copy(e.Data.SectionCallouts??new List<ViewSectionCallout>()),
+                        AnnotationRules=ModelJson.Copy(e.Data.AnnotationRules??new List<AnnotationRule>()),
+                        ShowTitle=e.Data.ShowTitle,TitleOverride=e.Data.TitleOverride,TitleOffsetX=e.Data.TitleOffsetX,TitleOffsetY=e.Data.TitleOffsetY
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
-                        Schema=3,
+                        Schema=(m.WeldConnectionRules?.Count??0)>0||entries.Any(e=>(e.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||(e.Data.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty))?5:entries.Any(e=>(e.Data.AnnotationRules?.Count??0)>0)?4:3,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views

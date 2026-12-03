@@ -27,7 +27,7 @@ namespace KotNode.AutoCAD
                 {
                     var mark=Load(doc,tr,out var refs);
                     var views=AssemblyViews.Find(doc.Database,tr,mark);
-                    var all=views.SelectMany(v=>v.Data.Welds??new List<ViewWeldOverlay>()).ToList();
+                    var all=views.SelectMany(v=>WeldContext.All(mark,v.Data)).ToList();
                     var picked=new HashSet<Guid>();
                     do
                     {
@@ -63,17 +63,30 @@ namespace KotNode.AutoCAD
                             confirm.Keywords.Add("Yes");confirm.Keywords.Add("No");confirm.Keywords.Default="No";
                             var answer=doc.Editor.GetKeywords(confirm);if(answer.Status!=PromptStatus.OK||answer.StringResult!="Yes")return;
                         }
+                        var removedRules=new HashSet<Guid>(wholeGroup?all.Where(w=>ids.Contains(w.Id)&&w.ConnectionRuleId!=Guid.Empty).Select(w=>w.ConnectionRuleId):Enumerable.Empty<Guid>());
+                        var removedImages=all.Where(w=>ids.Contains(w.Id)&&w.ConnectionRuleId!=Guid.Empty).ToList();
+                        var owners=views.SelectMany(v=>AnnotationRules.Members(v.Data.AnnotationRules).Select(m=>new{m.Id,View=v.Data.Id})).ToDictionary(x=>x.Id,x=>x.View);
                         foreach(var view in views)
                         {
+                            view.Data.AnnotationRules?.RemoveAll(r=>removedRules.Contains(r.ConnectionRuleId));
+                            foreach(var member in AnnotationRules.Members(view.Data.AnnotationRules))if(ids.Contains(member.Id))member.Suppressed=true;
                             view.Data.Welds?.RemoveAll(w=>ids.Contains(w.Id));
+                            Func<ViewAnchor,bool> removed=a=>a!=null&&(ids.Contains(a.WeldId)||removedRules.Contains(a.WeldConnectionRuleId)||
+                                removedImages.Any(w=>w.ConnectionRuleId==a.WeldConnectionRuleId&&w.ConnectionSlotKey==a.WeldConnectionSlot&&owners.TryGetValue(w.Id,out var owner)&&owner==view.Data.Id));
                             foreach(var leader in view.Data.Leaders??new List<ViewLeader>())
                             {
-                                leader.ExtraTargets?.RemoveAll(a=>ids.Contains(a.WeldId));
-                                if(leader.Target!=null&&ids.Contains(leader.Target.WeldId)&&(leader.ExtraTargets?.Count??0)>0)
+                                if(leader.TargetConnectionRuleId!=Guid.Empty&&!removedRules.Contains(leader.TargetConnectionRuleId))continue;
+                                leader.ExtraTargets?.RemoveAll(a=>removed(a));
+                                if(removed(leader.Target)&&(leader.ExtraTargets?.Count??0)>0)
                                 {leader.Target=leader.ExtraTargets[0];leader.ExtraTargets.RemoveAt(0);}
                             }
-                            view.Data.Leaders?.RemoveAll(l=>l.Target!=null&&ids.Contains(l.Target.WeldId));
+                            view.Data.Leaders?.RemoveAll(l=>l.TargetConnectionRuleId!=Guid.Empty?removedRules.Contains(l.TargetConnectionRuleId):removed(l.Target));
                         }
+                    }
+                    if(!join&&wholeGroup)
+                    {
+                        var roots=new HashSet<Guid>(all.Where(w=>picked.Any(id=>all.First(s=>s.Id==id).DefinitionId==w.DefinitionId)).Select(w=>w.ConnectionRuleId));
+                        mark.WeldConnectionRules?.RemoveAll(r=>roots.Contains(r.Id));
                     }
                     // Publish every modified view record before rebuilding any view, so
                     // cross-view section patches and leaders see one consistent state.

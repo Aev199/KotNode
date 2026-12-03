@@ -640,6 +640,8 @@ namespace KotNode.AutoCAD
             public Guid Id;
             public string Name;
             public bool ModelStale;
+            public AssemblyMark Mark;
+            public string Signature;
             public double AnnotationScale;
             public Matrix3d ToWorld;
             public Matrix3d ToLocal;
@@ -769,10 +771,11 @@ namespace KotNode.AutoCAD
                         var chains=modelStale?new List<CurveChain>():ParametricViewDrawing.ComputeChains(m,entry.Data);
                         cache.Add(new EditableViewCache
                         {
-                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,
+                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,Mark=m,Signature=signature,
                             ToWorld=world,ToLocal=world.Inverse(),Chains=chains
                         });
                     }
+                    foreach(var item in cache)item.Signature=AssemblyViews.Signature(m);
                     if(upgradedAny)AssemblyDrawing.Save(doc.Database,tr,m);
                     tr.Commit();
                 }
@@ -921,16 +924,38 @@ namespace KotNode.AutoCAD
                 var allRules=steps.SelectMany(s=>s.Rules).ToList();
                 if(selected==null||allRules.Count==0)return;
 
+                var repeated=new List<AnnotationRule>();
+                foreach(var group in allRules.GroupBy(r=>ArrayAnchors.Owner(selected.Mark,r.InstanceId)?.Id??Guid.Empty).Where(g=>g.Key!=Guid.Empty).ToList())
+                {
+                    var exemplar=group.First().InstanceId;
+                    var rule=new AnnotationRule{OwnerViewId=selected.Id,SourceInstanceId=exemplar,Scope=new AnnotationScope{InstanceId=exemplar},Template=new AnnotationTemplate{Line=KotNode.Core.Json.Copy(group.First())}};
+                    if(!AnnotationCommands.ConfigureRuleScope(selected.Mark,rule))return;
+                    if(rule.Scope.Kind==AnnotationScopeKind.Instance)continue;
+                    var seen=new HashSet<string>();
+                    foreach(var line in group)
+                    {
+                        var normalized=KotNode.Core.Json.Copy(line);normalized.InstanceId=exemplar;
+                        if(seen.Add(KotNode.Core.Json.Write(normalized)))
+                            repeated.Add(new AnnotationRule{OwnerViewId=selected.Id,SourceInstanceId=exemplar,Scope=KotNode.Core.Json.Copy(rule.Scope),Template=new AnnotationTemplate{Line=normalized}});
+                    }
+                    foreach(var line in group)allRules.Remove(line);
+                }
+                AnnotationRules.Validate(repeated,selected.Id);
+
                 // Phase 3: atomic commit transaction.
                 int unmatched;
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var m=Need(doc,tr);
+                    if(AssemblyViews.Signature(m)!=selected.Signature)throw new InvalidOperationException("Узел изменился во время выбора линий. Повторите команду.");
                     var refs=AssemblyDrawing.Synchronize(doc.Database,tr,m);
                     var entry=AssemblyViews.Find(doc.Database,tr,m).SingleOrDefault(e=>e.Data.Id==selected.Id);
                     if(entry==null)throw new InvalidOperationException("Представление не найдено.");
                     if(entry.Data.LineOverrides==null)entry.Data.LineOverrides=new List<ViewLineOverride>();
                     entry.Data.LineOverrides.AddRange(allRules);
+                    if(entry.Data.AnnotationRules==null)entry.Data.AnnotationRules=new List<AnnotationRule>();
+                    entry.Data.AnnotationRules.AddRange(repeated);
+                    if(repeated.Count>0)m.Schema=Math.Max(m.Schema,30);
                     AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
                     AssemblyDrawing.Save(doc.Database,tr,m);
                     unmatched=entry.Data.UnmatchedLineOverrides;
@@ -939,7 +964,7 @@ namespace KotNode.AutoCAD
                 doc.TransactionManager.QueueForGraphicsFlush();
                 ed.Regen();
                 RefreshTree(doc);
-                ed.WriteMessage("\nКорректировки применены ("+allRules.Count+"); без соответствия: "+unmatched);
+                ed.WriteMessage("\nКорректировки применены ("+(allRules.Count+repeated.Count)+"); без соответствия: "+unmatched);
             }
             catch(System.Exception ex)
             {
@@ -960,13 +985,16 @@ namespace KotNode.AutoCAD
             var entry=AssemblyViews.Find(doc.Database,tr,m).SingleOrDefault(e=>e.Reference.ObjectId==picked.ObjectId);
             if(entry==null||entry.Data.ManualSnapshot)throw new InvalidOperationException("Выберите параметрический вид.");
             var journal=entry.Data.LineOverrides;
-            if(journal==null||journal.Count==0){ed.WriteMessage("\nНет ручных корректировок.");return;}
+            if(journal==null)journal=entry.Data.LineOverrides=new List<ViewLineOverride>();
+            bool hasRules=entry.Data.AnnotationRules?.Any(r=>r.Template.Line!=null)==true;
+            if(journal.Count==0&&!hasRules){ed.WriteMessage("\nНет ручных корректировок.");return;}
             var choice=new PromptKeywordOptions("\nВосстановить [Last/All/Number] <Last>: "){AllowNone=true};
             foreach(var k in new[]{"Last","All","Number"})choice.Keywords.Add(k);
             choice.Keywords.Default="Last";
             var answer=ed.GetKeywords(choice);
             if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
-            if(answer.StringResult=="All")journal.Clear();
+            if(answer.StringResult=="All"){journal.Clear();entry.Data.AnnotationRules?.RemoveAll(r=>r.Template.Line!=null);}
+            else if(journal.Count==0){ed.WriteMessage("\nПовторяемые линии редактируются через NAANNOLINKS; All удаляет все правила линий этого вида.");return;}
             else if(answer.StringResult=="Number")
             {
                 for(int i=0;i<journal.Count;i++)
@@ -1248,13 +1276,16 @@ namespace KotNode.AutoCAD
             var entry=AssemblyViews.Find(doc.Database,tr,m).SingleOrDefault(e=>e.Reference.ObjectId==picked.ObjectId);
             if(entry==null||entry.Data.ManualSnapshot)throw new InvalidOperationException("Выберите параметрический вид.");
             var welds=entry.Data.Welds;
-            if(welds==null||welds.Count==0){ed.WriteMessage("\nНа виде нет параметрических сварных швов.");return;}
+            if((welds?.Count??0)==0&&!(entry.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Template.Weld!=null)){ed.WriteMessage("\nНа виде нет параметрических сварных швов.");return;}
             var choice=new PromptKeywordOptions("\nУдалить швы [Last/All/Number] <Last>: "){AllowNone=true};
             foreach(var k in new[]{"Last","All","Number"})choice.Keywords.Add(k);
             choice.Keywords.Default="Last";
             var answer=ed.GetKeywords(choice);
             if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
-            if(answer.StringResult=="All")welds.Clear();
+            if(answer.StringResult=="All")
+            {welds?.Clear();entry.Data.AnnotationRules?.RemoveAll(r=>r.Template.Weld!=null);}
+            else if((welds?.Count??0)==0)
+                throw new InvalidOperationException("Для отдельного результата правила используйте NAWELDDELETE; All удаляет все изображения швов вида.");
             else if(answer.StringResult=="Number")
             {
                 for(int i=0;i<welds.Count;i++)
@@ -1271,7 +1302,7 @@ namespace KotNode.AutoCAD
             AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
             AssemblyViews.Update(doc.Database,tr,m,refs);
             AssemblyDrawing.Save(doc.Database,tr,m);
-            ed.WriteMessage("\nОсталось сварных швов: "+welds.Count);
+            ed.WriteMessage("\nОсталось изображений сварных швов: "+WeldContext.All(m,entry.Data).Count());
         });
         [CommandMethod("NAUPDATEVIEWS",CommandFlags.Modal)]
         public void UpdateViews()=>Run("NAUPDATEVIEWS",(doc,tr)=>{

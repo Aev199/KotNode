@@ -11,6 +11,9 @@ namespace KotNode.Core
     {
         public Guid Id { get; set; }=Guid.NewGuid();
         public Guid DefinitionId { get; set; }
+        public Guid ConnectionId { get; set; }
+        public Guid ConnectionRuleId { get; set; }
+        public string ConnectionSlotKey { get; set; }
         public bool SectionOnly { get; set; }
         public ViewAnchor SectionAnchor { get; set; }
         public int SectionAlongSign { get; set; }=1;
@@ -211,7 +214,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -219,9 +222,12 @@ namespace KotNode.Core
             var curves=(baseCurves??Enumerable.Empty<ParametricProjection.Curve2>()).Where(ViewLineOverrides.HasSource).ToList();
             var strokes=new List<WeldStroke>();
             unmatched=0;
+            var lifecycle=new AnnotationLifecycle(mark,list,omittedInstances);
             foreach(var stored in list)
             {
                 if(stored.SectionOnly)continue;
+                var state=lifecycle.Weld(stored);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 if(!WeldBounds.TryResolve(stored,curves,mark,out var w)){unmatched++;continue;}
                 var matched=new List<ParametricProjection.Curve2>();
                 foreach(var c in curves)

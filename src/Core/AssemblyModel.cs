@@ -18,6 +18,7 @@ namespace KotNode.Core
         public List<PartDefinition> Parts { get; set; } = new List<PartDefinition>();
         public List<PartInstance> Instances { get; set; } = new List<PartInstance>();
         public List<WeldDefinition> WeldDefinitions { get; set; }=new List<WeldDefinition>();
+        public List<WeldConnectionRule> WeldConnectionRules { get; set; }=new List<WeldConnectionRule>();
         public List<MarkParameter> Parameters { get; set; } = new List<MarkParameter>();
         public List<PartBinding> Bindings { get; set; } = new List<PartBinding>();
         public List<RebarPathBinding> RebarBindings { get; set; } = new List<RebarPathBinding>();
@@ -30,13 +31,14 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
             var weldIds=new HashSet<Guid>();
             foreach(var definition in WeldDefinitions??new List<WeldDefinition>())
             {Guard.Require(definition!=null,"Пустое определение шва.");definition.Validate();Guard.Require(Schema>=27||!definition.UseSharedSectionDisplay,"Общий режим изображения шва требует версии модели 27.");Guard.Require(weldIds.Add(definition.Id),"Дубли определений швов.");}
+            WeldConnections.Validate(this);
             var ids = new HashSet<Guid>();
             var positions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in Parts)

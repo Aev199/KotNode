@@ -9,13 +9,34 @@ namespace KotNode.AutoCAD
 {
     internal static class WeldContext
     {
-        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;}
+        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;internal ViewWeldOverlay OriginalWeld;internal AnnotationRuleMember RuleMember;}
         internal sealed class Hit {internal AssemblyViews.Entry Displayed;internal Source Source;internal double Distance;}
         internal static List<Source> Sources(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry current=null)
         {
             var views=AssemblyViews.Find(db,tr,mark).Where(e=>!e.Data.ManualSnapshot&&e.Data.ParametricPrototype).ToList();
-            if(current!=null){views.RemoveAll(e=>e.Data.Id==current.Data.Id);views.Add(current);}
-            return views.SelectMany(e=>(e.Data.Welds??new List<ViewWeldOverlay>()).Select(w=>new Source{Owner=e,Weld=w})).ToList();
+            if(current!=null){views.RemoveAll(e=>e.Data.Id==current.Data.Id);views.Insert(0,current);}
+            return views.SelectMany(e=>{
+                var members=AnnotationRules.Members(e.Data.AnnotationRules).ToDictionary(m=>m.Id);
+                return All(mark,e.Data).Select(w=>{
+                    members.TryGetValue(w.Id,out var member);
+                    return new Source{Owner=e,Weld=w,RuleMember=member,
+                        OriginalWeld=member!=null&&(member.Content==null||member.Baseline==null)?KotNode.Core.Json.Copy(w):null};
+                });
+            }).ToList();
+        }
+        internal static IEnumerable<ViewWeldOverlay> All(AssemblyMark mark,AssemblyViews.ViewData data)
+            =>(data.Welds??new List<ViewWeldOverlay>()).Concat(AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false).Welds);
+        internal static void Capture(Source source)
+        {
+            if(source.RuleMember==null)return;
+            if(source.RuleMember.Content==null||source.RuleMember.Baseline==null)
+            {
+                if(source.OriginalWeld==null)throw new InvalidOperationException("Отсутствует исходное изображение шва для сохранения индивидуальных правок.");
+                source.RuleMember.Content=new AnnotationTemplate{Weld=KotNode.Core.Json.Copy(source.OriginalWeld)};
+                source.RuleMember.Baseline=KotNode.Core.Json.Copy(source.RuleMember.Content);
+            }
+            source.RuleMember.Content.Weld=KotNode.Core.Json.Copy(source.Weld);
+            AnnotationRules.CaptureEdits(source.Owner.Data.AnnotationRules);
         }
         internal static bool RegisterExisting(Database db,Transaction tr,AssemblyMark mark)
         {
@@ -36,12 +57,26 @@ namespace KotNode.AutoCAD
         internal static List<ViewWeldOverlay> Effective(AssemblyMark mark,IEnumerable<Source> sources)
         {
             var result=new List<ViewWeldOverlay>();var raw=new Dictionary<Guid,List<ParametricProjection.Curve2>>();
+            var lifecycle=new AnnotationLifecycle(mark);
             foreach(var source in sources.GroupBy(s=>s.Weld.Id).Select(g=>g.First()))
             {
                 var weld=WeldCatalog.Effective(mark,source.Weld);
+                // Keep dormant definitions available to leader dependency resolution.
+                // Their geometry builders suppress them until the cell returns.
+                if(lifecycle.Weld(weld)==AnnotationReferenceState.Dormant)
+                {result.Add(weld);continue;}
                 if(weld.StartBoundary!=null||weld.EndBoundary!=null)
                 {
-                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))raw.Add(source.Owner.Data.Id,curves=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data));
+                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))
+                    {
+                        // The physical fragment also feeds other sections. Resolve bounds
+                        // against the complete active model if its source view omits a participant.
+                        var sourceData=source.Owner.Data;
+                        if(sourceData.IncludedPartIds!=null)
+                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;}
+                        curves=ParametricViewDrawing.ComputeRawCurves(mark,sourceData);
+                        raw.Add(source.Owner.Data.Id,curves);
+                    }
                     if(!WeldBounds.TryResolve(weld,curves,mark,out weld))continue;
                 }
                 result.Add(weld);
@@ -50,8 +85,10 @@ namespace KotNode.AutoCAD
         }
         internal static List<WeldCutPatch> Patches(AssemblyMark mark,AssemblyViews.ViewData data,IList<ParametricProjection.Curve2> raw,IEnumerable<ViewWeldOverlay> all)
         {
-            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all):new List<WeldCutPatch>();
-            patches.AddRange(WeldSections.BuildLocal(raw,(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark));
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
+            var lifecycle=new AnnotationLifecycle(mark,all,omitted);
+            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
+            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark,omitted));
             return patches;
         }
         internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)
@@ -66,7 +103,7 @@ namespace KotNode.AutoCAD
                     var source=sources.FirstOrDefault(s=>s.Owner.Data.Id==view.Data.Id&&s.Weld.Id==id)??sources.FirstOrDefault(s=>s.Weld.Id==id);
                     if(source!=null)best=new Hit{Displayed=view,Source=source,Distance=d};
                 };
-                foreach(var w in (view.Data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)))
+                foreach(var w in All(mark,view.Data).Select(w=>WeldCatalog.Effective(mark,w)))
                     foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _,mark))
                         consider(w.Id,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=s.X0,Y0=s.Y0,X1=s.X1,Y1=s.Y1},local.X,local.Y,out _,out _,out _));
                 foreach(var patch in WeldSections.Display(Patches(mark,view.Data,raw,all),all,view.Data.AnnotationScale,mark.WeldSectionMinimumPaperMm??0))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));

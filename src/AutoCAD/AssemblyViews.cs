@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=40;
+        internal const int Revision=44;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -82,10 +82,15 @@ namespace KotNode.AutoCAD
             public int UnmatchedWelds { get; set; }
             public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
             public List<ViewDimension> Dimensions { get; set; }=new List<ViewDimension>();
+            public List<AnnotationRule> AnnotationRules { get; set; }=new List<AnnotationRule>();
             public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
             public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
             public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
             public int UnmatchedAnnotations { get; set; }
+            public bool ShowTitle { get; set; }
+            public string TitleOverride { get; set; }
+            public double? TitleOffsetX { get; set; }
+            public double? TitleOffsetY { get; set; }
         }
         internal sealed class Entry
         {
@@ -108,6 +113,7 @@ namespace KotNode.AutoCAD
                 throw new InvalidOperationException("Повреждены данные представления.");
             if(data.Frame==null)throw new InvalidOperationException("Не задана плоскость представления «"+data.Name+"».");
             data.Frame.Validate();
+            AnnotationRules.Validate(data.AnnotationRules,data.Id);
         }
         internal static List<Entry> Find(Database db,Transaction tr,AssemblyMark mark)
         {

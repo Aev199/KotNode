@@ -46,7 +46,7 @@ namespace KotNode.AutoCAD
         }
         sealed class AnnotationLink
         {
-            internal Guid OwnerId;internal string Label;internal ViewAnchor Anchor;
+            internal Guid OwnerId;internal string Label;internal ViewAnchor Anchor;internal AnnotationRule Rule;
             internal Action<ViewAnchor> Set;internal Action Remove;
         }
         static List<AnnotationLink> Links(AssemblyViews.ViewData data)
@@ -91,41 +91,73 @@ namespace KotNode.AutoCAD
                 add(c.Id,"Обозначение разреза, начало",c.Start,a=>c.Start=a,()=>data.SectionCallouts.Remove(c));
                 add(c.Id,"Обозначение разреза, конец",c.End,a=>c.End=a,()=>data.SectionCallouts.Remove(c));
             }
+            foreach(var rule in data.AnnotationRules??new List<AnnotationRule>())
+            {
+                var t=rule.Template;
+                var payload=new AssemblyViews.ViewData{
+                    Dimensions=t.Dimension==null?new List<ViewDimension>():new List<ViewDimension>{t.Dimension},
+                    Leaders=t.Leader==null?new List<ViewLeader>():new List<ViewLeader>{t.Leader},
+                    Axes=t.Axis==null?new List<ViewAxisMark>():new List<ViewAxisMark>{t.Axis},
+                    Breaks=t.Break==null?new List<ViewBreak>():new List<ViewBreak>{t.Break},
+                    Welds=t.Weld==null?new List<ViewWeldOverlay>():new List<ViewWeldOverlay>{t.Weld},
+                    SectionCallouts=t.Callout==null?new List<ViewSectionCallout>():new List<ViewSectionCallout>{t.Callout}};
+                foreach(var link in Links(payload))
+                {link.Rule=rule;link.OwnerId=rule.Id;link.Label="Правило "+rule.Scope.Kind+": "+link.Label;link.Remove=()=>data.AnnotationRules.Remove(rule);links.Add(link);}
+            }
             return links;
         }
-        [CommandMethod("NAANNOLINKS",CommandFlags.Modal)]
-        public void RepairLinks()=>RunSafe("NAANNOLINKS",doc=>{
-            var views=PrepareViews(doc);var picked=doc.Editor.GetEntity("\nВыберите вид для проверки привязок: ");if(picked.Status!=PromptStatus.OK)return;
+        static void RepairAnchorLinks(Document doc,Guid viewId)
+        {
+            var views=PrepareViews(doc);
             using(var tr=doc.Database.TransactionManager.StartTransaction())
             {
                 var mark=AssemblyDrawing.Load(doc.Database,tr);var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
-                var entry=AssemblyViews.Find(doc.Database,tr,mark).SingleOrDefault(e=>e.Reference.ObjectId==picked.ObjectId);
+                var entry=AssemblyViews.Find(doc.Database,tr,mark).SingleOrDefault(e=>e.Data.Id==viewId);
                 if(entry==null)throw new InvalidOperationException("Выберите блок параметрического вида активного узла.");
                 var view=views.Single(v=>v.ViewId==entry.Data.Id);var links=Links(entry.Data);
                 if(links.Count==0){doc.Editor.WriteMessage("\nУ этого вида нет оформления с привязками.");return;}
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 var welds=WeldContext.Effective(mark,WeldContext.Sources(doc.Database,tr,mark,entry));var patches=WeldContext.Patches(mark,entry.Data,view.RawCurves,welds);
-                var options=new Dictionary<string,string>();int missing=0;
+                var options=new Dictionary<string,string>();int missing=0,inactive=0;var lifecycle=new AnnotationLifecycle(mark,welds,AnnotationViewContext.OmittedInstances(mark,entry.Data.IncludedPartIds));
                 for(int i=0;i<links.Count;i++)
                 {
-                    var point=ViewAnnotations.ResolveAnchor(links[i].Anchor,view.RawCurves,welds,view.AnnotationScale,out _,patches,mark);
-                    bool lost=point==null;if(lost)missing++;
-                    options.Add(i.ToString(),(lost?"ПОТЕРЯНА — ":"Связана — ")+links[i].Label+(links[i].Anchor?.ArrayRuleId!=Guid.Empty?" (массив)":""));
+                    var shown=links[i].Anchor;bool? dormantRule=null;
+                    if(links[i].Rule!=null)
+                    {
+                        var rule=links[i].Rule;
+                        var preview=AnnotationRules.Expand(mark,entry.Data.Id,new[]{rule},false);
+                        int index=rule.Template.Anchors().ToList().FindIndex(a=>ReferenceEquals(a,shown));
+                        if(preview.Contents.Count>0&&index>=0)shown=preview.Contents[0].Anchors().ElementAt(index);
+                        else dormantRule=preview.LostRules==0;
+                    }
+                    var point=dormantRule.HasValue?null:ViewAnnotations.ResolveAnchor(shown,view.RawCurves,welds,view.AnnotationScale,out _,patches,mark);
+                    bool dormant=dormantRule??lifecycle.Anchor(shown)==AnnotationReferenceState.Dormant;
+                    bool lost=point==null&&!dormant;if(lost)missing++;if(dormant)inactive++;
+                    options.Add(i.ToString(),(dormant?"Неактивна — ":lost?"ПОТЕРЯНА — ":"Связана — ")+links[i].Label+(links[i].Anchor?.ArrayRuleId!=Guid.Empty?" (массив)":""));
                 }
                 int chosen=0;string action;
-                using(var form=new Fields("Привязки оформления — потеряно: "+missing))
+                using(var form=new Fields("Привязки — потеряно: "+missing+", неактивно: "+inactive))
                 {
                     form.Choice("Элемент","link",options,options.FirstOrDefault(p=>p.Value.StartsWith("ПОТЕРЯНА")).Key??"0");
-                    form.Choice("Действие","action",new Dictionary<string,string>{{"rebind","Перепривязать выбранную точку"},{"delete","Удалить элемент оформления"}},"rebind");
+                    form.Choice("Действие","action",new Dictionary<string,string>{{"rebind","Перепривязать выбранную точку"},{"scope","Область действия: экземпляр / массив / роль / ячейки"},{"template","Изменить общие свойства правила"},{"resetRule","Сбросить все индивидуальные правки и удаления правила"},{"delete","Удалить выбранное оформление / правило целиком"}},"rebind");
                     if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;chosen=int.Parse(form.Get("link"));action=form.Get("action");
                 }
                 var link=links[chosen];
                 if(action=="delete")link.Remove();
+                else if(action=="scope"){if(!CreateOrConfigureRule(mark,entry.Data,link))return;}
+                else if(action=="template")
+                {if(link.Rule==null)throw new InvalidOperationException("Сначала задайте область действия и создайте правило.");if(!EditRuleTemplate(link.Rule))return;}
+                else if(action=="resetRule")
+                {
+                    if(link.Rule==null)throw new InvalidOperationException("Выберите правило оформления.");
+                    foreach(var member in (link.Rule.Members??new Dictionary<string,AnnotationRuleMember>()).Values)
+                    {member.Edits=new AnnotationMemberEdits();member.Suppressed=false;}
+                }
                 else
                 {
-                    bool circle=entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius))||entry.Data.Axes.Any(a=>a.Id==link.OwnerId);
+                    bool circle=link.Rule?.Template.Axis!=null||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Diameter||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Radius||entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius))||entry.Data.Axes.Any(a=>a.Id==link.OwnerId);
                     AnchorSnap snap;
-                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint)
+                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint||link.Anchor?.WeldConnectionRuleId!=Guid.Empty&&link.Anchor!=null)
                     {
                         if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;
                         snap=new AnchorSnap{Anchor=anchor};
@@ -134,6 +166,13 @@ namespace KotNode.AutoCAD
                     {
                         if(!PickAnchor(doc.Editor,views,"Укажите новую привязку на этом виде: ",circle,ref view,out snap,circle))return;
                         snap.Anchor.WeldId=link.Anchor?.WeldId??Guid.Empty;
+                        if(link.Anchor!=null&&link.Anchor.WeldConnectionRuleId!=Guid.Empty)snap.Anchor=WeldConnections.BindAnchor(mark,link.Anchor.WeldConnectionRuleId,link.Anchor.WeldConnectionSlot,snap.Anchor);
+                    }
+                    var connectionComb=entry.Data.Leaders.FirstOrDefault(l=>l.Id==link.OwnerId&&l.TargetConnectionRuleId!=Guid.Empty&&ReferenceEquals(l.Target,link.Anchor));
+                    if(connectionComb!=null)
+                    {
+                        if(snap.Anchor.WeldConnectionRuleId==Guid.Empty)throw new InvalidOperationException("Для автоматической гребёнки выберите шов правила соединения.");
+                        connectionComb.TargetConnectionRuleId=snap.Anchor.WeldConnectionRuleId;
                     }
                     var chain=entry.Data.Dimensions.FirstOrDefault(d=>d.Id==link.OwnerId&&d.Chain!=null&&ReferenceEquals(d.AnchorA,link.Anchor));
                     var comb=entry.Data.Leaders.FirstOrDefault(l=>l.Id==link.OwnerId&&l.TargetArrayId!=Guid.Empty&&ReferenceEquals(l.Target,link.Anchor));
@@ -146,11 +185,13 @@ namespace KotNode.AutoCAD
                     }
                     if(entry.Data.Welds.Any(w=>w.Id==link.OwnerId)&&snap.Anchor.Kind!=ViewAnchorKind.EdgePoint)
                         throw new InvalidOperationException("Граница шва требует точки на кромке.");
+                    if(link.Rule!=null&&link.Anchor.InstanceId==link.Rule.SourceInstanceId&&snap.Anchor.InstanceId!=link.Rule.SourceInstanceId)
+                        throw new InvalidOperationException("Для другого исходного экземпляра создайте отдельное правило. Область текущего правила меняется действием «Область действия».");
                     link.Set(snap.Anchor);
                 }
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);AssemblyViews.Update(doc.Database,tr,mark,refs);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
             doc.Editor.Regen();AssemblyCommands.RefreshPalette(doc);
-        });
+        }
     }
 }

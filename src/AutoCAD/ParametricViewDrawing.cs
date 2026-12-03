@@ -48,7 +48,9 @@ namespace KotNode.AutoCAD
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var raw=ComputeRawCurves(mark,data);
-            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,data.LineOverrides,data.Hidden,out _));
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
+            var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
+            return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted));
         }
         internal static List<ViewAnchor> Anchors(AssemblyViews.ViewData d)
         {
@@ -57,8 +59,9 @@ namespace KotNode.AutoCAD
             foreach(var weld in d.Welds??new List<ViewWeldOverlay>()){result.Add(weld.StartBoundary?.Edge);result.Add(weld.EndBoundary?.Edge);}
             foreach(var item in d.Breaks??new List<ViewBreak>()){result.Add(item.A);result.Add(item.B);}
             foreach(var leader in d.Leaders??new List<ViewLeader>()){result.Add(leader.Target);result.AddRange(leader.ExtraTargets??new List<ViewAnchor>());}
-            foreach(var axis in d.Axes??new List<ViewAxisMark>())result.Add(axis.Center);
+            foreach(var axis in d.Axes??new List<ViewAxisMark>()){result.Add(axis.Center);result.Add(axis.End);}
             foreach(var callout in d.SectionCallouts??new List<ViewSectionCallout>()){result.Add(callout.Start);result.Add(callout.End);}
+            result.AddRange((d.AnnotationRules??new List<AnnotationRule>()).SelectMany(r=>r.Template.Anchors()));
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
             return result;
         }
@@ -92,28 +95,30 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,data.AnnotationRules.Any(r=>r.Schema==2)?31:30);
+            var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             if(Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeMidline))mark.Schema=Math.Max(mark.Schema,29);
             if(data.LineOverrides?.Any(r=>r.Scope!=ViewLineScope.Legacy)==true)mark.Schema=Math.Max(mark.Schema,20);
             if(data.Welds?.Any(w=>w.StartBoundary!=null||w.EndBoundary!=null||w.MinimumSectionSizePaperMm.HasValue)==true)mark.Schema=Math.Max(mark.Schema,25);
             if(data.Welds?.Any(w=>w.ReverseBoundaryLabels||w.StartBoundary?.ExtendEdge==true||w.EndBoundary?.ExtendEdge==true)==true)mark.Schema=Math.Max(mark.Schema,26);
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
-            result.Curves=ViewLineOverrides.Apply(rawCurves,data.LineOverrides,data.Hidden,out var unmatched);
+            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
             data.UnmatchedLineOverrides=unmatched;
-            if(result.Curves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
+            if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
-            var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark);
+            var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
+            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark,omitted);
             data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
-            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark);
+            WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
-            var axisStrokes=ViewAnnotations.BuildAxes(data.Axes,rawCurves,scale,out var unmatchedAxes,mark);
-            var callouts=ViewAnnotations.BuildSectionCallouts(data.SectionCallouts,rawCurves,viewNameLookup,scale,out var unmatchedCallouts,mark);
-            data.UnmatchedAnnotations=unmatchedAxes+unmatchedCallouts;
+            var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
+            data.UnmatchedAnnotations=unmatchedAxes+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             var block=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
             var id=table.Add(block);tr.AddNewlyCreatedDBObject(block,true);
@@ -139,10 +144,15 @@ namespace KotNode.AutoCAD
                         AssemblyDrawing.Write((DBDictionary)tr.GetObject(entity.ExtensionDictionary,OpenMode.ForRead),LineSourceTag,chain.Segments[0],tr);
                     }
                 }
-            foreach(var item in data.Breaks??new List<ViewBreak>())
+            foreach(var item in (data.Breaks??new List<ViewBreak>()).Concat(rules.Breaks))
             {
-                var points=ViewBreaks.Build(item,rawCurves,mark);
-                if(points.Count==0){data.UnmatchedAnnotations++;continue;}
+                var points=ViewBreaks.Build(item,rawCurves,mark,omitted);
+                if(points.Count==0)
+                {
+                    var lifecycle=new AnnotationLifecycle(mark,null,omitted);
+                    if(AnnotationLifecycle.Combine(new[]{lifecycle.Anchor(item.A),lifecycle.Anchor(item.B)})!=AnnotationReferenceState.Dormant)data.UnmatchedAnnotations++;
+                    continue;
+                }
                 using(var poly=new Polyline(points.Count))
                 {
                     for(int i=0;i<points.Count;i++)poly.AddVertexAt(i,new Point2d(points[i].X,points[i].Y),0,0,0);
@@ -181,32 +191,6 @@ namespace KotNode.AutoCAD
                         entity.LinetypeId=centerType;
                         entity.LinetypeScale=ltScale;
                     }
-            }
-            if(callouts.ThickLines.Count>0||callouts.ThinLines.Count>0)
-            {
-                var textStyle=ViewAnnotationDrawing.TextStyleId(db,tr);
-                foreach(var s in callouts.ThickLines)
-                    using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
-                    {
-                        var lid=AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
-                        var e=(Entity)tr.GetObject(lid,OpenMode.ForWrite);
-                        e.LineWeight=LineWeight.LineWeight050;
-                    }
-                foreach(var s in callouts.ThinLines)
-                    using(var line=new Line(new Point3d(s.X0,s.Y0,0),new Point3d(s.X1,s.Y1,0)))
-                        AssemblyViews.StoreCurve(block,tr,db,line,CadPalette.SectionMarks,1);
-                foreach(var tri in callouts.Arrows)
-                {
-                    var solid=new Solid(new Point3d(tri.Item1.X,tri.Item1.Y,0),new Point3d(tri.Item2.X,tri.Item2.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0),new Point3d(tri.Item3.X,tri.Item3.Y,0));
-                    solid.SetDatabaseDefaults(db);solid.Layer=CadPalette.SectionMarks;solid.ColorIndex=256;
-                    block.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);
-                }
-                foreach(var lbl in callouts.Labels)
-                {
-                    var txt=new DBText{TextString=lbl.Item3,Position=new Point3d(lbl.Item1.X,lbl.Item1.Y,0),Height=lbl.Item2,TextStyleId=textStyle,Layer=CadPalette.SectionMarks};
-                    txt.SetDatabaseDefaults(db);txt.Layer=CadPalette.SectionMarks;txt.ColorIndex=256;
-                    block.AppendEntity(txt);tr.AddNewlyCreatedDBObject(txt,true);
-                }
             }
             if(data.NoHatch)return id;
             int index=0;

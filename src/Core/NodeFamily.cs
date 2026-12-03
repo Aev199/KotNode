@@ -28,9 +28,14 @@ namespace KotNode.Core
         public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
         public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
         public List<ViewDimension> Dimensions { get; set; }=new List<ViewDimension>();
+        public List<AnnotationRule> AnnotationRules { get; set; }=new List<AnnotationRule>();
         public List<ViewLeader> Leaders { get; set; }=new List<ViewLeader>();
         public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
         public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
+        public bool ShowTitle { get; set; }
+        public string TitleOverride { get; set; }
+        public double? TitleOffsetX { get; set; }
+        public double? TitleOffsetY { get; set; }
     }
     public sealed class NodeFamilyTemplate
     {
@@ -46,12 +51,17 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2||Schema==3)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4||Schema==5)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
+            Guard.Require((Mark.WeldConnectionRules?.Count??0)==0||Schema>=5,"Правила сварных соединений требуют семейства версии 5.");
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
+                Guard.Require((v.AnnotationRules?.Count??0)==0||Schema>=4&&Mark.Schema>=30,"Правила оформления требуют семейства версии 4 и модели версии 30.");
+                AnnotationRules.Validate(v.AnnotationRules,v.Id);
+                Guard.Require(!(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty)||Schema>=5&&Mark.Schema>=31,"Гребёнки соединений требуют семейства 5 и модели 31.");
+                Guard.Require(!(v.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||Schema>=5&&Mark.Schema>=31,"Изображения соединений требуют семейства 5 и модели 31.");
                 Guard.Require(Schema>=3||!(v.Dimensions??new List<ViewDimension>()).Any(d=>d.Chain!=null)&&
                     !(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetArrayId!=Guid.Empty||(l.ExtraTargets?.Count??0)>0),"Цепочки и гребенчатые выноски требуют семейства версии 3.");
                 foreach(var d in v.Dimensions??new List<ViewDimension>())ViewAnnotations.ValidateDimension(d);
@@ -61,7 +71,7 @@ namespace KotNode.Core
                     .Concat((v.Welds??new List<ViewWeldOverlay>()).SelectMany(w=>new[]{w.StartBoundary?.Edge,w.EndBoundary?.Edge}))
                     .Concat((v.Breaks??new List<ViewBreak>()).SelectMany(b=>new[]{b.A,b.B}))
                     .Concat((v.Leaders??new List<ViewLeader>()).SelectMany(l=>new[]{l.Target}.Concat(l.ExtraTargets??new List<ViewAnchor>())))
-                    .Concat((v.Axes??new List<ViewAxisMark>()).Select(a=>a.Center))
+                    .Concat((v.Axes??new List<ViewAxisMark>()).SelectMany(a=>new[]{a.Center,a.End}))
                     .Concat((v.SectionCallouts??new List<ViewSectionCallout>()).SelectMany(c=>new[]{c.Start,c.End}));
                 Guard.Require(Schema>=2||!anchors.Any(a=>a!=null&&a.ArrayRuleId!=Guid.Empty),"Роли массива требуют семейства версии 2 (Knot 0.3.15).");
             }
@@ -107,6 +117,7 @@ namespace KotNode.Core
                     var old=v.Id;v.Id=Guid.NewGuid();
                     if(old!=Guid.Empty)viewIds.Add(old,v.Id);
                 }
+                foreach(var v in copy.Views)AnnotationRules.RebindView(v.AnnotationRules,v.Id,viewIds);
                 foreach(var v in copy.Views)
                     foreach(var leader in v.Leaders??new List<ViewLeader>()){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
                 foreach(var v in copy.Views)

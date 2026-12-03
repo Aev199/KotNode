@@ -19,7 +19,7 @@ namespace KotNode.AutoCAD
         {
             public Guid ViewId { get; set; }
             public Guid AnnotationId { get; set; }
-            public string Kind { get; set; } // "dim" | "leader"
+            public string Kind { get; set; } // "dim" | "leader" | "callout_start" | "callout_end" | "callout_view" | "callout_aux" | "title"
             public string SelfHandle { get; set; }
             public double LastViewX { get; set; }
             public double LastViewY { get; set; }
@@ -31,6 +31,11 @@ namespace KotNode.AutoCAD
             public int[] LeaderLines { get; set; }
             public double CombTipShiftX { get; set; }
             public double CombTipShiftY { get; set; }
+            public double EndRefX { get; set; }
+            public double EndRefY { get; set; }
+            public double AuxX { get; set; }
+            public double AuxY { get; set; }
+            public int AuxIndex { get; set; }
         }
 
         internal static void EnsureStylesAndLayers(Database db,Transaction tr)
@@ -258,16 +263,19 @@ namespace KotNode.AutoCAD
             }
         }
         internal static void CaptureOffsets(Database db,Transaction tr,AssemblyViews.Entry entry)
+            =>CaptureOffsets(db,tr,new[]{entry});
+        internal static void CaptureOffsets(Database db,Transaction tr,IEnumerable<AssemblyViews.Entry> source)
         {
-            var existing=new List<Tuple<Entity,AnnoTag>>();
+            var entries=source.ToList();
+            var existing=entries.ToDictionary(e=>e.Data.Id,e=>new List<Tuple<Entity,AnnoTag>>());
             foreach(ObjectId id in AssemblyDrawing.ModelSpace(db,tr))
             {
                 if(id.IsErased)continue;
-                var e=tr.GetObject(id,OpenMode.ForRead) as Entity;
-                var tag=ReadTag(e,tr);
-                if(tag!=null&&tag.ViewId==entry.Data.Id)existing.Add(Tuple.Create(e,tag));
+                var entity=tr.GetObject(id,OpenMode.ForRead) as Entity;
+                var tag=ReadTag(entity,tr);
+                if(tag!=null&&existing.TryGetValue(tag.ViewId,out var items))items.Add(Tuple.Create(entity,tag));
             }
-            CaptureOffsets(entry,existing);
+            foreach(var entry in entries)CaptureOffsets(entry,existing[entry.Data.Id]);
         }
         static void CaptureOffsets(AssemblyViews.Entry entry,List<Tuple<Entity,AnnoTag>> existing)
         {
@@ -282,7 +290,7 @@ namespace KotNode.AutoCAD
                 var delta=new Point2(viewDelta.X,viewDelta.Y);
                 if(tag.Kind=="dim"&&e is Dimension dim)
                 {
-                    var modelDim=ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out var chainOwner);
+                    var modelDim=ArrayAnnotations.Find(RuleViewAnnotations.CachedDimensions(data),tag.AnnotationId,out var chainOwner);
                     if(modelDim==null)continue;
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
@@ -313,7 +321,7 @@ namespace KotNode.AutoCAD
                 }
                 else if(tag.Kind=="leader"&&e is MLeader ml)
                 {
-                    var leader=data.Leaders?.FirstOrDefault(x=>x.Id==tag.AnnotationId);
+                    var leader=RuleViewAnnotations.CachedLeaders(data).FirstOrDefault(x=>x.Id==tag.AnnotationId);
                     if(leader==null)continue;
                     var lines=ml.GetLeaderIndexes().Cast<int>().SelectMany(j=>ml.GetLeaderLineIndexes(j).Cast<int>()).ToList();
                     if(lines.Count==0)continue;
@@ -324,7 +332,60 @@ namespace KotNode.AutoCAD
                     var arrow=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString();
                     if(tag.LastArrowHandle==null||arrow!=tag.LastArrowHandle){leader.HasArrowOverride=true;leader.ArrowBlockHandle=arrow;}
                 }
+                else if((tag.Kind=="callout_start"||tag.Kind=="callout_end")&&e is Polyline cpl&&cpl.NumberOfVertices>=2)
+                {
+                    var callout=RuleViewAnnotations.CachedCallouts(data).FirstOrDefault(x=>x.Id==tag.AnnotationId);
+                    if(callout==null)continue;
+                    var v0=cpl.GetPoint3dAt(0).TransformBy(toLocal);
+                    var v1=cpl.GetPoint3dAt(1).TransformBy(toLocal);
+                    var old0=new Point2(tag.LastRefX+tag.LastOffsetX+tag.CombTipShiftX,tag.LastRefY+tag.LastOffsetY+tag.CombTipShiftY);
+                    var old1=new Point2(old0.X+tag.AuxX,old0.Y+tag.AuxY);
+                    var step=CaptureEndpointPairDelta(new Point2(v0.X,v0.Y),new Point2(v1.X,v1.Y),old0,old1,delta);
+                    if(tag.Kind=="callout_start"){callout.StartOffsetX=tag.LastOffsetX+step.X;callout.StartOffsetY=tag.LastOffsetY+step.Y;}
+                    else{callout.EndOffsetX=tag.LastOffsetX+step.X;callout.EndOffsetY=tag.LastOffsetY+step.Y;}
+                }
+                else if(tag.Kind=="callout_view"&&e is Line cline)
+                {
+                    var callout=RuleViewAnnotations.CachedCallouts(data).FirstOrDefault(x=>x.Id==tag.AnnotationId);
+                    if(callout==null)continue;
+                    var tipPt=cline.EndPoint.TransformBy(toLocal);
+                    var tailPt=cline.StartPoint.TransformBy(toLocal);
+                    var oldTip=new Point2(tag.LastRefX+tag.LastOffsetX,tag.LastRefY+tag.LastOffsetY);
+                    var oldTail=new Point2(tag.EndRefX+tag.AuxX,tag.EndRefY+tag.AuxY);
+                    bool viewMoved=Math.Abs(delta.X)+Math.Abs(delta.Y)>1e-6;
+                    bool stayedInWorld=viewMoved&&Near(tipPt.X,oldTip.X-delta.X)&&Near(tipPt.Y,oldTip.Y-delta.Y)&&Near(tailPt.X,oldTail.X-delta.X)&&Near(tailPt.Y,oldTail.Y-delta.Y);
+                    if(!stayedInWorld)
+                    {
+                        callout.StartOffsetX=tag.LastOffsetX+(tipPt.X-oldTip.X);
+                        callout.StartOffsetY=tag.LastOffsetY+(tipPt.Y-oldTip.Y);
+                        callout.EndOffsetX=tag.AuxX+(tailPt.X-oldTail.X);
+                        callout.EndOffsetY=tag.AuxY+(tailPt.Y-oldTail.Y);
+                    }
+                }
+                else if(tag.Kind=="title"&&e is MText titleMt)
+                {
+                    var loc=titleMt.Location.TransformBy(toLocal);
+                    var oldLoc=new Point2(tag.LastRefX+tag.LastOffsetX,tag.LastRefY+tag.LastOffsetY);
+                    bool viewMoved=Math.Abs(delta.X)+Math.Abs(delta.Y)>1e-6;
+                    if(!(viewMoved&&Near(loc.X,oldLoc.X-delta.X)&&Near(loc.Y,oldLoc.Y-delta.Y)))
+                    {
+                        double nx=tag.LastOffsetX+(loc.X-oldLoc.X),ny=tag.LastOffsetY+(loc.Y-oldLoc.Y);
+                        if(Math.Abs(nx-(data.TitleOffsetX??0))>1e-6)data.TitleOffsetX=nx;
+                        if(Math.Abs(ny-(data.TitleOffsetY??tag.AuxY))>1e-6)data.TitleOffsetY=ny;
+                    }
+                }
             }
+            AnnotationRules.CaptureEdits(data.AnnotationRules);
+        }
+        static bool Near(double a,double b)=>Math.Abs(a-b)<1e-4;
+        static Point2 CaptureEndpointPairDelta(Point2 p0,Point2 p1,Point2 old0,Point2 old1,Point2 delta)
+        {
+            bool viewMoved=Math.Abs(delta.X)+Math.Abs(delta.Y)>1e-6;
+            if(viewMoved&&Near(p0.X,old0.X-delta.X)&&Near(p0.Y,old0.Y-delta.Y)&&Near(p1.X,old1.X-delta.X)&&Near(p1.Y,old1.Y-delta.Y))
+                return new Point2(0,0);
+            double d0x=p0.X-old0.X,d0y=p0.Y-old0.Y;
+            if(Math.Abs(d0x)+Math.Abs(d0y)>1e-6)return new Point2(d0x,d0y);
+            return new Point2(p1.X-old1.X,p1.Y-old1.Y);
         }
         internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves,bool captureOffsets=true)
         {
@@ -345,6 +406,7 @@ namespace KotNode.AutoCAD
             }
 
             if(captureOffsets)CaptureOffsets(entry,existing);
+            if(data.Leaders?.Any(l=>l.TargetConnectionRuleId!=Guid.Empty)==true)mark.Schema=Math.Max(mark.Schema,31);
             if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
 
@@ -353,9 +415,14 @@ namespace KotNode.AutoCAD
             if(ParametricViewDrawing.Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeIntersection))mark.Schema=Math.Max(mark.Schema,21);
             var welds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,entry));
             var patches=WeldContext.Patches(mark,data,rawCurves,welds);
-            var resolvedDims=ViewAnnotations.ResolveDimensions(data.Dimensions,rawCurves,welds,scale,out var unmatchedDims,patches,mark);
-            var resolvedLeaders=ViewAnnotations.ResolveLeaders(data.Leaders,mark,rawCurves,welds,scale,out var unmatchedLeaders,patches);
-            data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders;
+            var ruleAnnotations=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules);
+            var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
+            var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark,omitted);
+            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted);
+            var allViews=AssemblyViews.Find(db,tr,mark).ToDictionary(e=>e.Data.Id,e=>e.Data.Name);
+            Func<Guid,string> viewLookup=id=>allViews.TryGetValue(id,out var n)?n:null;
+            var resolvedCallouts=ViewAnnotations.ResolveSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(ruleAnnotations.Callouts),rawCurves,viewLookup,scale,out var unmatchedCallouts,mark,omitted);
+            data.UnmatchedAnnotations+=unmatchedDims+unmatchedLeaders+unmatchedCallouts;
             var drawing=AssemblyDrawing.LoadNodes(db,tr);drawing.Put(mark);
             var positions=SheetNumbering.Positions(drawing,mark);
             foreach(var leader in resolvedLeaders.Where(l=>l.Source.Kind==ViewLeaderKind.Position&&string.IsNullOrWhiteSpace(l.Source.CustomText)))
@@ -510,6 +577,136 @@ namespace KotNode.AutoCAD
                 });
                 keep.Add(ml.ObjectId);
 
+            }
+
+            foreach(var rc in resolvedCallouts)
+            {
+                var cg=rc.Graphics;
+                if(rc.Source.SingleArrow)
+                {
+                    var foundView=existing.FirstOrDefault(x=>x.Item2.Kind=="callout_view"&&x.Item2.AnnotationId==rc.Source.Id);
+                    var line=foundView?.Item1 as Line;
+                    if(line==null)
+                    {
+                        line=new Line(ToWorld(xform,rc.ArrowTail),ToWorld(xform,rc.ArrowTip));
+                        line.SetDatabaseDefaults(db);space.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+                    }
+                    else{line.UpgradeOpen();line.StartPoint=ToWorld(xform,rc.ArrowTail);line.EndPoint=ToWorld(xform,rc.ArrowTip);}
+                    line.Layer=CadPalette.SectionMarks;line.ColorIndex=256;
+                    WriteTag(line,tr,new AnnoTag
+                    {
+                        ViewId=data.Id,AnnotationId=rc.Source.Id,Kind="callout_view",
+                        LastViewX=viewPos.X,LastViewY=viewPos.Y,
+                        LastRefX=rc.AnchorStart.X,LastRefY=rc.AnchorStart.Y,
+                        LastOffsetX=rc.Source.StartOffsetX,LastOffsetY=rc.Source.StartOffsetY,
+                        EndRefX=rc.AnchorEnd.X,EndRefY=rc.AnchorEnd.Y,
+                        AuxX=rc.Source.EndOffsetX,AuxY=rc.Source.EndOffsetY
+                    });
+                    keep.Add(line.ObjectId);
+                }
+                else
+                {
+                    foreach(var seg in new[]{
+                        Tuple.Create("callout_start",rc.AnchorStart,rc.Start,rc.StrokeA0,rc.StrokeA1,rc.Source.StartOffsetX,rc.Source.StartOffsetY),
+                        Tuple.Create("callout_end",rc.AnchorEnd,rc.End,rc.StrokeB0,rc.StrokeB1,rc.Source.EndOffsetX,rc.Source.EndOffsetY)})
+                    {
+                        var foundSeg=existing.FirstOrDefault(x=>x.Item2.Kind==seg.Item1&&x.Item2.AnnotationId==rc.Source.Id);
+                        var pl=foundSeg?.Item1 as Polyline;
+                        var p0w=ToWorld(xform,seg.Item4);var p1w=ToWorld(xform,seg.Item5);
+                        if(pl==null)
+                        {
+                            pl=new Polyline(2);pl.AddVertexAt(0,new Point2d(p0w.X,p0w.Y),0,0,0);pl.AddVertexAt(1,new Point2d(p1w.X,p1w.Y),0,0,0);
+                            pl.SetDatabaseDefaults(db);space.AppendEntity(pl);tr.AddNewlyCreatedDBObject(pl,true);
+                        }
+                        else
+                        {
+                            pl.UpgradeOpen();
+                            while(pl.NumberOfVertices>2)pl.RemoveVertexAt(pl.NumberOfVertices-1);
+                            while(pl.NumberOfVertices<2)pl.AddVertexAt(pl.NumberOfVertices,new Point2d(p1w.X,p1w.Y),0,0,0);
+                            pl.SetPointAt(0,new Point2d(p0w.X,p0w.Y));pl.SetPointAt(1,new Point2d(p1w.X,p1w.Y));
+                        }
+                        pl.ConstantWidth=0.7*scale;pl.Layer=CadPalette.SectionMarks;pl.ColorIndex=256;
+                        WriteTag(pl,tr,new AnnoTag
+                        {
+                            ViewId=data.Id,AnnotationId=rc.Source.Id,Kind=seg.Item1,
+                            LastViewX=viewPos.X,LastViewY=viewPos.Y,
+                            LastRefX=seg.Item2.X,LastRefY=seg.Item2.Y,
+                            LastOffsetX=seg.Item6,LastOffsetY=seg.Item7,
+                            CombTipShiftX=seg.Item4.X-seg.Item3.X,CombTipShiftY=seg.Item4.Y-seg.Item3.Y,
+                            AuxX=seg.Item5.X-seg.Item4.X,AuxY=seg.Item5.Y-seg.Item4.Y
+                        });
+                        keep.Add(pl.ObjectId);
+                    }
+                }
+                int auxIdx=0;
+                if(!rc.Source.SingleArrow)
+                {
+                    foreach(var s in cg.ThinLines)
+                    {
+                        int idx=auxIdx++;
+                        var foundAux=existing.FirstOrDefault(x=>x.Item2.Kind=="callout_aux"&&x.Item2.AnnotationId==rc.Source.Id&&x.Item2.AuxIndex==idx);
+                        var ln=foundAux?.Item1 as Line;
+                        if(ln==null){ln=new Line(ToWorld(xform,new Point2(s.X0,s.Y0)),ToWorld(xform,new Point2(s.X1,s.Y1)));ln.SetDatabaseDefaults(db);space.AppendEntity(ln);tr.AddNewlyCreatedDBObject(ln,true);}
+                        else{ln.UpgradeOpen();ln.StartPoint=ToWorld(xform,new Point2(s.X0,s.Y0));ln.EndPoint=ToWorld(xform,new Point2(s.X1,s.Y1));}
+                        ln.Layer=CadPalette.SectionMarks;ln.ColorIndex=256;
+                        WriteTag(ln,tr,new AnnoTag{ViewId=data.Id,AnnotationId=rc.Source.Id,Kind="callout_aux",AuxIndex=idx,LastViewX=viewPos.X,LastViewY=viewPos.Y});
+                        keep.Add(ln.ObjectId);
+                    }
+                }
+                foreach(var tri in cg.Arrows)
+                {
+                    int idx=auxIdx++;
+                    var foundAux=existing.FirstOrDefault(x=>x.Item2.Kind=="callout_aux"&&x.Item2.AnnotationId==rc.Source.Id&&x.Item2.AuxIndex==idx);
+                    var solid=foundAux?.Item1 as Solid;
+                    var t0=ToWorld(xform,tri.Item1);var t1=ToWorld(xform,tri.Item2);var t2=ToWorld(xform,tri.Item3);
+                    if(solid==null){solid=new Solid(t0,t1,t2,t2);solid.SetDatabaseDefaults(db);space.AppendEntity(solid);tr.AddNewlyCreatedDBObject(solid,true);}
+                    else{solid.UpgradeOpen();solid.SetPointAt(0,t0);solid.SetPointAt(1,t1);solid.SetPointAt(2,t2);solid.SetPointAt(3,t2);}
+                    solid.Layer=CadPalette.SectionMarks;solid.ColorIndex=256;
+                    WriteTag(solid,tr,new AnnoTag{ViewId=data.Id,AnnotationId=rc.Source.Id,Kind="callout_aux",AuxIndex=idx,LastViewX=viewPos.X,LastViewY=viewPos.Y});
+                    keep.Add(solid.ObjectId);
+                }
+                foreach(var lbl in cg.Labels)
+                {
+                    int idx=auxIdx++;
+                    var foundAux=existing.FirstOrDefault(x=>x.Item2.Kind=="callout_aux"&&x.Item2.AnnotationId==rc.Source.Id&&x.Item2.AuxIndex==idx);
+                    var txt=foundAux?.Item1 as DBText;
+                    if(txt==null){txt=new DBText();txt.SetDatabaseDefaults(db);space.AppendEntity(txt);tr.AddNewlyCreatedDBObject(txt,true);}
+                    else txt.UpgradeOpen();
+                    txt.TextString=lbl.Item3;txt.Position=ToWorld(xform,lbl.Item1);txt.Height=lbl.Item2;txt.TextStyleId=textStyle;
+                    txt.Layer=CadPalette.SectionMarks;txt.ColorIndex=256;
+                    WriteTag(txt,tr,new AnnoTag{ViewId=data.Id,AnnotationId=rc.Source.Id,Kind="callout_aux",AuxIndex=idx,LastViewX=viewPos.X,LastViewY=viewPos.Y});
+                    keep.Add(txt.ObjectId);
+                }
+            }
+
+            if(data.ShowTitle)
+            {
+                string title=string.IsNullOrWhiteSpace(data.TitleOverride)?data.Name:data.TitleOverride;
+                var rulesExp=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
+                var visible=ViewLineOverrides.Apply(rawCurves,rulesExp.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted);
+                var chains=ViewLineOverrides.Chain(visible);
+                if(!string.IsNullOrWhiteSpace(title)&&chains.Count>0)
+                {
+                    var pts=chains.SelectMany(ch=>ch.Segments).SelectMany(s=>new[]{s.At(0),s.At(.5),s.At(1)}).ToList();
+                    double baseX=(pts.Min(p=>p.X)+pts.Max(p=>p.X))/2,baseY=pts.Max(p=>p.Y);
+                    double offX=data.TitleOffsetX??0,offY=data.TitleOffsetY??(8.0*scale);
+                    var foundTitle=existing.FirstOrDefault(x=>x.Item2.Kind=="title"&&x.Item2.AnnotationId==data.Id);
+                    var mt=foundTitle?.Item1 as MText;
+                    if(mt==null){mt=new MText();mt.SetDatabaseDefaults(db);space.AppendEntity(mt);tr.AddNewlyCreatedDBObject(mt,true);}
+                    else mt.UpgradeOpen();
+                    mt.TextStyleId=textStyle;mt.TextHeight=3.5*scale;mt.Attachment=AttachmentPoint.BottomCenter;
+                    mt.Location=ToWorld(xform,new Point2(baseX+offX,baseY+offY));
+                    mt.Contents=title;mt.Layer=CadPalette.SectionMarks;mt.ColorIndex=256;
+                    WriteTag(mt,tr,new AnnoTag
+                    {
+                        ViewId=data.Id,AnnotationId=data.Id,Kind="title",
+                        LastViewX=viewPos.X,LastViewY=viewPos.Y,
+                        LastRefX=baseX,LastRefY=baseY,
+                        LastOffsetX=offX,LastOffsetY=offY,
+                        AuxY=8.0*scale
+                    });
+                    keep.Add(mt.ObjectId);
+                }
             }
 
             foreach(var item in existing)

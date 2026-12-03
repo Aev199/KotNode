@@ -265,6 +265,7 @@ namespace KotNode.AutoCAD
                 var snap=ViewAnnotations.SnapAnchor(candidates,pick.X,pick.Y,PickTol());
                 var anchor=snap?.Anchor??new ViewAnchor{Kind=ViewAnchorKind.WeldMidpoint};
                 anchor.WeldId=selected.Id;
+                if(selected.ConnectionRuleId!=Guid.Empty)anchor=WeldConnections.BindAnchor(mark,selected.ConnectionRuleId,selected.ConnectionSlotKey,anchor);
                 var at=ViewAnnotations.ResolveAnchor(anchor,raw,all,entry.Data.AnnotationScale,out _,patches,mark);
                 if(at==null)throw new InvalidOperationException("Не удалось разрешить привязку шва.");
                 bool hideLeg=false;
@@ -350,13 +351,34 @@ namespace KotNode.AutoCAD
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 var data=entry.Data;
                 ViewDimension chainOwner=null;
-                var dim=tag.Kind=="dim"?ArrayAnnotations.Find(data.Dimensions,tag.AnnotationId,out chainOwner):null;
-                var leader=(tag.Kind=="leader"||tag.Kind=="comb")?data.Leaders?.SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
-                if(dim==null&&leader==null)throw new InvalidOperationException("Запись оформления не найдена.");
+                var dim=tag.Kind=="dim"?ArrayAnnotations.Find(RuleViewAnnotations.CachedDimensions(data),tag.AnnotationId,out chainOwner):null;
+                var leader=(tag.Kind=="leader"||tag.Kind=="comb")?RuleViewAnnotations.CachedLeaders(data).SingleOrDefault(l=>l.Id==tag.AnnotationId):null;
+                bool isCallout=tag.Kind=="callout_start"||tag.Kind=="callout_end"||tag.Kind=="callout_view"||tag.Kind=="callout_aux";
+                var callout=isCallout?RuleViewAnnotations.CachedCallouts(data).SingleOrDefault(c=>c.Id==tag.AnnotationId):null;
+                if(dim==null&&leader==null&&callout==null)throw new InvalidOperationException("Запись оформления не найдена.");
+                var ruleMember=AnnotationRules.Members(data.AnnotationRules).FirstOrDefault(m=>m.Id==tag.AnnotationId);
                 if(delete)
                 {
-                    if(dim!=null)data.Dimensions.Remove(chainOwner);
-                    if(leader!=null)data.Leaders.Remove(leader);
+                    if(ruleMember!=null)ruleMember.Suppressed=true;
+                    else
+                    {
+                        if(dim!=null)data.Dimensions?.Remove(chainOwner);
+                        if(leader!=null)data.Leaders?.Remove(leader);
+                        if(callout!=null)data.SectionCallouts?.Remove(callout);
+                    }
+                }
+                else if(callout!=null)
+                {
+                    using(var form=new Fields(callout.SingleArrow?"Изменить обозначение вида":"Изменить обозначение разреза"))
+                    {
+                        form.TextField("Обозначение","label",callout.Label);
+                        form.Check("Поменять направление взгляда","flip",false);
+                        form.Check("Сбросить смещения ручек","resetOffsets",false);
+                        if(AcApp.ShowModalDialog(form)!=System.Windows.Forms.DialogResult.OK)return;
+                        callout.Label=string.IsNullOrWhiteSpace(form.Get("label"))?callout.Label:form.Get("label").Trim();
+                        if(form.Checked("flip"))callout.DirectionSign=callout.DirectionSign>=0?-1:1;
+                        if(form.Checked("resetOffsets")){callout.StartOffsetX=0;callout.StartOffsetY=0;callout.EndOffsetX=0;callout.EndOffsetY=0;}
+                    }
                 }
                 else
                 {
@@ -400,8 +422,8 @@ namespace KotNode.AutoCAD
                     }
                     if(arrow)
                     {
-                        if(leader.TargetArrayId!=Guid.Empty)throw new InvalidOperationException("Для выноски всего массива изменяйте привязку через NAANNOLINKS.");
-                        if(leader.Target.Kind==ViewAnchorKind.WeldMidpoint)
+                        if(leader.TargetArrayId!=Guid.Empty||leader.TargetConnectionRuleId!=Guid.Empty)throw new InvalidOperationException("Для выноски всего массива изменяйте привязку через NAANNOLINKS.");
+                        if(leader.Target.Kind==ViewAnchorKind.WeldMidpoint||leader.Target.WeldConnectionRuleId!=Guid.Empty)
                         {
                             if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;leader.Target=anchor;
                         }
@@ -409,7 +431,8 @@ namespace KotNode.AutoCAD
                         {
                             var weldId=leader.Target.WeldId;
                             if(!PickAnchor(ed,views,"Новая точка стрелки на кромке детали этого вида: ",false,ref view,out var snap))return;
-                            leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                            var previousTarget=leader.Target;leader.Target=snap.Anchor;leader.Target.WeldId=weldId;
+                            if(previousTarget.WeldConnectionRuleId!=Guid.Empty)leader.Target=WeldConnections.BindAnchor(mark,previousTarget.WeldConnectionRuleId,previousTarget.WeldConnectionSlot,leader.Target);
                         }
                     }
                     if(landing)
@@ -436,6 +459,7 @@ namespace KotNode.AutoCAD
                         dim.TextOffsetX=null;dim.TextOffsetY=null;
                     }
                 }
+                AnnotationRules.CaptureEdits(data.AnnotationRules);
                 AssemblyViews.Rebuild(doc.Database,tr,mark,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
@@ -469,6 +493,7 @@ namespace KotNode.AutoCAD
                 if(mode=="All"||mode=="Leaders")d.Leaders?.Clear();
                 if(mode=="All"||mode=="Axes")d.Axes?.Clear();
                 if(mode=="All"||mode=="Callouts")d.SectionCallouts?.Clear();
+                d.AnnotationRules?.RemoveAll(r=>AnnotationRules.IsAnnotationCategory(r,mode));
             });
             ed.WriteMessage("\nАссоциативное оформление очищено ("+mode+").");
         });

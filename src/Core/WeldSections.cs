@@ -170,12 +170,16 @@ namespace KotNode.Core
             patch=new WeldCutPatch{WeldId=w.Id,Points=points};
             return true;
         }
-        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null)
+        public static List<WeldCutPatch> BuildLocal(IList<ParametricProjection.Curve2> curves,IEnumerable<ViewWeldOverlay> welds,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
         {
             var result=new List<WeldCutPatch>();unmatched=0;
-            foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
+            var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
+            var lifecycle=new AnnotationLifecycle(mark,list,omittedInstances);
+            foreach(var w in list)
             {
                 if(!w.SectionOnly)continue;ViewWelds.Validate(w);
+                var state=lifecycle.Weld(w);
+                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                 if(w.TeeAutomaticT1)
                 {
                     if(TryConstructiveT1(w,curves,mark,out _,out var autoPatch))result.Add(autoPatch);else unmatched++;
@@ -241,7 +245,8 @@ namespace KotNode.Core
         public static List<WeldCutPatch> Build(AssemblyMark mark,RigidPlacement frame,IEnumerable<ViewWeldOverlay> welds)
         {
             var result=new List<WeldCutPatch>();frame.Validate();
-            foreach(var w in welds??Enumerable.Empty<ViewWeldOverlay>())
+            foreach(var w in (welds??Enumerable.Empty<ViewWeldOverlay>()).Where(w=>!w.SectionOnly&&w.ShowInSections!=false)
+                .GroupBy(w=>new{Id=w.ConnectionId==Guid.Empty?w.Id:w.ConnectionId,w.InstanceId,w.SourceKey,w.From,w.To}).Select(g=>g.First()))
             {
                 if(w.StartBoundary!=null||w.EndBoundary!=null||w.SectionOnly||w.ShowInSections==false||!TryEdge(w.SourceKey,out var edge))continue;
                 var inst=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId&&ArrayExclusions.IsActive(mark,i.Id));
