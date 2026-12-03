@@ -77,6 +77,15 @@ static class WeldConnectionRuleTests
         Check(paired.Single(c=>c.SlotKey=="1:2").SecondaryId==partnerCells[5],"paired grid correspondence follows coordinates after width change");
         ArrayExclusions.Set(mark,partnerCells[5],true);
         Check(WeldConnections.Resolve(mark,rule).Single(c=>c.SlotKey=="1:2").State==AnnotationReferenceState.Dormant,"excluding either partner hides that connection only");
+        ArrayExclusions.Set(mark,partnerCells[5],false);
+        rule.SecondaryColumnOffset=1;
+        var shifted=WeldConnections.Resolve(mark,rule);
+        Check(shifted.Count(c=>c.State==AnnotationReferenceState.Active)==3&&shifted.Single(c=>c.SlotKey=="0:2").SecondaryId==partnerCells[5],
+            "offset links a primary cell to its next neighbour without pairing all cells");
+        rule.SecondaryColumnOffset=-1;
+        Check(WeldConnections.Resolve(mark,rule).Single(c=>c.SlotKey=="1:2").SecondaryId==partnerCells[4],
+            "negative neighbour offset follows preceding cell");
+        rule.SecondaryColumnOffset=null;
         var missing=Json.Copy(mark);missing.PlacementRules.RemoveAt(1);
         Check(WeldConnections.Resolve(missing,missing.WeldConnectionRules.Single()).All(c=>c.State==AnnotationReferenceState.Lost),"deleted partner array remains a lost dependency even while some primary slots are dormant");
         rule.PartnerKind=WeldPartnerKind.FixedInstance;rule.SourceSecondaryId=support.Id;rule.FixedSecondaryId=support.Id;rule.PrimaryScope.Kind=AnnotationScopeKind.Role;rule.PrimaryScope.ColumnRole=ArrayAnchorRole.Last;rule.PrimaryScope.RowRole=ArrayAnchorRole.Last;

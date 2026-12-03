@@ -55,9 +55,46 @@ static class ModelWeldTests
             "full section still clips welds in front of cutting plane");
     }
 
+    static void RibObstacles()
+    {
+        var mark=new AssemblyMark{Schema=32};
+        var basePlate=mark.AddPart(new PartDefinition{Name="Base",Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=500,Width=500,Thickness=20}},new RigidPlacement());
+        var rib=mark.AddPart(new PartDefinition{Name="Rib",Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=400,Width=100,Thickness=20}},
+            new RigidPlacement{Origin=new Vector3(20,100,20),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)});
+        var cross=mark.AddPart(new PartDefinition{Name="Cross",Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=100,Width=80,Thickness=8}},
+            new RigidPlacement{Origin=new Vector3(200,100,20),AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)});
+        var def=new WeldDefinition{LegMm=6};mark.WeldDefinitions.Add(def);
+        var roots=ModelWelds.Contact(mark,rib.Id,basePlate.Id,true).Where(s=>Math.Abs(s.B.X-s.A.X)>399).ToList();
+        Check(roots.Count==2,"rib has two independent root edges");
+        var trim=ModelWelds.CreateTrimmer(mark);
+        var split=trim(rib.Id,basePlate.Id,roots);
+        Check(split.Count==3&&Math.Abs(split.Sum(s=>Math.Abs(s.B.X-s.A.X))-792)<1e-5,
+            "cross rib splits only the obstructed flank by its thickness");
+        Check(split.All(s=>s.SourceFrom.HasValue&&s.SourceTo.HasValue),"trimmed pieces retain original source intervals");
+        var obstructed=roots.Single(s=>trim(rib.Id,basePlate.Id,new List<ModelWeldSegment>{s}).Count==2);
+        var rule=new WeldConnectionRule{SourcePrimaryId=rib.Id,SourceSecondaryId=basePlate.Id,
+            FixedSecondaryId=basePlate.Id,DefinitionId=def.Id,PrimaryScope=new AnnotationScope{InstanceId=rib.Id},
+            ModelPath=new ModelWeldPath{Top=true,FaceKey=obstructed.FaceKey}};
+        mark.WeldConnectionRules.Add(rule);
+        var pair=WeldConnections.Resolve(mark,rule).Single();
+        Check(pair.State==AnnotationReferenceState.Active&&pair.Path.Count==2,"one connection owns both trimmed fragments");
+        rule.ModelPath.TrimObstacles=false;
+        Check(WeldConnections.Resolve(mark,rule).Single().Path.Count==1,"manual trim override restores uninterrupted root");
+        rule.ModelPath.TrimObstacles=null;
+        cross.Placement.Origin.X=260;
+        var moved=WeldConnections.Resolve(mark,rule).Single();
+        Check(moved.Id==pair.Id&&moved.Path.Any(s=>Math.Abs(s.A.X-260)<1e-5||Math.Abs(s.B.X-260)<1e-5),"moving obstacle shifts gap without changing connection identity");
+        mark.Instances.RemoveAll(i=>i.Id==cross.Id);
+        Check(WeldConnections.Resolve(mark,rule).Single().Path.Count==1,"removing cross rib restores root");
+    }
+
     public static void Run()
     {
         BentAnchorFullSection();
+        RibObstacles();
         var mark=new AssemblyMark{Schema=32};
         var plate=mark.AddPart(new PartDefinition{Name="Плита",Kind=PartKind.RectangularPlate,
             Plate=new RectangularPlateShape{Length=4000,Width=4000,Thickness=12}},new RigidPlacement{

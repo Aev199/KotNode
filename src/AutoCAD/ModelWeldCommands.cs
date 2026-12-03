@@ -97,11 +97,16 @@ namespace KotNode.AutoCAD
                         .SelectMany(r=>WeldConnections.Resolve(mark,r)).FirstOrDefault(c=>ModelWeldDrawing.Contains(doc.Database,tr,c,pick.ObjectId));
                     if(pair==null)throw new InvalidOperationException("Выберите деталь или линию шва активного узла.");
                     var root=mark.WeldConnectionRules.Single(r=>r.Id==pair.RuleId);
-                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude]: ");
-                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");
+                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude/Trim]: ");
+                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");edit.Keywords.Add("Trim");
                     var action=ed.GetKeywords(edit);
                     if(action.Status!=PromptStatus.OK)return;
                     if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(root.PrimaryScope.Kind==AnnotationScopeKind.Role?"instance:"+pair.PrimaryId.ToString("N"):pair.SlotKey);}
+                    else if(action.StringResult=="Trim")
+                    {
+                        root.ModelPath.TrimObstacles=root.ModelPath.TrimObstacles==false?(bool?)null:false;
+                        ed.WriteMessage(root.ModelPath.TrimObstacles==false?"\nОбрезка препятствиями отключена.":"\nОбрезка препятствиями включена.");
+                    }
                     else
                     {
                         var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=KotNode.Core.Json.Copy(root.PrimaryScope)};
@@ -112,7 +117,7 @@ namespace KotNode.AutoCAD
                 }
                 else
                 {
-                    var other=ed.GetEntity("\nВыберите общую опорную плиту: ");
+                    var other=ed.GetEntity("\nВыберите вторую деталь (лист или ребро): ");
                     if(other.Status!=PromptStatus.OK)return;
                     Guid support=refs.FirstOrDefault(p=>p.Value.ObjectId==other.ObjectId).Key;
                     if(support==Guid.Empty||primary==support)throw new InvalidOperationException("Укажите другую деталь того же узла.");
@@ -120,23 +125,38 @@ namespace KotNode.AutoCAD
                     if(path==null)return;
                     var draft=new AnnotationRule{SourceInstanceId=primary,Scope=new AnnotationScope{InstanceId=primary}};
                     if(!AnnotationCommands.ConfigureRuleScope(mark,draft,array=>PickCells(ed,array,refs)))return;
+                    var primaryArray=ArrayAnchors.Owner(mark,primary);
+                    var secondaryArray=ArrayAnchors.Owner(mark,support);
+                    bool canPair=primaryArray!=null&&secondaryArray!=null;
+                    bool pairArrays=false;
                     var definition=new WeldDefinition();
                     var selected=new List<AssemblyViews.Entry>();
                     using(var form=new Fields("Сварной шов в модели"))
                     {
                         form.Number("Катет, мм","leg",definition.LegMm);
+                        form.Check("Прерывать шов другими деталями","trim",true);
+                        if(canPair)form.Check("Связать ячейки массивов со смещением выбранной пары","pair",true);
                         form.Choice("Выполнение","style",new Dictionary<string,string>{{"Factory","Заводской"},{"Site","Монтажный"}},"Factory");
                         foreach(var v in views)form.Check("Показать на "+v.Data.Name,v.Data.Id.ToString(),false);
                         form.ValidateFields=()=>{definition.LegMm=form.Value("leg");definition.Validate();};
                         if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
                         definition.LegMm=form.Value("leg");definition.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         selected.AddRange(views.Where(v=>form.Checked(v.Data.Id.ToString())));
+                        path.TrimObstacles=form.Checked("trim")?(bool?)null:false;
+                        pairArrays=canPair&&form.Checked("pair");
                     }
                     mark.Schema=Math.Max(32,mark.Schema);
                     if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
                     mark.WeldDefinitions.Add(definition);
                     var root=new WeldConnectionRule{SourcePrimaryId=primary,SourceSecondaryId=support,FixedSecondaryId=support,
                         DefinitionId=definition.Id,PrimaryScope=draft.Scope,ModelPath=path};
+                    if(pairArrays)
+                    {
+                        int first=ArrayAnchors.Cells(primaryArray).IndexOf(primary),second=ArrayAnchors.Cells(secondaryArray).IndexOf(support);
+                        int nx=ArrayAnchors.Columns(primaryArray),ny=ArrayAnchors.Columns(secondaryArray);
+                        root.PartnerKind=WeldPartnerKind.CorrespondingArrayCell;root.SecondaryArrayId=secondaryArray.Id;
+                        root.SecondaryColumnOffset=second%ny-first%nx;root.SecondaryRowOffset=second/ny-first/nx;
+                    }
                     if(mark.WeldConnectionRules==null)mark.WeldConnectionRules=new List<WeldConnectionRule>();
                     mark.WeldConnectionRules.Add(root);
                     if(!ConfirmPairs(ed,mark,root))return;

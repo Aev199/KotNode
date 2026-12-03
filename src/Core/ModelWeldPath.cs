@@ -7,6 +7,7 @@ namespace KotNode.Core
     public sealed class ModelWeldPath
     {
         public bool Top { get; set; }
+        public bool? TrimObstacles { get; set; }
         public string FaceKey { get; set; }
     }
 
@@ -21,6 +22,8 @@ namespace KotNode.Core
         public Vector3 BarOutlineA { get; set; }
         public Vector3 BarOutlineB { get; set; }
         public Vector3 BarFlankDirection { get; set; }
+        public double? SourceFrom { get; set; }
+        public double? SourceTo { get; set; }
         public string FaceKey { get; set; }
     }
 
@@ -163,6 +166,117 @@ namespace KotNode.Core
             }
         }
 
+        // Use the actual spatial boundary faces, including holes and cuts.
+        sealed class WeldObstacle
+        {
+            internal Guid Id;
+            internal List<Face> Faces;
+            internal Vector3 Min,Max;
+            internal bool Near(Vector3 a,Vector3 b)
+                =>Math.Max(a.X,b.X)>=Min.X-E&&Math.Min(a.X,b.X)<=Max.X+E&&
+                  Math.Max(a.Y,b.Y)>=Min.Y-E&&Math.Min(a.Y,b.Y)<=Max.Y+E&&
+                  Math.Max(a.Z,b.Z)>=Min.Z-E&&Math.Min(a.Z,b.Z)<=Max.Z+E;
+        }
+        static bool OnWeldFace(Face f,Vector3 p)
+        {
+            var n=Norm(f.Normal);
+            if(n.Dot(n)<E||Math.Abs(Sub(p,f.Origin).Dot(n))>1e-5)return false;
+            var u=Norm(n.Cross(Math.Abs(n.Z)<.8?new Vector3(0,0,1):new Vector3(1,0,0)));
+            var v=n.Cross(u);
+            Func<Vector3,Vector3> local=x=>P(Sub(x,f.Origin).Dot(u),Sub(x,f.Origin).Dot(v));
+            var q=local(p);
+            return Inside(q,f.Rings[0].Select(local).ToList(),true)&&
+                !f.Rings.Skip(1).Any(r=>Inside(q,r.Select(local).ToList(),false));
+        }
+        static List<double> WeldHits(WeldObstacle body,Vector3 a,Vector3 d)
+        {
+            var hits=new List<double>();
+            foreach(var face in body.Faces)
+            {
+                var n=Norm(face.Normal);double divisor=n.Dot(d);
+                if(Math.Abs(divisor)<=E)continue;
+                double t=Sub(face.Origin,a).Dot(n)/divisor;
+                if(OnWeldFace(face,Add(a,Mul(d,t))))hits.Add(t);
+            }
+            hits.Sort();
+            var unique=new List<double>();
+            foreach(double t in hits)
+                if(unique.Count==0||Math.Abs(t-unique.Last())>1e-6)unique.Add(t);
+            return unique;
+        }
+        static bool WeldInside(WeldObstacle body,Vector3 p)
+        {
+            // A tangent boundary alone is not material occupancy.
+            if(body.Faces.Any(f=>OnWeldFace(f,p)))return false;
+            int votes=0;
+            foreach(var ray in new[]{new Vector3(1,.371,.613),new Vector3(.217,1,.547),new Vector3(.463,.293,1)})
+                if(WeldHits(body,p,ray).Count(t=>t>E)%2==1)votes++;
+            return votes>=2;
+        }
+        internal static Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> WeldTrimmer(AssemblyMark mark)
+        {
+            List<WeldObstacle> bodies=null;
+            return (primary,secondary,path)=>{
+                if(path.Count==0)return path;
+                if(bodies==null)
+                {
+                    bodies=new List<WeldObstacle>();
+                    foreach(var i in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
+                    {
+                        var faces=new List<Face>();
+                        CollectBody(i,mark.Parts.Single(p=>p.Id==i.PartId),new RigidPlacement(),false,
+                            faces,new List<Segment>(),new ParametricProjection.Result());
+                        var pts=faces.SelectMany(f=>f.Rings).SelectMany(r=>r).ToList();
+                        if(pts.Count==0)continue;
+                        bodies.Add(new WeldObstacle{Id=i.Id,Faces=faces,
+                            Min=new Vector3(pts.Min(p=>p.X),pts.Min(p=>p.Y),pts.Min(p=>p.Z)),
+                            Max=new Vector3(pts.Max(p=>p.X),pts.Max(p=>p.Y),pts.Max(p=>p.Z))});
+                    }
+                }
+                var result=new List<ModelWeldSegment>();
+                for(int index=0;index<path.Count;index++)
+                {
+                    var s=path[index];var d=Sub(s.B,s.A);
+                    if(d.Dot(d)<=Join*Join)continue;
+                    // Probe the exposed groove, not the opposite side.
+                    var shift=Mul(Add(s.AlongPlate??P(0,0),s.PlateNormal??P(0,0)),.02);
+                    var a=Add(s.A,shift);var b=Add(s.B,shift);
+                    var blocked=new List<Tuple<double,double>>();
+                    foreach(var body in bodies.Where(x=>x.Id!=primary&&x.Id!=secondary&&x.Near(a,b)))
+                    {
+                        var cuts=new List<double>{0,1};
+                        cuts.AddRange(WeldHits(body,a,d).Where(t=>t>E&&t<1-E));
+                        cuts.Sort();
+                        for(int k=1;k<cuts.Count;k++)
+                        {
+                            double lo=cuts[k-1],hi=cuts[k];
+                            if(hi-lo>E&&WeldInside(body,Add(a,Mul(d,(lo+hi)/2))))
+                                blocked.Add(Tuple.Create(lo,hi));
+                        }
+                    }
+                    double sourceA=s.SourceFrom??(double)index/path.Count,sourceB=s.SourceTo??(double)(index+1)/path.Count;
+                    Vector3 Interpolate(Vector3 x,Vector3 y,double t)=>x==null||y==null?null:Add(x,Mul(Sub(y,x),t));
+                    void Keep(double lo,double hi)
+                    {
+                        if((hi-lo)*Math.Sqrt(d.Dot(d))<=Join)return;
+                        result.Add(new ModelWeldSegment{A=Add(s.A,Mul(d,lo)),B=Add(s.A,Mul(d,hi)),
+                            FaceKey=s.FaceKey,AlongPlate=s.AlongPlate,AlongPart=s.AlongPart,PlateNormal=s.PlateNormal,
+                            BarOutlineA=Interpolate(s.BarOutlineA,s.BarOutlineB,lo),BarOutlineB=Interpolate(s.BarOutlineA,s.BarOutlineB,hi),
+                            BarFlankDirection=s.BarFlankDirection,
+                            SourceFrom=sourceA+(sourceB-sourceA)*lo,SourceTo=sourceA+(sourceB-sourceA)*hi});
+                    }
+                    double cursor=0;
+                    foreach(var gap in blocked.OrderBy(x=>x.Item1))
+                    {
+                        if(gap.Item1>cursor)Keep(cursor,gap.Item1);
+                        cursor=Math.Max(cursor,gap.Item2);
+                    }
+                    Keep(cursor,1);
+                }
+                return result;
+            };
+        }
+
         // Build the same occluding faces as the ordinary parametric HLR once per view.
         internal static Func<Vector3,Vector3,List<Tuple<double,double,bool>>> ModelVisibility(AssemblyMark scene,RigidPlacement frame,bool section)
         {
@@ -199,6 +313,8 @@ namespace KotNode.Core
     {
         public static string Source(Guid ruleId)=>"model-weld:"+ruleId.ToString("N");
         public static bool IsModelSource(string key)=>key!=null&&key.StartsWith("model-weld:",StringComparison.Ordinal);
+        public static Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> CreateTrimmer(AssemblyMark mark)
+            =>SpatialProjection.WeldTrimmer(mark);
         public static Func<Vector3,Vector3,List<Tuple<double,double,bool>>> CreateVisibility(AssemblyMark scene,RigidPlacement frame,bool section)
             =>SpatialProjection.ModelVisibility(scene,frame,section);
 
@@ -333,7 +449,9 @@ namespace KotNode.Core
                     if((hi-lo)*Math.Sqrt(dx*dx+dy*dy)<1e-7)continue;
                     yield return new ParametricProjection.Curve2{X0=pa.X+lo*dx,Y0=pa.Y+lo*dy,
                         X1=pa.X+hi*dx,Y1=pa.Y+hi*dy,InstanceId=primary,SourceKey=Source(rule),Hidden=range.Item3,
-                        WeldSideX=sx,WeldSideY=sy,SourceFrom=(i+lo)/path.Count,SourceTo=(i+hi)/path.Count};
+                        WeldSideX=sx,WeldSideY=sy,
+                        SourceFrom=(segment.SourceFrom??(double)i/path.Count)+((segment.SourceTo??(double)(i+1)/path.Count)-(segment.SourceFrom??(double)i/path.Count))*lo,
+                        SourceTo=(segment.SourceFrom??(double)i/path.Count)+((segment.SourceTo??(double)(i+1)/path.Count)-(segment.SourceFrom??(double)i/path.Count))*hi};
                 }
             }
         }

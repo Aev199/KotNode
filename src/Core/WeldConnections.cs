@@ -17,6 +17,8 @@ namespace KotNode.Core
         public WeldPartnerKind PartnerKind { get; set; }
         public Guid FixedSecondaryId { get; set; }
         public Guid SecondaryArrayId { get; set; }
+        public int? SecondaryColumnOffset { get; set; }
+        public int? SecondaryRowOffset { get; set; }
         public ModelWeldPath ModelPath { get; set; }
         public List<string> SuppressedSlots { get; set; }=new List<string>();
     }
@@ -48,6 +50,7 @@ namespace KotNode.Core
                         "Траектория 3D-шва требует версии модели 32 и выбранной грани.");
                 Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
                     (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
+                Guard.Require(Math.Abs((long)(rule.SecondaryColumnOffset??0))<200&&Math.Abs((long)(rule.SecondaryRowOffset??0))<200,"Смещение ячейки сварного соединения вне диапазона.");
                 var suppressed=rule.SuppressedSlots??new List<string>();
                 Guard.Require(suppressed.Count<=40000&&suppressed.All(ValidKey)&&suppressed.Distinct().Count()==suppressed.Count,"Повреждены исключения сварных соединений.");
             }
@@ -116,9 +119,10 @@ namespace KotNode.Core
             Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
             var lifecycle=new AnnotationLifecycle(mark);var result=new List<WeldConnection>();
             var partner=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell?Array(mark,rule.SecondaryArrayId):null;
+            var trim=rule.ModelPath!=null&&rule.ModelPath.TrimObstacles!=false?ModelWelds.CreateTrimmer(mark):null;
             foreach(var slot in Slots(mark,rule.PrimaryScope))
             {
-                Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X,slot.Y);
+                Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X+(rule.SecondaryColumnOffset??0),slot.Y+(rule.SecondaryRowOffset??0));
                 var a=slot.Lost?AnnotationReferenceState.Lost:slot.Id==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(slot.Id);
                 var b=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell&&partner==null?AnnotationReferenceState.Lost:second==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(second);
                 var state=AnnotationLifecycle.Combine(new[]{a,b});
@@ -129,6 +133,11 @@ namespace KotNode.Core
                 {
                     path=ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey);
                     if(path.Count==0)state=AnnotationReferenceState.Lost;
+                    else if(trim!=null)
+                    {
+                        path=trim(slot.Id,second,path);
+                        if(path.Count==0)state=AnnotationReferenceState.Dormant;
+                    }
                 }
                 result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state,Path=path});
             }
