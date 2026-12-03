@@ -85,7 +85,10 @@ namespace KotNode.AutoCAD
             {
                 if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
                 var path=pair.Path;
-                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility))yield return c;
+                var instance=mark.Instances.Single(i=>i.Id==pair.PrimaryId);
+                var part=mark.Parts.Single(x=>x.Id==instance.PartId);
+                double barRadius=part.Kind==PartKind.Rebar?part.Rebar.Diameter/2:0;
+                foreach(var c in ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius))yield return c;
             }
         }
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)

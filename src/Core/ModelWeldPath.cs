@@ -122,8 +122,20 @@ namespace KotNode.Core
             }
         }
 
+        static bool SamePoint(Vector3 a,Vector3 b)
+            =>Math.Abs(a.X-b.X)<1e-5&&Math.Abs(a.Y-b.Y)<1e-5&&Math.Abs(a.Z-b.Z)<1e-5;
+
+        // At a tangent cylinder/plate contact the two neighbouring facets have
+        // the same root but opposite transverse fillet directions. They are
+        // two sides of one physical connection, not two independent rules.
+        static bool TangentFlanks(List<ModelWeldSegment> path,ModelWeldSegment s)
+            =>s.AlongPlate!=null&&path.Any(t=>!ReferenceEquals(t,s)&&t.AlongPlate!=null&&
+                t.AlongPlate.Dot(s.AlongPlate)<-.9&&
+                ((SamePoint(s.A,t.A)&&SamePoint(s.B,t.B))||(SamePoint(s.A,t.B)&&SamePoint(s.B,t.A))));
+
         public static IEnumerable<ParametricProjection.Curve2> Project(List<ModelWeldSegment> path,
-            RigidPlacement frame,bool section,Guid primary,Guid rule,Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null)
+            RigidPlacement frame,bool section,Guid primary,Guid rule,Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null,
+            double tangentBarRadius=0)
         {
             var normal=frame.AxisX.Cross(frame.AxisY);
             for(int i=0;i<path.Count;i++)
@@ -149,10 +161,26 @@ namespace KotNode.Core
                     sx=dir.Dot(frame.AxisX);sy=dir.Dot(frame.AxisY);
                     if(Math.Abs(dx*sy-dy*sx)>1e-8*Math.Sqrt(dx*dx+dy*dy))break;
                 }
-                // A tiny offset into the exposed weld avoids classifying the root
-                // itself as hidden by its own coincident support face.
-                var av=Offset(a,path[i].PlateNormal,.05,path[i].AlongPlate,.05);
-                var bv=Offset(b,path[i].PlateNormal,.05,path[i].AlongPlate,.05);
+                // In a view normal to the plate, a tangent round bar hides its
+                // common contact line. Show each flank at the corresponding
+                // projected outline of the bar, not on the shared axis.
+                // This is a drawing convention only: path and source interval
+                // still refer to the same physical weld. An edge-on view retains
+                // the root so coincident flank images can be merged normally.
+                double flankOffset=0;
+                var segment=path[i];
+                if(!section&&tangentBarRadius>0&&segment.PlateNormal!=null&&
+                    Math.Abs(segment.PlateNormal.Dot(normal))>1-1e-6&&TangentFlanks(path,segment))
+                {
+                    flankOffset=tangentBarRadius;
+                    double ux=segment.AlongPlate.Dot(frame.AxisX),uy=segment.AlongPlate.Dot(frame.AxisY);
+                    pa=new Point2(pa.X+flankOffset*ux,pa.Y+flankOffset*uy);
+                    pb=new Point2(pb.X+flankOffset*ux,pb.Y+flankOffset*uy);
+                }
+                // Sample just outside the displayed flank. For all ordinary
+                // seams the sample remains at the actual root.
+                var av=Offset(a,segment.PlateNormal,.05,segment.AlongPlate,flankOffset+.05);
+                var bv=Offset(b,segment.PlateNormal,.05,segment.AlongPlate,flankOffset+.05);
                 var ranges=visibility==null?new List<Tuple<double,double,bool>>{Tuple.Create(0.0,1.0,false)}:visibility(av,bv);
                 foreach(var range in ranges)
                 {

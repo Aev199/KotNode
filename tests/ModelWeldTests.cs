@@ -39,6 +39,38 @@ static class ModelWeldTests
         }
         var stripes=ModelWelds.DisplayStripes(physical,6).ToList();
         Check(stripes.Count==3&&stripes.All(s=>s.Item1.Z<physical.A.Z&&s.Item2.Z<physical.B.Z),"spatial stripes lie outside the plate, not on buried root");
+        // A round bar lying along the underside of a plate has a single
+        // tangent contact span, with two coincident roots on opposite flanks.
+        var tangent=mark.AddPart(new PartDefinition{Name="Касательный анкер",Kind=PartKind.Rebar,
+            Rebar=new RebarShape{Diameter=20,Points=new List<Vector3>{new Vector3(-80,0,-10),new Vector3(80,0,-10)}}},
+            new RigidPlacement());
+        var tangentPath=ModelWelds.Contact(mark,tangent.Id,plate.Id,false);
+        Check(tangentPath.Count==2&&tangentPath.Select(s=>s.FaceKey).Distinct().Count()==1&&
+            tangentPath[0].AlongPlate.Dot(tangentPath[1].AlongPlate)<-.9,"one tangent contact contains both physical flanks");
+        var tangentId=Guid.NewGuid();
+        foreach(var view in new[]{bottomView,new RigidPlacement{AxisX=new Vector3(-1,0,0),AxisY=new Vector3(0,1,0)}})
+        {
+            var projected=ModelWelds.Project(tangentPath,view,false,tangent.Id,tangentId,
+                ModelWelds.CreateVisibility(mark,view,false),10).ToList();
+            Check(projected.Count==2&&projected.Any(c=>c.Y0>9.999)&&projected.Any(c=>c.Y0< -9.999)&&
+                projected.All(c=>!c.Hidden),"bottom view separates visible tangent flanks at both bar outlines");
+            foreach(var style in new[]{ViewWeldStyle.Factory,ViewWeldStyle.Site})
+            {
+                var image=new ViewWeldOverlay{InstanceId=tangent.Id,SourceKey=ModelWelds.Source(tangentId),Style=style};
+                var strokes=ViewWelds.Build(projected,new[]{image},20,out var unmatched);
+                Check(unmatched==0&&strokes.Any(s=>s.Y0>10.01||s.Y1>10.01)&&strokes.Any(s=>s.Y0< -10.01||s.Y1< -10.01)&&
+                    strokes.All(s=>Math.Min(s.Y0,s.Y1)>=10-1e-6||Math.Max(s.Y0,s.Y1)<=-10+1e-6),
+                    "both rows of weld signs remain outside the round bar outline");
+            }
+        }
+        var tangentSide=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
+        var edgeCurves=ModelWelds.Project(tangentPath,tangentSide,false,tangent.Id,tangentId,null,10).ToList();
+        var edgeImage=new ViewWeldOverlay{InstanceId=tangent.Id,SourceKey=ModelWelds.Source(tangentId)};
+        var edgeStrokes=ViewWelds.Build(edgeCurves,new[]{edgeImage},20,out _);
+        var oneSide=ViewWelds.Build(edgeCurves.Take(1),new[]{edgeImage},20,out _);
+        Check(edgeStrokes.Count>0&&edgeStrokes.Count==oneSide.Count&&edgeStrokes.All(s=>s.Y0<=1e-7&&s.Y1<=1e-7),
+            "side view merges coincident tangent flanks, with signs below the plate");
+
         var bar=mark.AddPart(new PartDefinition{Name="Анкер",Kind=PartKind.Rebar,
             Rebar=new RebarShape{Diameter=20,Points=new List<Vector3>{new Vector3(0,0,-80),new Vector3(0,0,80)}}},new RigidPlacement());
         var array=new PlacementRule{Kind=PlacementRuleKind.RectangularArray,TargetInstanceId=bar.Id,
