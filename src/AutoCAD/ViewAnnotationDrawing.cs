@@ -258,16 +258,19 @@ namespace KotNode.AutoCAD
             }
         }
         internal static void CaptureOffsets(Database db,Transaction tr,AssemblyViews.Entry entry)
+            =>CaptureOffsets(db,tr,new[]{entry});
+        internal static void CaptureOffsets(Database db,Transaction tr,IEnumerable<AssemblyViews.Entry> source)
         {
-            var existing=new List<Tuple<Entity,AnnoTag>>();
+            var entries=source.ToList();
+            var existing=entries.ToDictionary(e=>e.Data.Id,e=>new List<Tuple<Entity,AnnoTag>>());
             foreach(ObjectId id in AssemblyDrawing.ModelSpace(db,tr))
             {
                 if(id.IsErased)continue;
-                var e=tr.GetObject(id,OpenMode.ForRead) as Entity;
-                var tag=ReadTag(e,tr);
-                if(tag!=null&&tag.ViewId==entry.Data.Id)existing.Add(Tuple.Create(e,tag));
+                var entity=tr.GetObject(id,OpenMode.ForRead) as Entity;
+                var tag=ReadTag(entity,tr);
+                if(tag!=null&&existing.TryGetValue(tag.ViewId,out var items))items.Add(Tuple.Create(entity,tag));
             }
-            CaptureOffsets(entry,existing);
+            foreach(var entry in entries)CaptureOffsets(entry,existing[entry.Data.Id]);
         }
         static void CaptureOffsets(AssemblyViews.Entry entry,List<Tuple<Entity,AnnoTag>> existing)
         {

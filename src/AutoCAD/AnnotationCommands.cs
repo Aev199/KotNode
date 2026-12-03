@@ -477,7 +477,7 @@ namespace KotNode.AutoCAD
                 if(mode=="All"||mode=="Leaders")d.Leaders?.Clear();
                 if(mode=="All"||mode=="Axes")d.Axes?.Clear();
                 if(mode=="All"||mode=="Callouts")d.SectionCallouts?.Clear();
-                d.AnnotationRules?.RemoveAll(r=>mode=="All"||mode=="Dimensions"&&r.Template.Dimension!=null||mode=="Leaders"&&r.Template.Leader!=null||mode=="Axes"&&r.Template.Axis!=null||mode=="Callouts"&&r.Template.Callout!=null||mode=="Breaks"&&r.Template.Break!=null);
+                d.AnnotationRules?.RemoveAll(r=>AnnotationRules.IsAnnotationCategory(r,mode));
             });
             ed.WriteMessage("\nАссоциативное оформление очищено ("+mode+").");
         });

@@ -113,7 +113,7 @@ namespace KotNode.Core
                 var b=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell&&partner==null?AnnotationReferenceState.Lost:second==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(second);
                 var state=AnnotationLifecycle.Combine(new[]{a,b});
                 if(slot.Id!=Guid.Empty&&slot.Id==second)state=AnnotationReferenceState.Lost;
-                if(rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
+                if(state!=AnnotationReferenceState.Lost&&rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
                 result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state});
             }
             return result;

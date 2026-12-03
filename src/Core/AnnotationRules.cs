@@ -105,6 +105,16 @@ namespace KotNode.Core
     }
     public static class AnnotationRules
     {
+        // General annotation tools do not own weld images or the line-edit journal.
+        public static bool IsAnnotationCategory(AnnotationRule rule,string category)
+        {
+            var t=rule?.Template;if(t==null)return false;
+            return t.Dimension!=null&&(category=="All"||category=="Dimensions")||
+                t.Leader!=null&&(category=="All"||category=="Leaders")||
+                t.Axis!=null&&(category=="All"||category=="Axes")||
+                t.Break!=null&&(category=="All"||category=="Breaks")||
+                t.Callout!=null&&(category=="All"||category=="Callouts");
+        }
         static IEnumerable<PropertyInfo> Editable(AnnotationTemplate t)
             =>t.Value().GetType().GetProperties().Where(p=>p.CanWrite&&p.Name!="Id"&&p.Name!="BatchId"&&p.Name!="Chain"&&p.Name!="TargetArrayId"&&(t.Weld==null||!new[]{"DefinitionId","ConnectionId","ConnectionRuleId","ConnectionSlotKey","GroupId","LegMm","Style"}.Contains(p.Name)));
         static bool Same(object a,object b,Type type)

@@ -192,6 +192,79 @@ namespace KotNode.AutoCAD
             });
         }
 
+        static void CheckRuleRecovery(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                var ids=new List<Guid>();
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=new AssemblyMark{Schema=31};
+                    var seed=mark.AddPart(new PartDefinition{Name="Пластина",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=120,Width=80,Thickness=8}},new RigidPlacement());
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark);AssemblyDrawing.Save(db,tr,mark);
+                    for(int n=0;n<2;n++)
+                    {
+                        var data=new AssemblyViews.ViewData{Name="Восстановление "+n,Frame=new RigidPlacement(),ParametricPrototype=true,AnnotationScale=20};
+                        data.AnnotationRules.Add(new AnnotationRule{OwnerViewId=data.Id,SourceInstanceId=seed.Id,Scope=new AnnotationScope{InstanceId=seed.Id},
+                            Template=new AnnotationTemplate{Dimension=new ViewDimension{OffsetY=70,
+                                AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                                AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1}}}});
+                        AssemblyViews.Create(db,tr,mark,refs,data,new Point3d(n*500,0,0));ids.Add(data.Id);
+                    }
+                    var entries=AssemblyViews.Find(db,tr,mark);
+                    foreach(var entry in entries)
+                    {
+                        var dim=AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                            .Select(id=>tr.GetObject(id,OpenMode.ForRead) as Entity).OfType<RotatedDimension>()
+                            .Single(d=>ViewAnnotationDrawing.ReadTag(d,tr)?.ViewId==entry.Data.Id);
+                        dim.UpgradeOpen();dim.DimLinePoint+=new Vector3d(0,31,0);
+                    }
+                    AnnotationCommands.CaptureRuleOffsets(db,tr,entries);
+                    foreach(var entry in entries)
+                    {
+                        var rule=entry.Data.AnnotationRules.Single();var member=rule.Members.Single();
+                        Assert(member.Value.Edits.Fields.Contains("OffsetY")&&Math.Abs(member.Value.Edits.Values.Dimension.OffsetY-101)<1e-6,
+                            "Global rule mutation captures manual dimension grips on every view before resetting bindings",log);
+                        AnnotationRuleDiagnostics.Reset(rule,member.Key,true);entry.Data.SourceHash="";
+                        if(entry.Data.Id==ids[0]){entry.Data.FrameAnchorId=Guid.NewGuid();entry.Data.RelativeFrame=new RigidPlacement();}
+                        AssemblyViews.Save(entry.Reference,tr,entry.Data);
+                    }
+                    tr.Commit();
+                }
+                var errors=AnnotationCommands.RebuildRuleEdits(db,ids);
+                Assert(errors.Count==1,"Broken plane rolls back only its graphic rebuild; the other view still updates",log);
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=AssemblyDrawing.Load(db,tr);var entries=AssemblyViews.Find(db,tr,mark);
+                    var broken=entries.Single(e=>e.Data.Id==ids[0]);var healthy=entries.Single(e=>e.Data.Id==ids[1]);
+                    Assert(broken.Data.SourceHash==""&&healthy.Data.SourceHash==AssemblyViews.Signature(mark),
+                        "Failed rebuild retains saved repair metadata and stale state while healthy view is stamped current",log);
+                    broken.Data.FrameAnchorId=null;broken.Data.RelativeFrame=null;AssemblyViews.Save(broken.Reference,tr,broken.Data);tr.Commit();
+                }
+                Assert(AnnotationCommands.RebuildRuleEdits(db,new[]{ids[0]}).Count==0,"Saved view repair can be completed after restoring its plane",log);
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=AssemblyDrawing.Load(db,tr);var entries=AssemblyViews.Find(db,tr,mark);
+                    Assert(entries.All(e=>Math.Abs(e.Data.AnnotationRules.Single().Members.Values.Single().Content.Dimension.OffsetY-101)<1e-6),
+                        "Independent view rebuilds preserve captured manual offsets after a binding reset",log);
+                    var owner=entries[0];var primary=mark.Instances[0];
+                    var secondary=mark.AddPart(new PartDefinition{Name="Опора",Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=200,Width=200,Thickness=20}},new RigidPlacement());
+                    var definition=new WeldDefinition();mark.WeldDefinitions.Add(definition);
+                    var root=new WeldConnectionRule{SourcePrimaryId=primary.Id,SourceSecondaryId=secondary.Id,FixedSecondaryId=secondary.Id,
+                        DefinitionId=definition.Id,PrimaryScope=new AnnotationScope{InstanceId=primary.Id}};mark.WeldConnectionRules.Add(root);
+                    var rule=new AnnotationRule{Schema=2,ConnectionRuleId=root.Id,OwnerViewId=owner.Data.Id,SourceInstanceId=primary.Id,
+                        Scope=KotNode.Core.Json.Copy(root.PrimaryScope),Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=primary.Id,SourceKey="edge"}}};
+                    var weld=AnnotationRules.Expand(mark,owner.Data.Id,new[]{rule},false).Welds.Single();
+                    var member=new AnnotationRuleMember{Id=weld.Id};rule.Members.Add(weld.ConnectionSlotKey,member);owner.Data.AnnotationRules.Add(rule);
+                    var source=new WeldContext.Source{Owner=owner,Weld=KotNode.Core.Json.Copy(weld),OriginalWeld=KotNode.Core.Json.Copy(weld),RuleMember=member};
+                    source.Weld.OffsetMm=19;WeldContext.Capture(source);
+                    Assert(member.Edits.Fields.Contains("OffsetMm")&&member.Edits.Values.Weld.OffsetMm==19,
+                        "Weld editing restores an absent runtime baseline after a failed view rebuild",log);
+                }
+            });
+        }
+
         static BlockReference ReviewBlock(Database db,Transaction tr,Point3d at)
         {
             var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
@@ -246,6 +319,7 @@ namespace KotNode.AutoCAD
                 });
 
                 CheckArrayAnnotations(log);
+                CheckRuleRecovery(log);
 
                 // --- TEST 1: All 6 ACIS Solid3d part types + Views + Hatch + Line Overrides + Welds + Annotations + Tables ---
                 using(var scratch=new Database(true,true))

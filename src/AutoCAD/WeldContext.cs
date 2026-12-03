@@ -9,20 +9,32 @@ namespace KotNode.AutoCAD
 {
     internal static class WeldContext
     {
-        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;internal AnnotationRuleMember RuleMember;}
+        internal sealed class Source {internal AssemblyViews.Entry Owner;internal ViewWeldOverlay Weld;internal ViewWeldOverlay OriginalWeld;internal AnnotationRuleMember RuleMember;}
         internal sealed class Hit {internal AssemblyViews.Entry Displayed;internal Source Source;internal double Distance;}
         internal static List<Source> Sources(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry current=null)
         {
             var views=AssemblyViews.Find(db,tr,mark).Where(e=>!e.Data.ManualSnapshot&&e.Data.ParametricPrototype).ToList();
             if(current!=null){views.RemoveAll(e=>e.Data.Id==current.Data.Id);views.Insert(0,current);}
-            return views.SelectMany(e=>All(mark,e.Data).Select(w=>new Source{Owner=e,Weld=w,
-                RuleMember=AnnotationRules.Members(e.Data.AnnotationRules).FirstOrDefault(m=>m.Id==w.Id)})).ToList();
+            return views.SelectMany(e=>{
+                var members=AnnotationRules.Members(e.Data.AnnotationRules).ToDictionary(m=>m.Id);
+                return All(mark,e.Data).Select(w=>{
+                    members.TryGetValue(w.Id,out var member);
+                    return new Source{Owner=e,Weld=w,RuleMember=member,
+                        OriginalWeld=member!=null&&(member.Content==null||member.Baseline==null)?KotNode.Core.Json.Copy(w):null};
+                });
+            }).ToList();
         }
         internal static IEnumerable<ViewWeldOverlay> All(AssemblyMark mark,AssemblyViews.ViewData data)
             =>(data.Welds??new List<ViewWeldOverlay>()).Concat(AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false).Welds);
         internal static void Capture(Source source)
         {
             if(source.RuleMember==null)return;
+            if(source.RuleMember.Content==null||source.RuleMember.Baseline==null)
+            {
+                if(source.OriginalWeld==null)throw new InvalidOperationException("Отсутствует исходное изображение шва для сохранения индивидуальных правок.");
+                source.RuleMember.Content=new AnnotationTemplate{Weld=KotNode.Core.Json.Copy(source.OriginalWeld)};
+                source.RuleMember.Baseline=KotNode.Core.Json.Copy(source.RuleMember.Content);
+            }
             source.RuleMember.Content.Weld=KotNode.Core.Json.Copy(source.Weld);
             AnnotationRules.CaptureEdits(source.Owner.Data.AnnotationRules);
         }

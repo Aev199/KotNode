@@ -78,6 +78,7 @@ class Program
   AnnotationLifecycleTests.Run();
   AnnotationRuleTests.Run();
   AnnotationViewAndEditorTests.Run();
+  AnnotationReviewTests.Run();
   WeldConnectionRuleTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();

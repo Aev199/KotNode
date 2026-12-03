@@ -53,7 +53,11 @@ namespace KotNode.AutoCAD
         }
         static bool CreateOrConfigureRule(AssemblyMark mark,AssemblyViews.ViewData data,AnnotationLink link)
         {
-            if(link.Rule!=null)return ConfigureRuleScope(mark,link.Rule);
+            if(link.Rule!=null)
+            {
+                if(link.Rule.Template.Weld!=null)throw new InvalidOperationException("Область изображения шва задаётся логическим соединением. Откройте NAANNOLINKS → Соединения.");
+                return ConfigureRuleScope(mark,link.Rule);
+            }
             var source=ArrayAnchors.Current(mark,link.Anchor);
             if(source==null||source.InstanceId==Guid.Empty)throw new InvalidOperationException("Выберите действующую привязку к детали.");
             var template=KotNode.Core.Json.Copy(RuleTemplate(data,link.OwnerId));template.Validate();

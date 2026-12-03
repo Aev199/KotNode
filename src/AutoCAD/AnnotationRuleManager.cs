@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Runtime;
 using KotNode.Core;
 using AcApp=Autodesk.AutoCAD.ApplicationServices.Application;
@@ -20,8 +21,8 @@ namespace KotNode.AutoCAD
             {
                 var mark=AssemblyDrawing.Load(doc.Database,tr);
                 if(mark==null)throw new InvalidOperationException("Создайте узел.");
-                var views=AssemblyViews.Find(doc.Database,tr,mark).Where(e=>!e.Data.ManualSnapshot).ToList();
-                if(views.Count==0)throw new InvalidOperationException("Нет параметрических видов.");
+                var views=AssemblyViews.Find(doc.Database,tr,mark).Where(e=>!e.Data.ManualSnapshot&&!string.IsNullOrEmpty(e.Data.GeneratedChildHandle)).ToList();
+                if(views.Count==0)throw new InvalidOperationException("Нет параметрических видов нового формата. Для прежних видов выполните NAMIGRATEVIEW с резервной копией.");
                 using(var f=new Fields("Оформление и привязки"))
                 {
                     f.Height=260;
@@ -31,20 +32,55 @@ namespace KotNode.AutoCAD
                 }
             }
             if(action=="links"){RepairAnchorLinks(doc,viewId);return;}
+            var dirty=new List<Guid>();
             using(var tr=doc.Database.TransactionManager.StartTransaction())
             {
                 var mark=AssemblyDrawing.Load(doc.Database,tr);var entries=AssemblyViews.Find(doc.Database,tr,mark);
                 var entry=entries.Single(e=>e.Data.Id==viewId);var data=entry.Data;
                 // Preserve grip edits before changing templates or member inheritance.
-                ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);AnnotationRules.CaptureEdits(data.AnnotationRules);
+                var affected=(action=="connections"?entries.Where(e=>!e.Data.ManualSnapshot&&e.Data.ParametricPrototype):new[]{entry}).ToList();
+                CaptureRuleOffsets(doc.Database,tr,affected);
                 bool changed=action=="composition"?EditComposition(mark,data):action=="plane"?RepairPlane(mark,data):action=="connections"?EditLogicalConnections(mark,entries):EditRuleList(doc,mark,entry);
                 if(!changed)return;
-                foreach(var e in entries)AssemblyViews.Save(e.Reference,tr,e.Data);
-                var refs=AssemblyDrawing.Synchronize(doc.Database,tr,mark);
-                AssemblyViews.Update(doc.Database,tr,mark,refs);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
+                foreach(var e in action=="connections"?entries:affected)
+                {
+                    if(e.Data.ManualSnapshot||string.IsNullOrEmpty(e.Data.GeneratedChildHandle)){AssemblyViews.Save(e.Reference,tr,e.Data);continue;}
+                    // Persist repairable metadata even while a view has a broken plane.
+                    // A failed graphic rebuild must remain visibly stale, never up to date.
+                    e.Data.SourceHash="";AssemblyViews.Save(e.Reference,tr,e.Data);dirty.Add(e.Data.Id);
+                }
+                AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
             }
+            foreach(var error in RebuildRuleEdits(doc.Database,dirty))doc.Editor.WriteMessage("\nПравки сохранены. "+error);
             doc.Editor.Regen();AssemblyCommands.RefreshPalette(doc);
         });
+        internal static void CaptureRuleOffsets(Database db,Transaction tr,IEnumerable<AssemblyViews.Entry> entries)
+        {ViewAnnotationDrawing.CaptureOffsets(db,tr,entries);}
+        internal static List<string> RebuildRuleEdits(Database db,IEnumerable<Guid> viewIds)
+        {
+            var errors=new List<string>();
+            foreach(var id in viewIds.Distinct())
+            {
+                string name=id.ToString("N").Substring(0,6);
+                try
+                {
+                    using(var tr=db.TransactionManager.StartTransaction())
+                    {
+                        var mark=AssemblyDrawing.Load(db,tr);
+                        var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Data.Id==id);name=entry.Data.Name;
+                        var refs=AssemblyDrawing.Synchronize(db,tr,mark);
+                        // All native edits were captured before resetting inherited properties.
+                        AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);AssemblyDrawing.Save(db,tr,mark);tr.Commit();
+                    }
+                }
+                catch(System.Exception ex)
+                {
+                    var log=Diagnostics.Write(ex);
+                    errors.Add("Вид «"+name+"» не обновлён: "+ex.Message+". Исправьте его плоскость/состав и выполните NAUPDATEVIEWS. Журнал: "+log);
+                }
+            }
+            return errors;
+        }
         static bool EditRuleList(Document doc,AssemblyMark mark,AssemblyViews.Entry entry)
         {
             var data=entry.Data;var rules=data.AnnotationRules??new List<AnnotationRule>();
@@ -68,9 +104,11 @@ namespace KotNode.AutoCAD
                 if(t.Dimension!=null){ViewAnnotations.ResolveDimensions(new[]{t.Dimension},raw,welds,data.AnnotationScale,out var lost,patches,mark,omitted);return lost==0;}
                 if(t.Leader!=null){ViewAnnotations.ResolveLeaders(new[]{t.Leader},mark,raw,welds,data.AnnotationScale,out var lost,patches,omitted);return lost==0;}
                 if(t.Weld!=null){if(t.Weld.SectionOnly){WeldSections.BuildLocal(raw,new[]{t.Weld},out var lost,mark,omitted);return lost==0;}ViewWelds.Build(raw,new[]{t.Weld},data.AnnotationScale,out var missing,mark,omitted);return missing==0;}
+                if(t.Break!=null)return ViewBreaks.Build(t.Break,raw,mark,omitted).Count>0;
+                if(t.Callout!=null){ViewAnnotations.BuildSectionCallouts(new[]{t.Callout},raw,null,data.AnnotationScale,out var lost,mark,omitted);return lost==0;}
                 return t.Anchors().All(a=>ViewAnnotations.ResolveAnchor(a,raw,welds,data.AnnotationScale,out _,patches,mark,omitted)!=null);
             };
-            var diagnostics=rules.ToDictionary(r=>r.Id,r=>AnnotationRuleDiagnostics.Inspect(mark,r,omitted,raw==null?null:valid));
+            var diagnostics=rules.ToDictionary(r=>r.Id,r=>AnnotationRuleDiagnostics.Inspect(mark,r,omitted,raw==null?null:valid,welds));
             string selected,action;
             using(var f=new Fields("Правила оформления вида «"+data.Name+"»"))
             {

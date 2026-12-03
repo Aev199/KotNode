@@ -13,15 +13,16 @@ namespace KotNode.Core
     public static class AnnotationRuleDiagnostics
     {
         public static List<AnnotationMemberDiagnostic> Inspect(AssemblyMark mark,AnnotationRule rule,
-            IEnumerable<Guid> omittedInstances=null,Func<AnnotationTemplate,bool> geometryValid=null)
+            IEnumerable<Guid> omittedInstances=null,Func<AnnotationTemplate,bool> geometryValid=null,IEnumerable<ViewWeldOverlay> welds=null)
         {
             var copy=Json.Copy(rule);
             foreach(var member in (copy.Members??new Dictionary<string,AnnotationRuleMember>()).Values)member.Suppressed=false;
             var preview=AnnotationRules.Expand(mark,rule.OwnerViewId,new[]{copy},false);
             var contents=preview.Contents.ToDictionary(t=>Id(t));
             var omitted=new HashSet<Guid>(omittedInstances??Enumerable.Empty<Guid>());
-            var model=new AnnotationLifecycle(mark,preview.Welds);
-            var view=new AnnotationLifecycle(mark,preview.Welds,omitted);
+            var contextWelds=preview.Welds.Concat(welds??Enumerable.Empty<ViewWeldOverlay>()).GroupBy(w=>w.Id).Select(g=>g.First()).ToList();
+            var model=new AnnotationLifecycle(mark,contextWelds);
+            var view=new AnnotationLifecycle(mark,contextWelds,omitted);
             var targets=AnnotationRules.Targets(mark,rule).ToDictionary(p=>p.Key,p=>p.Value);
             var slots=new HashSet<string>(targets.Keys);
             foreach(var key in (rule.Members??new Dictionary<string,AnnotationRuleMember>()).Keys)slots.Add(key);
@@ -68,6 +69,12 @@ namespace KotNode.Core
             if(t.Line!=null)return lifecycle.Instance(t.Line.InstanceId);
             if(t.Weld!=null)return lifecycle.Weld(t.Weld);
             if(t.Dimension!=null)return lifecycle.Dimension(t.Dimension);
+            if(t.Leader!=null)
+            {
+                var states=t.Anchors().Select(lifecycle.Anchor).ToList();
+                if(states.Contains(AnnotationReferenceState.Lost))return AnnotationReferenceState.Lost;
+                return states.Contains(AnnotationReferenceState.Active)?AnnotationReferenceState.Active:AnnotationReferenceState.Dormant;
+            }
             return AnnotationLifecycle.Combine(t.Anchors().Select(lifecycle.Anchor));
         }
         public static void Suppress(AnnotationRule rule,string slot,bool suppressed)
@@ -95,7 +102,8 @@ namespace KotNode.Core
             var first=ArrayAnchors.Owner(mark,primary);var second=ArrayAnchors.Owner(mark,secondary);
             Guard.Require(root.PrimaryScope.Kind==AnnotationScopeKind.Instance||first!=null,"Первый участник должен быть элементом массива.");
             Guard.Require(root.PartnerKind!=WeldPartnerKind.CorrespondingArrayCell||second!=null,"Второй участник должен быть элементом массива.");
-            var rules=presentations.Where(r=>r.ConnectionRuleId==root.Id).ToList();
+            var allRules=presentations.ToList();
+            var rules=allRules.Where(r=>r.ConnectionRuleId==root.Id).ToList();
             if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();
             var oldFirst=root.SourcePrimaryId;var oldSecond=root.SourceSecondaryId;
             string oldKey="instance:"+root.PrimaryScope.InstanceId.ToString("N"),newKey="instance:"+primary.ToString("N");
@@ -105,11 +113,19 @@ namespace KotNode.Core
             var anchors=new HashSet<ViewAnchor>();
             Action<ViewAnchor> add=null;add=a=>{if(a==null||!anchors.Add(a))return;add(a.Secondary);};
             foreach(var r in rules)foreach(var a in r.Template.Anchors())add(a);
-            foreach(var a in references??Enumerable.Empty<ViewAnchor>())if(a!=null&&a.WeldConnectionRuleId==root.Id)add(a);
+            Action<ViewAnchor> addReference=null;addReference=a=>{if(a==null)return;if(a.WeldConnectionRuleId==root.Id)add(a);else addReference(a.Secondary);};
+            foreach(var a in references??Enumerable.Empty<ViewAnchor>())addReference(a);
+            foreach(var rule in allRules)
+            {
+                foreach(var a in rule.Template.Anchors())addReference(a);
+                foreach(var member in (rule.Members??new Dictionary<string,AnnotationRuleMember>()).Values)
+                    foreach(var template in new[]{member.Edits?.Values,member.Content,member.Baseline}.Where(t=>t!=null))
+                        foreach(var a in template.Anchors())addReference(a);
+            }
             foreach(var a in anchors)
             {
                 a.InstanceId=map(a.InstanceId);
-                if(a.WeldConnectionRuleId==root.Id&&root.PrimaryScope.Kind==AnnotationScopeKind.Instance&&a.WeldConnectionSlot==oldKey)a.WeldConnectionSlot=newKey;
+                if(a.WeldConnectionRuleId==root.Id&&root.PrimaryScope.Kind==AnnotationScopeKind.Instance&&a.WeldConnectionSlot==oldKey){a.WeldConnectionSlot=newKey;a.WeldId=WeldConnections.ConnectionId(mark,root.Id,newKey);}
             }
             root.SourcePrimaryId=primary;root.SourceSecondaryId=secondary;root.PrimaryScope.InstanceId=primary;root.PrimaryScope.ArrayRuleId=first?.Id??Guid.Empty;
             root.FixedSecondaryId=secondary;root.SecondaryArrayId=second?.Id??Guid.Empty;
@@ -129,14 +145,16 @@ namespace KotNode.Core
             Guard.Require(new AnnotationLifecycle(mark).Instance(instanceId)==AnnotationReferenceState.Active&&instanceId!=Guid.Empty,"Выберите действующую деталь.");
             var array=ArrayAnchors.Owner(mark,instanceId);var previous=rule.SourceInstanceId;var previousArray=rule.Scope.ArrayRuleId;
             Guard.Require(rule.Scope.Kind==AnnotationScopeKind.Instance||array!=null,"Для этой области выберите деталь массива.");
-            Action<ViewAnchor> remap=null;remap=a=>{if(a==null)return;if(a.InstanceId==previous){a.InstanceId=instanceId;if(a.ArrayRuleId==previousArray)a.ArrayRuleId=array?.Id??Guid.Empty;}remap(a.Secondary);};
+            string oldKey="instance:"+rule.Scope.InstanceId.ToString("N"),newKey="instance:"+instanceId.ToString("N");
+            if(rule.Scope.Kind==AnnotationScopeKind.Instance&&oldKey!=newKey&&rule.Members!=null&&rule.Members.ContainsKey(oldKey))
+                Guard.Require(!rule.Members.ContainsKey(newKey),"Новое место уже содержит индивидуальные правки.");
+            Action<ViewAnchor> remap=null;remap=a=>{if(a==null)return;if(a.InstanceId==previous){a.InstanceId=instanceId;if(a.ArrayRuleId!=Guid.Empty&&a.ArrayRuleId==previousArray)a.ArrayRuleId=array?.Id??Guid.Empty;}remap(a.Secondary);};
             foreach(var a in rule.Template.Anchors())remap(a);
             if(rule.Template.Line!=null&&rule.Template.Line.InstanceId==previous)rule.Template.Line.InstanceId=instanceId;
             if(rule.Scope.Kind==AnnotationScopeKind.Instance&&rule.Members!=null)
             {
-                string oldKey="instance:"+rule.Scope.InstanceId.ToString("N"),newKey="instance:"+instanceId.ToString("N");
                 if(oldKey!=newKey&&rule.Members.TryGetValue(oldKey,out var member))
-                {Guard.Require(!rule.Members.ContainsKey(newKey),"Новое место уже содержит индивидуальные правки.");rule.Members.Remove(oldKey);member.Id=AnnotationRules.MemberId(rule.OwnerViewId,rule.Id,newKey);rule.Members.Add(newKey,member);}
+                {rule.Members.Remove(oldKey);member.Id=AnnotationRules.MemberId(rule.OwnerViewId,rule.Id,newKey);rule.Members.Add(newKey,member);}
             }
             rule.SourceInstanceId=instanceId;rule.Scope.InstanceId=instanceId;rule.Scope.ArrayRuleId=array?.Id??Guid.Empty;
             foreach(var savedMember in (rule.Members??new Dictionary<string,AnnotationRuleMember>()).Values){savedMember.Content=null;savedMember.Baseline=null;}
