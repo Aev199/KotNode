@@ -62,6 +62,36 @@ static class WeldConnectionRuleTests
             "reenabling restores identity, clearance, offset and cell deletion exceptions");
         Check(AnnotationRules.DisabledModelConnections(new[]{toggle}).Count==0&&AnnotationRules.Expand(mark,view2,new[]{second}).Welds.Count==100,
             "other view and physical rule remain independent of toggle");
+        // Simulate grouping after the view templates were saved. Two physical
+        // rules share the live definition but their cached definitions differ.
+        var visibilityMark=Json.Copy(mark);Size(visibilityMark,3,1);
+        var visibilityRoot=visibilityMark.WeldConnectionRules.Single();
+        var otherRoot=Json.Copy(visibilityRoot);otherRoot.Id=Guid.NewGuid();visibilityMark.WeldConnectionRules.Add(otherRoot);
+        var independentRoot=Json.Copy(visibilityRoot);independentRoot.Id=Guid.NewGuid();
+        var independentDef=new WeldDefinition();visibilityMark.WeldDefinitions.Add(independentDef);independentRoot.DefinitionId=independentDef.Id;visibilityMark.WeldConnectionRules.Add(independentRoot);
+        var va=new AnnotationRule{Schema=2,OwnerViewId=view1,SourceInstanceId=prototype,ConnectionRuleId=visibilityRoot.Id,Scope=Json.Copy(visibilityRoot.PrimaryScope),
+            Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{InstanceId=prototype,SourceKey=ModelWelds.Source(visibilityRoot.Id),DefinitionId=Guid.NewGuid()}}};
+        var vb=Json.Copy(va);vb.Id=Guid.NewGuid();vb.ConnectionRuleId=otherRoot.Id;vb.Template.Weld.SourceKey=ModelWelds.Source(otherRoot.Id);
+        var vc=Json.Copy(va);vc.Id=Guid.NewGuid();vc.ConnectionRuleId=independentRoot.Id;vc.Template.Weld.SourceKey=ModelWelds.Source(independentRoot.Id);
+        var vd=Json.Copy(va);vd.Id=Guid.NewGuid();vd.OwnerViewId=view2;
+        var visibleRules=new[]{va,vb,vc};
+        AnnotationRules.Expand(visibilityMark,view1,visibleRules);
+        va.Members["0:0"].Content.Weld.ModelVisibility=ModelWeldVisibility.Visible;
+        va.Members["0:0"].Content.Weld.OffsetMm=17;AnnotationRules.CaptureEdits(visibleRules);
+        var groupTargets=AnnotationRules.ModelVisibilityTargets(visibilityMark,visibleRules,visibilityRoot.Id,true);
+        Check(groupTargets.Count==2&&AnnotationRules.ModelVisibilityTargets(visibilityMark,visibleRules,visibilityRoot.Id,false).Count==1,"visibility scope follows live group membership");
+        AnnotationRules.SetModelVisibility(groupTargets,ModelWeldVisibility.VisibleOnly);
+        AnnotationRules.SetModelVisibilityRange(groupTargets,0,.3,ModelWeldVisibility.Suppressed);
+        Size(visibilityMark,4,1);visibleRules=Json.Copy(visibleRules);
+        var grown=AnnotationRules.Expand(visibilityMark,view1,visibleRules);
+        var groupImages=grown.Welds.Where(w=>w.ConnectionRuleId!=independentRoot.Id).ToList();
+        Check(groupImages.Count==8&&groupImages.All(w=>ViewWelds.Visibility(w)==ModelWeldVisibility.VisibleOnly&&w.ModelVisibilityFragments.Single().Mode==ModelWeldVisibility.Suppressed),
+            "group visibility and fragment suppression inherited by fourth rib on both sides");
+        Check(groupImages.Single(w=>w.ConnectionRuleId==visibilityRoot.Id&&w.ConnectionSlotKey=="0:0").OffsetMm==17,
+            "group visibility edit keeps unrelated individual offset");
+        Check(grown.Welds.Where(w=>w.ConnectionRuleId==independentRoot.Id).All(w=>ViewWelds.Visibility(w)==ModelWeldVisibility.Auto)&&
+            AnnotationRules.Expand(visibilityMark,view2,new[]{vd}).Welds.All(w=>ViewWelds.Visibility(w)==ModelWeldVisibility.Auto),
+            "unrelated rule and another view remain unchanged");
         var labels=new List<ViewLeader>{label};labels.Clear();
         Check(WeldConnections.Resolve(mark,rule).Count(c=>c.State==AnnotationReferenceState.Active)==100,"deleting a leader does not delete its connection or weld");
         foreach(var size in new[]{new[]{2,3},new[]{1,1},new[]{12,4},new[]{10,10}})

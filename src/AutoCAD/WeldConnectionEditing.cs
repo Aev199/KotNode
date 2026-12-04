@@ -90,22 +90,43 @@ namespace KotNode.AutoCAD
             {"Auto","Автоматически (видимый / невидимый)"},{"Visible","Видимый"},{"Hidden","Невидимый"},
             {"Suppressed","Скрыть изображение"},{"VisibleOnly","Только видимые участки"}};
 
+        static void AddVisibilityScope(Fields form,AssemblyMark mark,ViewWeldOverlay weld)
+        {
+            var root=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==weld.ConnectionRuleId);
+            var choices=new Dictionary<string,string>{{"single","Только выбранный шов"}};
+            string initial="single";
+            if(root!=null)
+            {
+                choices.Add("rule","Всё правило (включая будущие элементы)");initial="rule";
+                if(mark.WeldConnectionRules.Count(r=>r.DefinitionId==root.DefinitionId)>1)
+                {choices.Add("group","Вся группа на этом виде");initial="group";}
+            }
+            form.Choice("Применить видимость","visibilityScope",choices,initial);
+        }
+
         static bool EditModelVisibilityFragment(Document doc,AssemblyMark mark,WeldContext.Source source)
         {
             var weld=source.Weld;
             var raw=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data)
                 .Where(c=>c.InstanceId==weld.InstanceId&&c.SourceKey==weld.SourceKey).ToList();
             if(raw.Count==0)throw new InvalidOperationException("На этом виде нет продольной проекции шва.");
-            string action;ModelWeldVisibility mode;
+            string action,scope;ModelWeldVisibility mode;
             using(var form=new Fields("Видимость участка шва"))
             {
-                form.Height=240;
+                form.Height=300;
                 form.Choice("Действие","action",new Dictionary<string,string>{{"fragment","Указать две границы участка"},{"reset","Сбросить все ручные правки участков"}},"fragment");
                 form.Choice("Видимость участка","mode",ModelVisibilityChoices(),"Suppressed");
+                AddVisibilityScope(form,mark,weld);
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
-                action=form.Get("action");mode=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("mode"));
+                action=form.Get("action");scope=form.Get("visibilityScope");mode=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("mode"));
             }
-            if(action=="reset"){weld.ModelVisibilityFragments=null;return true;}
+            var targets=scope=="single"?null:AnnotationRules.ModelVisibilityTargets(mark,source.Owner.Data.AnnotationRules,weld.ConnectionRuleId,scope=="group");
+            if(action=="reset")
+            {
+                if(targets==null){weld.ModelVisibilityFragments=null;WeldContext.Capture(source);}
+                else AnnotationRules.SetModelVisibilityRange(targets,0,1,mode,true);
+                return true;
+            }
             var ed=doc.Editor;var inv=source.Owner.Reference.BlockTransform.Inverse();
             bool Pick(string prompt,out double parameter)
             {
@@ -123,7 +144,9 @@ namespace KotNode.AutoCAD
                 return true;
             }
             if(!Pick("\nПервая граница участка на линии шва: ",out var a)||!Pick("\nВторая граница участка на линии шва: ",out var b))return false;
-            ViewWelds.SetVisibilityFragment(weld,a,b,mode);ViewWelds.Validate(weld);return true;
+            if(targets==null){ViewWelds.SetVisibilityFragment(weld,a,b,mode);ViewWelds.Validate(weld);WeldContext.Capture(source);}
+            else AnnotationRules.SetModelVisibilityRange(targets,a,b,mode);
+            return true;
         }
         static ConnectionAction ManageConnection(Document doc,Transaction tr,AssemblyMark mark,WeldContext.Hit hit)
         {
@@ -146,7 +169,7 @@ namespace KotNode.AutoCAD
             if(action=="visibilityFragment")
             {
                 if(!EditModelVisibilityFragment(doc,mark,source))return ConnectionAction.Cancelled;
-                WeldContext.Capture(source);AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
+                AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
                 return ConnectionAction.Completed;
             }
             if(action=="clearance")

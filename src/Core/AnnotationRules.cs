@@ -210,6 +210,52 @@ namespace KotNode.Core
         public static bool IsModelPresentation(AnnotationRule rule)
             =>rule?.Template?.Weld!=null&&rule.ConnectionRuleId!=Guid.Empty&&rule.Template.Weld.SourceKey==ModelWelds.Source(rule.ConnectionRuleId);
 
+        // Resolve the live definition from the physical rule: cached templates
+        // may still refer to the definition that preceded grouping.
+        public static List<AnnotationRule> ModelVisibilityTargets(AssemblyMark mark,IEnumerable<AnnotationRule> source,Guid selectedRule,bool group)
+        {
+            var roots=mark.WeldConnectionRules??new List<WeldConnectionRule>();
+            var selected=roots.Single(r=>r.Id==selectedRule);
+            var ids=new HashSet<Guid>(roots.Where(r=>r.Id==selectedRule||group&&r.DefinitionId==selected.DefinitionId).Select(r=>r.Id));
+            return (source??Enumerable.Empty<AnnotationRule>()).Where(r=>IsModelPresentation(r)&&ids.Contains(r.ConnectionRuleId)).ToList();
+        }
+
+        public static void SetModelVisibility(IEnumerable<AnnotationRule> targets,ModelWeldVisibility mode)
+        {
+            Guard.Require(Enum.IsDefined(typeof(ModelWeldVisibility),mode),"Неверный режим видимости.");
+            Action<ViewWeldOverlay> apply=w=>{if(w==null)return;w.ModelVisibility=mode;w.ModelHiddenOverride=null;w.IsHidden=false;};
+            foreach(var rule in targets.Where(IsModelPresentation))
+            {
+                apply(rule.Template.Weld);
+                foreach(var m in Members(new[]{rule}))
+                {
+                    m.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ModelVisibility)||x==nameof(ViewWeldOverlay.ModelHiddenOverride)||x==nameof(ViewWeldOverlay.IsHidden));
+                    apply(m.Content?.Weld);apply(m.Baseline?.Weld);
+                }
+            }
+        }
+
+        public static void SetModelVisibilityRange(IEnumerable<AnnotationRule> targets,double from,double to,ModelWeldVisibility mode,bool reset=false)
+        {
+            Action<ViewWeldOverlay> apply=w=>{
+                if(w==null)return;
+                if(reset)w.ModelVisibilityFragments=null;
+                else ViewWelds.SetVisibilityFragment(w,from,to,mode);
+            };
+            foreach(var rule in targets.Where(IsModelPresentation))
+            {
+                apply(rule.Template.Weld);
+                foreach(var m in Members(new[]{rule}))
+                {
+                    // Keep unrelated manual intervals. An explicit per-cell
+                    // override remains explicit, with the new range merged in.
+                    if(reset)m.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ModelVisibilityFragments));
+                    else if(m.Edits?.Fields?.Contains(nameof(ViewWeldOverlay.ModelVisibilityFragments))==true)apply(m.Edits.Values?.Weld);
+                    apply(m.Content?.Weld);apply(m.Baseline?.Weld);
+                }
+            }
+        }
+
         public static HashSet<Guid> DisabledModelConnections(IEnumerable<AnnotationRule> source)
             =>new HashSet<Guid>((source??Enumerable.Empty<AnnotationRule>()).Where(IsModelPresentation)
                 .GroupBy(r=>r.ConnectionRuleId).Where(g=>g.All(r=>r.ModelPresentationDisabled==true)).Select(g=>g.Key));

@@ -53,6 +53,7 @@ namespace KotNode.AutoCAD
                         foreach(var view in AssemblyViews.Find(doc.Database,tr,mark).Where(v=>!v.Data.ManualSnapshot&&!string.IsNullOrEmpty(v.Data.GeneratedChildHandle)))AssemblyViews.Rebuild(doc.Database,tr,mark,refs,view,false);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();Finish(doc);return;
                     }
                     var weld=hit.Source.Weld;var effective=WeldCatalog.Effective(mark,weld);
+                    string visibilityScope=null;
                     if(weld.TeeAutomaticT1)
                     {
                         var raw=ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data);
@@ -99,7 +100,11 @@ namespace KotNode.AutoCAD
                         var sides=new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}};
                         if(model)sides.Add("Auto","По пространственной геометрии");
                         form.Choice("Сторона графики этого изображения","side",sides,model&&weld.ModelAutoSide!=false?"Auto":weld.Side.ToString());
-                        if(model)form.Choice("Видимость этого изображения","modelHidden",ModelVisibilityChoices(),ViewWelds.Visibility(weld).ToString());
+                        if(model)
+                        {
+                            form.Choice("Видимость на этом виде","modelHidden",ModelVisibilityChoices(),ViewWelds.Visibility(weld).ToString());
+                            AddVisibilityScope(form,mark,weld);
+                        }
                         else form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
@@ -114,6 +119,7 @@ namespace KotNode.AutoCAD
                         if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
                         WeldCatalog.SetSectionDisplay(mark,weld.DefinitionId,weld.MinimumSectionSizePaperMm);
                         var style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                        if(model)visibilityScope=form.Get("visibilityScope");
                         WeldCatalog.Set(mark,weld.DefinitionId,form.Value("leg"),style);
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
                         foreach(var w in hit.Source.Owner.Data.Welds.Concat(new[]{weld}).Where(w=>w.Id==group||w.GroupId==group).Distinct())
@@ -136,6 +142,8 @@ namespace KotNode.AutoCAD
                         }
                     }
                     WeldContext.Capture(hit.Source);
+                    if(visibilityScope!=null&&visibilityScope!="single")
+                        AnnotationRules.SetModelVisibility(AnnotationRules.ModelVisibilityTargets(mark,hit.Source.Owner.Data.AnnotationRules,weld.ConnectionRuleId,visibilityScope=="group"),ViewWelds.Visibility(weld));
                     AssemblyViews.Save(hit.Source.Owner.Reference,tr,hit.Source.Owner.Data);
                     AssemblyViews.Rebuild(doc.Database,tr,mark,refs,hit.Source.Owner);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
