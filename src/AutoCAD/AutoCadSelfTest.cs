@@ -32,6 +32,66 @@ namespace KotNode.AutoCAD
             finally{HostApplicationServices.WorkingDatabase=prev;}
         }
 
+        static void CheckContourLayout(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=new AssemblyMark{Schema=34,AnnotationScale=20};
+                    var seed=mark.AddPart(new PartDefinition{Name="Лист",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=600,Width=400,Thickness=12}},new RigidPlacement());
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
+                    var reference=AssemblyViews.Create(db,tr,mark,refs,new AssemblyViews.ViewData{Name="Layout",Frame=new RigidPlacement(),AnnotationScale=20,ParametricPrototype=true},Point3d.Origin);
+                    var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                    var dim=new ViewDimension{Kind=ViewDimensionKind.Horizontal,
+                        AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                        AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1},OffsetY=400};
+                    entry.Data.Dimensions.Add(dim);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    // Emulate a pre-upgrade drawing with only old offset fields.
+                    dim.Layout=null;AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
+                    mark.Parts.Single().Plate.Width=800;AssemblyViews.Update(db,tr,mark,refs);
+                    var native=AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                        .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<RotatedDimension>().Single();
+                    Assert(Math.Abs(native.DimLinePoint.Y-1000)<1e-6,"Legacy dimension adopts the saved pre-edit contour on its first resize",log);
+                    native.UpgradeOpen();native.DimLinePoint=new Point3d(native.DimLinePoint.X,1100,0);
+                    mark.Parts.Single().Plate.Width=1000;AssemblyViews.Update(db,tr,mark,refs);
+                    Assert(Math.Abs(native.DimLinePoint.Y-1300)<1e-6,"Native grip rebase preserves the new contour gap through the next resize",log);
+                    AssemblyViews.Update(db,tr,mark,refs);
+                    Assert(Math.Abs(native.DimLinePoint.Y-1300)<1e-6,"Repeated native view updates have no layout drift",log);
+                    tr.Commit();
+                }
+            });
+        }
+
+        static void CheckGeneratedBlockCleanup(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var part=new PartDefinition{Name="Cleanup",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=600,Width=400,Thickness=12}};
+                    var active=AssemblyDrawing.Geometry(db,tr,part);
+                    var reference=new BlockReference(Point3d.Origin,active);
+                    AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite).AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
+                    var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                    var shell=new BlockTableRecord{Name="NA_VIEW_SHELL_"+Guid.NewGuid().ToString("N")};
+                    table.Add(shell);tr.AddNewlyCreatedDBObject(shell,true);
+                    var orphan=AssemblyDrawing.Geometry(db,tr,part);
+                    GeneratedBlockCleanup.Run(db,tr);
+                    Assert(orphan.IsErased&&!active.IsErased&&!shell.IsErased,"Cleanup removes orphan geometry and preserves live definitions and manual shells",log);
+                    for(int i=0;i<8;i++)
+                    {
+                        part.Plate.Length+=20;
+                        var previous=reference.BlockTableRecord;
+                        AssemblyDrawing.Replace(reference,AssemblyDrawing.Geometry(db,tr,part));
+                        GeneratedBlockCleanup.Run(db,tr);
+                        Assert(previous.IsErased&&!reference.BlockTableRecord.IsErased,"Rebuild does not accumulate old geometry definition "+i,log);
+                    }
+                    Assert(table.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>(BlockTableRecord)tr.GetObject(id,OpenMode.ForRead))
+                        .Count(b=>GeneratedDefinitionNames.IsDisposable(b.Name))==1,"Generated definition count stays bounded after repeated replacement",log);
+                    tr.Commit();
+                }
+            });
+        }
+
         static void CheckArrayAnnotations(List<string> log)
         {
             using(var db=new Database(true,true))WithDatabase(db,_=>{
@@ -325,6 +385,8 @@ namespace KotNode.AutoCAD
                     }
                 });
 
+                CheckContourLayout(log);
+                CheckGeneratedBlockCleanup(log);
                 CheckArrayAnnotations(log);
                 CheckRuleRecovery(log);
 

@@ -42,6 +42,9 @@ namespace KotNode.Core
         public ViewAnchor AnchorB { get; set; }
         public ViewAnchor Vertex { get; set; }
         public bool AngularByLines { get; set; }
+        public bool FixedPlacement { get; set; }
+        public ContourPlacement Layout { get; set; }
+        public Point2 TextPlacement { get; set; }
         public double OffsetX { get; set; }
         public double OffsetY { get; set; }
         public string TextOverride { get; set; }="";
@@ -54,6 +57,8 @@ namespace KotNode.Core
     public enum ArraySliceKind { All=0, Row=1, Column=2, Perimeter=3 }
     public sealed class ViewLeader
     {
+        public bool FixedPlacement { get; set; }
+        public ContourPlacement Layout { get; set; }
         public Guid Id { get; set; }=Guid.NewGuid();
         public ViewLeaderKind Kind { get; set; }
         public ViewAnchor Target { get; set; }
@@ -114,6 +119,7 @@ namespace KotNode.Core
     }
     public sealed class ResolvedDimension
     {
+        public Point2 TextPoint { get; set; }
         public Point2 LineAStart { get; set; }
         public Point2 LineAEnd { get; set; }
         public Point2 LineBStart { get; set; }
@@ -187,6 +193,8 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ассоциативного размера.");
             if(d.TextOffsetX.HasValue!=d.TextOffsetY.HasValue||(d.TextOffsetX.HasValue&&(!Guard.Finite(d.TextOffsetX.Value)||!Guard.Finite(d.TextOffsetY.Value))))
                 throw new InvalidDataException("Неверное ручное положение текста размера.");
+            d.Layout?.Validate();
+            if(d.TextPlacement!=null&&(!Guard.Finite(d.TextPlacement.X)||!Guard.Finite(d.TextPlacement.Y)))throw new InvalidDataException("Повреждено положение текста размера.");
             ValidateAnchor(d.AnchorA);
             if(d.Chain!=null){ArrayAnnotations.Validate(d);return;}
             if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned||d.Kind==ViewDimensionKind.Angular)
@@ -203,6 +211,7 @@ namespace KotNode.Core
             if(l.CombLanding!=null&&(!Guard.Finite(l.CombLanding.X)||!Guard.Finite(l.CombLanding.Y)))throw new InvalidDataException("Повреждено положение общей полки.");
             Guard.Require(Enum.IsDefined(typeof(ArraySliceKind),l.TargetSliceKind)&&
                 Enum.IsDefined(typeof(ArrayAnchorRole),l.TargetSliceRole)&&l.TargetSliceIndex>=0,"Повреждена фильтрация гребёнки массива.");
+            l.Layout?.Validate();
             ValidateAnchor(l.Target);
             if(l.TargetConnectionRuleId!=Guid.Empty&&(l.Kind!=ViewLeaderKind.Weld||l.Target.WeldConnectionRuleId!=l.TargetConnectionRuleId||l.TargetArrayId!=Guid.Empty))throw new InvalidDataException("Гребёнка соединений требует правила соединения и соответствующего шаблона привязки.");
             foreach(var target in l.ExtraTargets??new List<ViewAnchor>())ValidateAnchor(target);

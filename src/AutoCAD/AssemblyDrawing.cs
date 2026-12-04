@@ -63,6 +63,7 @@ namespace KotNode.AutoCAD
             ModelWeldDrawing.Sync(db,tr,nodes);
             Write(root,NodesKey,nodes,tr);
             AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
+            GeneratedBlockCleanup.Run(db,tr);
             // Old readers must reject this DWG, not treat it as empty or overwrite
             // an arbitrary node. Current readers always consult NodesKey first.
             Write(root,MarkKey,new AssemblyMark{Schema=5,Code="MULTI",Name="Узлы и листы — требуется Knot 0.3.15 или новее"},tr);

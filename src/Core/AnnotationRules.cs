@@ -122,7 +122,7 @@ namespace KotNode.Core
                 t.Callout!=null&&(category=="All"||category=="Callouts");
         }
         static IEnumerable<PropertyInfo> Editable(AnnotationTemplate t)
-            =>t.Value().GetType().GetProperties().Where(p=>p.CanWrite&&p.Name!="Id"&&p.Name!="BatchId"&&p.Name!="Chain"&&p.Name!="TargetArrayId"&&(t.Weld==null||!new[]{"DefinitionId","ConnectionId","ConnectionRuleId","ConnectionSlotKey","GroupId","LegMm","Style"}.Contains(p.Name)));
+            =>t.Value().GetType().GetProperties().Where(p=>p.CanWrite&&p.Name!="Layout"&&p.Name!="TextPlacement"&&p.Name!="Id"&&p.Name!="BatchId"&&p.Name!="Chain"&&p.Name!="TargetArrayId"&&(t.Weld==null||!new[]{"DefinitionId","ConnectionId","ConnectionRuleId","ConnectionSlotKey","GroupId","LegMm","Style"}.Contains(p.Name)));
         static bool Same(object a,object b,Type type)
         {
             if(a==null||b==null)return a==b;
@@ -333,6 +333,10 @@ namespace KotNode.Core
         }
         static void ApplyEdits(AnnotationTemplate content,AnnotationRuleMember member)
         {
+            if(content.Dimension!=null&&member?.Content?.Dimension!=null)
+            {content.Dimension.Layout=Json.Copy(member.Content.Dimension.Layout);content.Dimension.TextPlacement=Json.Copy(member.Content.Dimension.TextPlacement);}
+            if(content.Leader!=null&&member?.Content?.Leader!=null)content.Leader.Layout=Json.Copy(member.Content.Leader.Layout);
+
             if(member?.Edits?.Values==null)return;
             var values=Json.Copy(member.Edits.Values).Value();
             foreach(var p in Editable(content).Where(p=>member.Edits.Fields.Contains(p.Name)))p.SetValue(content.Value(),p.GetValue(values));

@@ -57,6 +57,7 @@ class Program
   WeldEditingTests.Run();
   DraftingToolsTests.Run();
   AngularLineDimensionTests.Run();
+  ContourPlacementTests.Run();
   LineScopeTests.Run();
   ArrayExclusionTests.Run();
   IntersectionAnchorTests.Run();
