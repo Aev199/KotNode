@@ -379,7 +379,7 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ручной корректировки линии.");
         }
         public static List<ParametricProjection.Curve2> Apply(IEnumerable<ParametricProjection.Curve2> curves,
-            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,ICollection<bool> matches=null,IEnumerable<ParametricProjection.Curve2> coincidentSources=null,Action<ViewLineOverride> reportNoProjection=null)
+            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,ICollection<bool> matches=null,IEnumerable<ParametricProjection.Curve2> coincidentSources=null,Action<ViewLineOverride> reportNoProjection=null,Action<ViewLineOverride> reportInactiveSegment=null)
         {
             var journal=(rules??Enumerable.Empty<ViewLineOverride>()).ToList();
             foreach(var r in journal)Validate(r);
@@ -387,6 +387,7 @@ namespace KotNode.Core
             var inactive=journal.Select(r=>lifecycle.Instance(r.InstanceId)).ToList();
             var raw=curves.ToList();
             var resolved=new List<Tuple<int,ViewLineOverride>>();
+            var waiting=new bool[journal.Count];
             for(int index=0;index<journal.Count;index++)
             {
                 var rule=journal[index];
@@ -417,6 +418,13 @@ namespace KotNode.Core
                 // Keep explicit Hidden visible even when automatic hidden lines
                 // are disabled for this view. Do not widen a fallback to a chain.
                 if(!found&&satisfied)resolved.Add(Tuple.Create(index,rule));
+                else if(!found&&rule.Mode==ViewLineMode.Suppressed&&selectedSpan.Count>0)
+                {
+                    // The source still exists, but its displayed visibility/cut
+                    // state differs from the authored Segment. Keep the intent
+                    // inactive rather than suppressing a different HLR segment.
+                    waiting[index]=true;reportInactiveSegment?.Invoke(rule);
+                }
             }
             var result=ApplyResolved(raw,resolved,journal.Count,showHidden,out var applied);
             var merged=(coincidentSources??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
@@ -432,7 +440,7 @@ namespace KotNode.Core
                 {noProjection[i]=true;reportNoProjection?.Invoke(r);}
             }
             if(matches!=null)foreach(var match in applied)matches.Add(match);
-            unmatched=applied.Where((value,index)=>!value&&!noProjection[index]&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
+            unmatched=applied.Where((value,index)=>!value&&!noProjection[index]&&!waiting[index]&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
         }
         static List<ParametricProjection.Curve2> ApplyResolved(List<ParametricProjection.Curve2> raw,
             List<Tuple<int,ViewLineOverride>> resolved,int ruleCount,bool showHidden,out bool[] applied)

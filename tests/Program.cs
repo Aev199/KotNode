@@ -59,6 +59,7 @@ class Program
   AngularLineDimensionTests.Run();
   ContourPlacementTests.Run();
   LineScopeTests.Run();
+  ProjectionDisplayTests.Run();
   ArrayExclusionTests.Run();
   IntersectionAnchorTests.Run();
   MemberEndCutTests.Run();

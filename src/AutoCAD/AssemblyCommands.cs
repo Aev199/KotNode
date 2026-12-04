@@ -1194,9 +1194,15 @@ namespace KotNode.AutoCAD
                     double rangeA=0,rangeB=1;bool longer=false;
                     if(partial)
                     {
-                        var first=ed.GetPoint("\nПервая граница шва на линии: ");
+                        var firstOptions=new PromptPointOptions("\nПервая граница шва на линии [Back/Undo]: ");
+                        firstOptions.Keywords.Add("Back");firstOptions.Keywords.Add("Undo");
+                        var first=ed.GetPoint(firstOptions);
+                        if(first.Status==PromptStatus.Keyword){ClearTransients(activeTemp);continue;}
                         if(first.Status!=PromptStatus.OK){ClearTransients(activeTemp);return;}
-                        var second=ed.GetPoint(new PromptPointOptions("\nВторая граница шва на линии: "){UseBasePoint=true,BasePoint=first.Value});
+                        var secondOptions=new PromptPointOptions("\nВторая граница шва на линии [Back/Undo]: "){UseBasePoint=true,BasePoint=first.Value};
+                        secondOptions.Keywords.Add("Back");secondOptions.Keywords.Add("Undo");
+                        var second=ed.GetPoint(secondOptions);
+                        if(second.Status==PromptStatus.Keyword){ClearTransients(activeTemp);continue;}
                         if(second.Status!=PromptStatus.OK){ClearTransients(activeTemp);return;}
                         var u=first.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
                         var v=second.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
@@ -1216,19 +1222,43 @@ namespace KotNode.AutoCAD
                         catch(System.IO.InvalidDataException ex){ClearTransients(activeTemp);ed.WriteMessage("\n"+ex.Message);continue;}
                     }
 
-                    var sideOpt=new PromptPointOptions("\nУкажите сторону шва на чертеже (Enter — по обе стороны) [Both]: "){AllowNone=true};
-                    sideOpt.Keywords.Add("Both");
-                    var sideAns=ed.GetPoint(sideOpt);
-                    ClearTransients(activeTemp);
-                    ViewWeldSide side;
-                    if(sideAns.Status==PromptStatus.None||(sideAns.Status==PromptStatus.Keyword&&sideAns.StringResult=="Both"))
-                        side=ViewWeldSide.Both;
-                    else if(sideAns.Status==PromptStatus.OK)
+                    var candidates=bestHit.Coincident??new List<CurveChain>{bestHit.Chain};
+                    int candidateIndex=candidates.IndexOf(bestHit.Chain);if(candidateIndex<0){candidates.Insert(0,bestHit.Chain);candidateIndex=0;}
+                    bool reselect=false;ViewWeldSide side=ViewWeldSide.Both;
+                    while(true)
                     {
-                        var sp=sideAns.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
-                        side=ViewWelds.SideFromPoint(bestHit.Chain,sp.X,sp.Y);
+                        string cycle=partial?"":"/Next/Previous";
+                        var sideOpt=new PromptPointOptions("\nУчасток "+(candidateIndex+1)+"/"+candidates.Count+
+                            ". Укажите сторону шва (Enter — по обе стороны) [Both/Back/Undo"+cycle+"]: "){AllowNone=true};
+                        foreach(var keyword in new[]{"Both","Back","Undo"})sideOpt.Keywords.Add(keyword);
+                        if(!partial){sideOpt.Keywords.Add("Next");sideOpt.Keywords.Add("Previous");}
+                        var sideAns=ed.GetPoint(sideOpt);
+                        if(sideAns.Status==PromptStatus.Keyword&&(sideAns.StringResult=="Back"||sideAns.StringResult=="Undo"))
+                        {
+                            reselect=true;ed.WriteMessage("\nТекущее выделение снято. Ранее подготовленные швы сохранены.");break;
+                        }
+                        if(sideAns.Status==PromptStatus.Keyword&&(sideAns.StringResult=="Next"||sideAns.StringResult=="Previous"))
+                        {
+                            candidateIndex=(candidateIndex+(sideAns.StringResult=="Next"?1:candidates.Count-1))%candidates.Count;
+                            bestHit.Chain=candidates[candidateIndex];ClearTransients(activeTemp);
+                            activeTemp.AddRange(AddPreviewTransients(bestHit.Chain.Segments,hitView.ToWorld,ViewLineMode.Auto));
+                            var instance=hitView.Mark.Instances.FirstOrDefault(i=>i.Id==bestHit.Chain.InstanceId);
+                            var part=instance==null?null:hitView.Mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
+                            ed.WriteMessage("\nУчасток "+(candidateIndex+1)+"/"+candidates.Count+": "+(part?.Name??"Деталь")+
+                                " ["+bestHit.Chain.InstanceId.ToString("N").Substring(0,6)+"]; "+bestHit.Chain.SourceKey);
+                            continue;
+                        }
+                        if(sideAns.Status==PromptStatus.None||(sideAns.Status==PromptStatus.Keyword&&sideAns.StringResult=="Both"))side=ViewWeldSide.Both;
+                        else if(sideAns.Status==PromptStatus.OK)
+                        {
+                            var sp=sideAns.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
+                            side=ViewWelds.SideFromPoint(bestHit.Chain,sp.X,sp.Y);
+                        }
+                        else{ClearTransients(activeTemp);return;}
+                        break;
                     }
-                    else return;
+                    ClearTransients(activeTemp);
+                    if(reselect)continue;
 
                     var step=new WeldEditStep();
                     try

@@ -186,13 +186,14 @@ namespace KotNode.AutoCAD
 
             var lineRules=rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()).ToList();
             var lineMatches=new List<bool>();
-            data.LineOverridesWithoutProjection=0;
+            data.LineOverridesWithoutProjection=0;data.InactiveLineSegments=0;
             var coincidentLines=new HashSet<ViewLineOverride>();
             result.Curves=ViewLineOverrides.Apply(rawCurves,lineRules,data.Hidden,out var unmatched,mark,omitted,lineMatches,
-                result.CoincidentSources,r=>{data.LineOverridesWithoutProjection++;coincidentLines.Add(r);});
+                result.CoincidentSources,r=>{data.LineOverridesWithoutProjection++;coincidentLines.Add(r);},
+                r=>{data.InactiveLineSegments++;coincidentLines.Add(r);});
             data.UnmatchedLineOverrides=unmatched;
             if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
-            var chains=ViewLineOverrides.Chain(result.Curves);
+            var chains=ProjectionDisplay.Chains(result.Curves,c=>CadPalette.CurveLayer(mark,c.InstanceId,c.Hidden,c.Cut));
             rawCurves.AddRange(ModelCurves(mark,data));
             if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;

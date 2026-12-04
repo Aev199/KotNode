@@ -41,7 +41,11 @@ static class LineScopeTests
         var suppressed=ViewLineOverrides.Apply(wholeRaw,new[]{suppressFirst}.Concat(forceHidden),true,out missing);
         Check(missing==1&&suppressed.Count==0,"Hidden fallback respects earlier suppression");
         var covered=new[]{Span(0,1,true)};
-        Check(ViewLineOverrides.Apply(covered,segment,true,out missing).Count==1&&missing==1,"missing visible segment remains dormant instead of suppressing an unrelated hidden segment");
+        int waiting=0;
+        Check(ViewLineOverrides.Apply(covered,segment,true,out missing,reportInactiveSegment:r=>waiting++).Count==1&&missing==0&&waiting==1,
+            "changed HLR state leaves suppression inactive without a false lost-reference error");
+        Check(ViewLineOverrides.Apply(old,segment,true,out missing).All(c=>c.Hidden||c.SourceFrom>=.7)&&missing==0,
+            "inactive suppression resumes when the authored visible segment returns");
         // Real curved/occluded source: diameter changes alter tessellation and HLR
         // partitions. A selected segment must follow the current chain, not old cuts.
         var family=NodeFamilyLibrary.BuiltIn()[0];var mark=family.Mark;ParametricEngine.Solve(mark);

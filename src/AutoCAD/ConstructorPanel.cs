@@ -392,7 +392,7 @@ namespace KotNode.AutoCAD
                             node.Tag=new NodeTag{Kind=view.Data.ManualSnapshot?NodeKind.ManualView:legacy?NodeKind.LegacyView:NodeKind.View,Key=key};
                             node.ToolTipText=(stale?"Требуется перестроение. ":"Актуально. ")+"Масштаб 1:"+(view.Data.AnnotationScale>0?view.Data.AnnotationScale:20);
                             int errors=view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations;
-                            if(errors>0||view.Data.WeldsWithoutProjection>0||view.Data.LineOverridesWithoutProjection>0)
+                            if(errors>0||view.Data.WeldsWithoutProjection>0||view.Data.LineOverridesWithoutProjection>0||view.Data.InactiveLineSegments>0)
                             {
                                 var diagnostic=node.Nodes.Add("Диагностика");
                                 diagnostic.Tag=new NodeTag{Kind=NodeKind.None};
@@ -401,6 +401,7 @@ namespace KotNode.AutoCAD
                                 };
                                 detail("Правки линий: "+view.Data.UnmatchedLineOverrides);
                                 if(view.Data.LineOverridesWithoutProjection>0)detail("Правки совпадающих проекций (не ошибка): "+view.Data.LineOverridesWithoutProjection);
+                                if(view.Data.InactiveLineSegments>0)detail("Правки сегментов, ожидающие исходного состояния (не ошибка): "+view.Data.InactiveLineSegments);
                                 detail("Изображения швов: "+view.Data.UnmatchedWelds);
                                 detail("Привязки и правила оформления: "+view.Data.UnmatchedAnnotations);
                                 if(view.Data.WeldsWithoutProjection>0)detail("Швы без продольной проекции (не ошибка): "+view.Data.WeldsWithoutProjection);

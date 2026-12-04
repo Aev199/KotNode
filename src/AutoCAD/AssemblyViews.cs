@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=49;
+        internal const int Revision=50;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -79,6 +79,7 @@ namespace KotNode.AutoCAD
             public List<ViewLineOverride> LineOverrides { get; set; }=new List<ViewLineOverride>();
             public int UnmatchedLineOverrides { get; set; }
             public int LineOverridesWithoutProjection { get; set; }
+            public int InactiveLineSegments { get; set; }
             public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
             public int UnmatchedWelds { get; set; }
             public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
