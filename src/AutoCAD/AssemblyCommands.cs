@@ -144,7 +144,7 @@ namespace KotNode.AutoCAD
                         choices.Add("","Выберите профиль (старые размеры не являются сортаментом)");
                         selected="";
                     }
-                    f.Choice("Профиль (выборка ГОСТ)","profile",choices,selected);
+                    f.Choice("Профиль (ГОСТ 35087-2024)","profile",choices,selected);
                     f.Number("Длина, мм","l",b.Length);
                 }
                 else if(part.Kind==PartKind.Rebar)
@@ -610,6 +610,7 @@ namespace KotNode.AutoCAD
                 if(data.IsSection)form.Check("Штриховать сечение","hatch",!data.NoHatch);
                 if(!data.IsSection||data.FullCut)form.Check("Невидимые линии","hidden",data.Hidden);
                 form.Check("Изменить состав деталей","parts",false);
+                if(data.SinglePartDetail)form.Check("Сделать обычным видом (разрешить смену плоскости)","ordinary",false);
                 form.Check("Задать плоскость заново","plane",false);
                 form.Check("Привязать плоскость к выбранной детали (заново)","anchor",false);
                 form.Check("Снять привязку к детали","detach",false);
@@ -625,6 +626,8 @@ namespace KotNode.AutoCAD
                 if(!data.IsSection||data.FullCut)data.Hidden=form.Checked("hidden");
                 if(form.Checked("plane")&&((data.LineOverrides?.Count??0)>0||(data.Welds?.Count??0)>0))
                     throw new InvalidOperationException("Сначала снимите корректировки линий (NALINERESET) и швов (NAWELDRESET), затем изменяйте плоскость.");
+                if(data.SinglePartDetail&&form.Checked("ordinary"))data.SinglePartDetail=false;
+                if(data.SinglePartDetail&&(form.Checked("plane")||form.Checked("anchor")||form.Checked("detach")||form.Checked("parts")))throw new InvalidOperationException("Эскиз показывает одну позицию в её плоскости. Сначала сделайте его обычным видом.");
                 if(form.Checked("parts")&&!ChooseViewParts(m,data))return;
                 if(form.Checked("plane")||form.Checked("anchor")||form.Checked("detach"))
                 {
@@ -1549,7 +1552,7 @@ namespace KotNode.AutoCAD
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
             if(!EditForm(part))return;
             m.ReplaceDefinition(part.Id,part);
-            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||BeamFlangeNotches.HasCuts(part))
+            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||BeamFlangeNotches.HasCuts(part))
             {
                 var report=ParametricEngine.Solve(m);
                 ParametricCommands.ApplySolvedMark(doc.Database,tr,m,refs,report);

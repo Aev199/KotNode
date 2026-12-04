@@ -75,7 +75,7 @@ namespace KotNode.AutoCAD
                         // against the complete active model if its source view omits a participant.
                         var sourceData=source.Owner.Data;
                         if(sourceData.IncludedPartIds!=null)
-                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;}
+                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;sourceData.SinglePartDetail=false;}
                         curves=ParametricViewDrawing.ComputeRawCurves(mark,sourceData,spatial);
                         raw.Add(key,curves);
                     }
@@ -89,7 +89,7 @@ namespace KotNode.AutoCAD
         {
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var lifecycle=new AnnotationLifecycle(mark,all,omitted);
-            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
+            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
             var local=All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
             {
                 var frame=AssemblyViews.ResolveFrame(mark,data);

@@ -68,6 +68,8 @@ class Program
   RebarPathTests.Run();
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
+  PlateFitTests.Run();
+  BeamCatalogAndDetailTests.Run();
   SupportFacePlacementTests.Run();
   PlateCornerTests.Run();
   PlateFilletTests.Run();

@@ -738,6 +738,7 @@ namespace KotNode.AutoCAD
             if(data.ShowTitle)
             {
                 string title=string.IsNullOrWhiteSpace(data.TitleOverride)?data.Name:data.TitleOverride;
+                if(data.SinglePartDetail&&string.IsNullOrWhiteSpace(data.TitleOverride)&&data.IncludedPartIds?.Count==1&&positions.TryGetValue(data.IncludedPartIds[0],out var detailPosition))title="Деталь поз. "+detailPosition;
                 var rulesExp=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
                 var visible=ViewLineOverrides.Apply(rawCurves,rulesExp.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted);
                 var chains=ViewLineOverrides.Chain(visible);

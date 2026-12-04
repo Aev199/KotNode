@@ -273,6 +273,12 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Beam(IBeamShape p)
         {
+            if(p.FlangeSlope!=0)
+            {
+                var section=BeamSection.Contour(p);var outline=new Polyline();
+                for(int k=0;k<section.ControlPoints.Count;k++)outline.AddVertexAt(k,new Point2d(section.ControlPoints[k].X,section.ControlPoints[k].Y),section.Bulges[k],0,0);
+                outline.Closed=true;return Extrude(outline,p.Length);
+            }
             double b=p.Width/2,h=p.Height/2,w=p.WebThickness/2,t=p.FlangeThickness;
             var points=new[]{new KotNode.Core.Point2(-b,-h),new KotNode.Core.Point2(b,-h),
                 new KotNode.Core.Point2(b,-h+t),new KotNode.Core.Point2(w,-h+t),new KotNode.Core.Point2(w,h-t),

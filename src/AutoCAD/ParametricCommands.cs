@@ -74,6 +74,7 @@ namespace KotNode.AutoCAD
             mark.Parameters=draft.Parameters;
             mark.Bindings=draft.Bindings;
             mark.PolygonBindings=draft.PolygonBindings;
+            mark.PlateFits=draft.PlateFits;
             mark.RebarBindings=draft.RebarBindings;
             if(RebarPathFormulas.HasBindings(mark))mark.Schema=Math.Max(mark.Schema,13);
             mark.PlacementRules=draft.PlacementRules;

@@ -23,6 +23,7 @@ namespace KotNode.Core
         public List<PartBinding> Bindings { get; set; } = new List<PartBinding>();
         public List<RebarPathBinding> RebarBindings { get; set; } = new List<RebarPathBinding>();
         public List<PolygonBinding> PolygonBindings { get; set; } = new List<PolygonBinding>();
+        public List<PlateFitRule> PlateFits { get; set; } = new List<PlateFitRule>();
         public List<EndPlaneLink> EndPlaneLinks { get; set; } = new List<EndPlaneLink>();
         public List<PlacementRule> PlacementRules { get; set; } = new List<PlacementRule>();
 
@@ -31,7 +32,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -46,6 +47,7 @@ namespace KotNode.Core
                 Guard.Require(p != null, "Пустая деталь.");
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
+                Guard.Require(p.Kind!=PartKind.IBeam||p.IBeam.FlangeSlope==0||Schema>=36,"Наклонные полки требуют модели версии 36.");
                 Guard.Require(Schema>=12||!BeamFlangeNotches.HasCuts(p),"Местные вырезы двутавров требуют версии модели 12.");
                 Guard.Require(Schema>=11||!PlateCorners.HasFillets(p),"Скругления листа требуют версии модели 11.");
                 Guard.Require(Schema>=10||!PlateCorners.HasCuts(p),"Обработка углов листа требует версии модели 10.");
@@ -66,6 +68,7 @@ namespace KotNode.Core
             KotNode.Core.EndPlaneLinks.Validate(this);
             Guard.Require(Schema>=9||!SupportFacePlacement.HasRules(this),"Размещение по опорной поверхности требует версии модели 9.");
             SupportFacePlacement.Validate(this);
+            KotNode.Core.PlateFits.Validate(this);
             ArrayExclusions.Validate(this);
             PlacementArrays.ValidateDormant(this);
             Guard.Require(Schema>=13||!RebarPathFormulas.HasBindings(this),"Формулы оси стержня требуют версии модели 13 (Knot 0.3.10).");
@@ -99,6 +102,7 @@ namespace KotNode.Core
             var draft = Json.Copy(this);
             draft.Parts.Add(part);
             draft.Instances.Add(instance);
+            if(part.Kind==PartKind.IBeam&&part.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
             if(part.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(part))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(part))draft.Schema=Math.Max(draft.Schema,11);
@@ -128,6 +132,7 @@ namespace KotNode.Core
             var copy = Json.Copy(replacement);
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
+            if(copy.Kind==PartKind.IBeam&&copy.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
             if(copy.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(copy))draft.Schema=Math.Max(draft.Schema,11);
@@ -196,6 +201,7 @@ namespace KotNode.Core
         void RemovePlacementReferencesTo(IEnumerable<Guid> ids)
         {
             var removed=new HashSet<Guid>(ids);
+            KotNode.Core.PlateFits.RemoveReferencesTo(this,removed);
             PlacementRules?.RemoveAll(r=>r!=null&&(removed.Contains(r.TargetInstanceId)||removed.Contains(r.ReferenceInstanceId)));
         }
 
@@ -212,6 +218,7 @@ namespace KotNode.Core
             Validate();
             var source=FindInstance(id);
             KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
+            Guard.Require(!(PlateFits??new List<PlateFitRule>()).Any(r=>r.TargetInstanceId==source.Id),"Для копирования подогнанного ребра сначала снимите NAPLATEFIT → Clear. Копирование всего семейства поддерживается.");
             Guard.Require(origins!=null,"Не заданы точки копирования.");
             var points=origins.Take(501).ToList();
             Guard.Require(points.Count>=1&&points.Count<=500,"Допустимо от 1 до 500 дополнительных экземпляров.");
@@ -243,6 +250,7 @@ namespace KotNode.Core
             Validate();
             var source = FindInstance(id);
             KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
+            Guard.Require(!(PlateFits??new List<PlateFitRule>()).Any(r=>r.TargetInstanceId==source.Id),"Для копирования подогнанного ребра сначала снимите NAPLATEFIT → Clear. Копирование всего семейства поддерживается.");
             var copy = Json.Copy(source);
             copy.Id = Guid.NewGuid();
             Instances.Add(copy);
@@ -488,7 +496,7 @@ namespace KotNode.Core
         }
     }
 
-    // Parallel-flange symmetric section, local Z axis. Optional tabulated area
+    // Symmetric parallel or tapered-flange section, local Z axis. Optional tabulated area
     // overrides the idealized rectangular section for material takeoff only.
     public sealed class IBeamShape
     {
@@ -497,6 +505,7 @@ namespace KotNode.Core
         public double Width { get; set; }
         public double WebThickness { get; set; }
         public double FlangeThickness { get; set; }
+        public double FlangeSlope { get; set; }
         public double Length { get; set; }
         public double? CatalogAreaMm2 { get; set; }
         public double RootRadius { get; set; }
@@ -506,12 +515,13 @@ namespace KotNode.Core
         {
             Guard.Require(Guard.Positive(Height) && Guard.Positive(Width) && Guard.Positive(WebThickness) && Guard.Positive(FlangeThickness) && Guard.Positive(Length)
                 && WebThickness < Width && FlangeThickness < Height/2, "Неверные размеры двутавра.");
+            Guard.Require(Guard.Finite(FlangeSlope)&&FlangeSlope>=0&&FlangeSlope<=0.2&&BeamSection.FlangeAt(this,Width/2)>0&&BeamSection.FlangeAt(this,WebThickness/2)<Height/2,"Неверный уклон полок двутавра.");
             Guard.Require(Guard.Finite(RootRadius)&&RootRadius>=0&&RootRadius<=(Width-WebThickness)/2&&2*RootRadius<=Height-2*FlangeThickness,"Неверный радиус сопряжения.");
             Guard.Require(!CatalogMassKgPerM.HasValue || (Guard.Positive(CatalogMassKgPerM.Value)&&Guard.Text(CatalogStandard)&&CatalogAreaMm2.HasValue),"Неверная масса сортамента.");
             Guard.Require(!CatalogAreaMm2.HasValue || (Guard.Text(Profile) && Guard.Positive(CatalogAreaMm2.Value) && CatalogAreaMm2.Value <= Height*Width), "Неверная площадь сортамента.");
             Guard.Require(Guard.Positive(CatalogAreaMm2 ?? (2*Width*FlangeThickness+(Height-2*FlangeThickness)*WebThickness+(4-Math.PI)*RootRadius*RootRadius)), "Неверная площадь двутавра.");
         }
-        public double AreaMm2() { Validate(); return CatalogAreaMm2 ?? (2*Width*FlangeThickness+(Height-2*FlangeThickness)*WebThickness+(4-Math.PI)*RootRadius*RootRadius); }
+        public double AreaMm2() { Validate(); return CatalogAreaMm2 ?? (FlangeSlope!=0?BeamSection.Contour(this).AreaMm2:(2*Width*FlangeThickness+(Height-2*FlangeThickness)*WebThickness+(4-Math.PI)*RootRadius*RootRadius)); }
     }
 
     // Centerline polyline with a radius at each intermediate vertex (0 is allowed only for straight continuation).

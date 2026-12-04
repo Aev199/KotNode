@@ -126,7 +126,7 @@ static class AnnotationRuleTests
         var inserted=NodeFamilyLibrary.Instantiate(linked,"У-3","Разрез");
         Check(inserted.Views[0].AnnotationRules.Last().Template.Callout.TargetViewId==inserted.Views[1].Id,"rule callout targets follow remapped family view IDs");
         old=Json.Copy(family);old.Mark.Schema=29;Reject(old.Validate,"old model schema cannot silently carry new rules");
-        old=Json.Copy(family);old.Schema=6;Reject(old.Validate,"future family schema rejected");
+        old=Json.Copy(family);old.Schema=7;Reject(old.Validate,"future family schema rejected");
         var bad=Json.Copy(rule);bad.Schema=2;before=Json.Write(bad);Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"future rule schema rejected");Check(before==Json.Write(bad),"rejected rule is not mutated");
         bad=Json.Copy(rule);bad.OwnerViewId=Guid.NewGuid();Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"rule with wrong view owner rejected");
         bad=Json.Copy(rule);bad.Members["9:9"].Edits.Fields.Add("Id");Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"identity cannot be overridden as a manual property");

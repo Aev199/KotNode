@@ -83,6 +83,18 @@ namespace KotNode.Core
         }
         static void BuildIBeamProfile(Profile q,IBeamShape b,double factor,List<BeamFlangeNotch> notches=null)
         {
+            if(b.FlangeSlope!=0)
+            {
+                var c=BeamSection.Contour(b,notches);q.Length=b.Length;
+                var roots=new Dictionary<int,int>{{3,0},{4,1},{9,2},{10,3}};
+                Func<string,string> key=s=>{
+                    if(s.StartsWith("outer-v:"))return "vertex:"+s.Substring(8);
+                    if(s.StartsWith("outer:"))return "edge:"+s.Substring(6);
+                    var tokens=s.Split(':');int i=int.Parse(tokens[1]);return "fillet:"+roots[i]+(s.EndsWith("-v")?":v":"");
+                };
+                q.Add(c.Points.Select(v=>P(v.X,v.Y)).ToList(),c.SharpVertices,c.EdgeKeys.Select(key).ToList(),c.EdgeFrom,c.EdgeTo,c.VertexKeys.Select(key).ToList());
+                return;
+            }
             double w=b.Width/2,h2=b.Height/2,t=b.WebThickness/2,f=b.FlangeThickness,r=b.RootRadius;
             q.Length=b.Length;
             var basePts=Points(-w,-h2,w,-h2,w,-h2+f,t,-h2+f,t,h2-f,w,h2-f,w,h2,-w,h2,-w,h2-f,-t,h2-f,-t,-h2+f,-w,-h2+f);

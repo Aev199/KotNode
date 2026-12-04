@@ -478,7 +478,9 @@ namespace KotNode.Core
             report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);
             EndPlaneLinks.ClearDerivedCuts(draft);
             // Validate final dimensions together, never transient combinations.
-            foreach(var part in draft.Parts)part.Validate();
+            var fitTargets=new HashSet<Guid>((draft.PlateFits??new List<PlateFitRule>()).Where(r=>r!=null).Select(r=>r.TargetInstanceId));
+            var fittedParts=new HashSet<Guid>(draft.Instances.Where(i=>fitTargets.Contains(i.Id)).Select(i=>i.PartId));
+            foreach(var part in draft.Parts.Where(p=>!fittedParts.Contains(p.Id)))part.Validate();
 
             if(draft.PlacementRules!=null)
             {
@@ -586,8 +588,11 @@ namespace KotNode.Core
                 }
             }
 
+            if((draft.PlateFits?.Count??0)>0)draft.Schema=Math.Max(draft.Schema,35);
+            report.UpdatedParts+=PlateFits.Apply(draft,report.Values);
             report.UpdatedParts+=EndPlaneLinks.Apply(draft,report.Values);
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);
+            if(draft.Parts.Any(p=>p.Kind==PartKind.IBeam&&p.IBeam.FlangeSlope!=0))draft.Schema=Math.Max(draft.Schema,36);
             if(draft.Parts.Any(MemberEndCuts.HasCuts))draft.Schema=Math.Max(draft.Schema,3);
             if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=Math.Max(draft.Schema,6);
             if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
@@ -610,6 +615,7 @@ namespace KotNode.Core
             mark.RebarBindings=draft.RebarBindings;
             mark.PlacementRules=draft.PlacementRules;
             mark.EndPlaneLinks=draft.EndPlaneLinks;
+            mark.PlateFits=draft.PlateFits;
             return report;
         }
     }

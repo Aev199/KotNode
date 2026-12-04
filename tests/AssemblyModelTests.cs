@@ -100,8 +100,10 @@ static class AssemblyModelTests
         foreach(var profile in BeamCatalog.Profiles())
         {
             var section=BeamCatalog.Create(profile,1000);
-            double nominal=2*section.Width*section.FlangeThickness+(section.Height-2*section.FlangeThickness)*section.WebThickness+(4-Math.PI)*section.RootRadius*section.RootRadius;
-            Check(Math.Abs(nominal-section.CatalogAreaMm2.Value)<1.0,"profile area matches rounded nominal geometry "+profile);
+            // Complete table includes rounded additional series and tapered У
+            // profiles. Geometry omits rolling toe rounding; accounting uses the table.
+            double nominal=BeamSection.Contour(section).AreaMm2;
+            Check(Math.Abs(nominal-section.CatalogAreaMm2.Value)<Math.Max(1,section.CatalogAreaMm2.Value*.01),"profile geometry agrees with tabulated stock area within rolling approximation "+profile);
         }
         var deletion=new AssemblyMark();
         var def=new PartDefinition{Name="Лист",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=500,Width=200,Thickness=12},Position="1",IncludeInSpec=true};

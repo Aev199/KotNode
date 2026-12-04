@@ -10,7 +10,8 @@ namespace KotNode.Core
     {
         Bottom=0, Top=1, XMin=2, XMax=3, YMin=4, YMax=5,
         BeamUpperOuter=100, BeamLowerOuter=101, BeamUpperInner=102,
-        BeamLowerInner=103, BeamWebPositive=104, BeamWebNegative=105
+        BeamLowerInner=103, BeamWebPositive=104, BeamWebNegative=105,
+        BeamUpperInnerPositive=106, BeamUpperInnerNegative=107, BeamLowerInnerPositive=108, BeamLowerInnerNegative=109
     }
     public sealed class EndPlaneLink
     {
@@ -31,13 +32,15 @@ namespace KotNode.Core
             {
                 case PartKind.RectangularPlate:return new[]{PlateFace.Bottom,PlateFace.Top,PlateFace.XMin,PlateFace.XMax,PlateFace.YMin,PlateFace.YMax};
                 case PartKind.PolygonPlate:return new[]{PlateFace.Bottom,PlateFace.Top};
-                case PartKind.IBeam:return new[]{PlateFace.BeamUpperOuter,PlateFace.BeamLowerOuter,PlateFace.BeamUpperInner,PlateFace.BeamLowerInner,PlateFace.BeamWebPositive,PlateFace.BeamWebNegative};
+                case PartKind.IBeam:
+                    if(support.IBeam!=null&&support.IBeam.FlangeSlope!=0)return new[]{PlateFace.BeamUpperOuter,PlateFace.BeamLowerOuter,PlateFace.BeamUpperInnerPositive,PlateFace.BeamUpperInnerNegative,PlateFace.BeamLowerInnerPositive,PlateFace.BeamLowerInnerNegative,PlateFace.BeamWebPositive,PlateFace.BeamWebNegative};
+                    return new[]{PlateFace.BeamUpperOuter,PlateFace.BeamLowerOuter,PlateFace.BeamUpperInner,PlateFace.BeamLowerInner,PlateFace.BeamWebPositive,PlateFace.BeamWebNegative};
                 default:throw new System.IO.InvalidDataException("Опорой должен быть плоский лист или двутавр.");
             }
         }
         public static bool HasBeamSupport(AssemblyMark mark)
             =>(mark.EndPlaneLinks??new List<EndPlaneLink>()).Any(l=>l!=null&&SupportedBeamFace(l.Face));
-        static bool SupportedBeamFace(PlateFace face)=>face>=PlateFace.BeamUpperOuter&&face<=PlateFace.BeamWebNegative;
+        static bool SupportedBeamFace(PlateFace face)=>face>=PlateFace.BeamUpperOuter&&face<=PlateFace.BeamLowerInnerNegative;
         public static RigidPlacement FacePlane(PartDefinition plate,PlateFace face)
         {
             Guard.Require(Enum.IsDefined(typeof(PlateFace),face),"Неизвестная грань пластины.");
@@ -46,6 +49,14 @@ namespace KotNode.Core
             {
                 var beam=plate.IBeam;
                 Guard.Require(beam!=null,"Не задано сечение опорного двутавра.");beam.Validate();
+                if(face>=PlateFace.BeamUpperInnerPositive)
+                {
+                    bool upper=face==PlateFace.BeamUpperInnerPositive||face==PlateFace.BeamUpperInnerNegative;
+                    bool pos=face==PlateFace.BeamUpperInnerPositive||face==PlateFace.BeamLowerInnerPositive;
+                    double slope=beam.FlangeSlope*(pos?1:-1)*(upper?1:-1),len=Math.Sqrt(1+slope*slope);
+                    double inner=beam.Height/2-BeamSection.FlangeAt(beam,0);
+                    return new RigidPlacement{Origin=new Vector3(0,upper?inner:-inner,0),AxisX=new Vector3(1/len,slope/len,0),AxisY=new Vector3(0,0,upper?1:-1)};
+                }
                 // Z is the beam axis; X spans flange width, Y spans section height.
                 double y;bool positive;
                 switch(face)

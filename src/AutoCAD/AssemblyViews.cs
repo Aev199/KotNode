@@ -69,6 +69,7 @@ namespace KotNode.AutoCAD
             public int GeneratorRevision { get; set; }
             public RigidPlacement Frame { get; set; }
             public List<Guid> IncludedPartIds { get; set; }
+            public bool SinglePartDetail { get; set; }
             public Guid? FrameAnchorId { get; set; }
             public RigidPlacement RelativeFrame { get; set; }
             public string SourceHash { get; set; }
@@ -372,6 +373,7 @@ namespace KotNode.AutoCAD
         }
         internal static RigidPlacement ResolveFrame(AssemblyMark mark,ViewData data)
         {
+            if(data.SinglePartDetail)return ViewComposition.Scene(mark,data.IncludedPartIds,true).Instances.FirstOrDefault()?.Placement??data.Frame??new RigidPlacement();
             if(!data.FrameAnchorId.HasValue)return data.Frame;
             var anchor=mark.Instances.SingleOrDefault(i=>i.Id==data.FrameAnchorId.Value);
             if(anchor==null)throw new InvalidOperationException("Деталь привязки плоскости удалена. Задайте новую плоскость в NAEDITVIEW или снимите привязку.");
@@ -383,9 +385,20 @@ namespace KotNode.AutoCAD
             data.Frame=ResolveFrame(mark,data);
             Layers(db,tr);
             ViewAnnotationDrawing.EnsureStylesAndLayers(db,tr);
+            if(data.SinglePartDetail&&ViewComposition.Scene(mark,data.IncludedPartIds,true).Instances.Count==0)
+            {
+                rawOut?.Clear();
+                var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                var empty=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
+                var emptyId=table.Add(empty);tr.AddNewlyCreatedDBObject(empty,true);
+                var note=new DBText();note.SetDatabaseDefaults(db);note.TextString="Позиция отсутствует в текущем варианте";
+                note.Height=3.5*(data.AnnotationScale>0?data.AnnotationScale:20);note.Position=Point3d.Origin;
+                note.TextStyleId=ViewAnnotationDrawing.TextStyleId(db,tr);note.Layer=ViewAnnotationDrawing.AnnoLayer;
+                empty.AppendEntity(note);tr.AddNewlyCreatedDBObject(note,true);return emptyId;
+            }
             if(data.ParametricPrototype)return ParametricViewDrawing.Build(db,tr,mark,data,viewNameLookup,rawOut);
             if(refs.Count==0)throw new InvalidOperationException("В марке нет деталей для представления.");
-            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
+            var scene=ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail);
             var selected=new HashSet<Guid>(scene.Instances.Select(i=>i.Id));
             var bodies=Bodies(tr,refs.Where(pair=>selected.Contains(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value),ToLocal(data.Frame));
             try

@@ -20,6 +20,7 @@ namespace KotNode.Core
         public double AnnotationScale { get; set; }=20;
         public RigidPlacement Frame { get; set; }=new RigidPlacement();
         public List<Guid> IncludedPartIds { get; set; }
+        public bool SinglePartDetail { get; set; }
         public Guid? FrameAnchorId { get; set; }
         public RigidPlacement RelativeFrame { get; set; }
         public double OffsetX { get; set; }
@@ -51,13 +52,14 @@ namespace KotNode.Core
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4||Schema==5)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4||Schema==5||Schema==6)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
             Guard.Require((Mark.WeldConnectionRules?.Count??0)==0||Schema>=5,"Правила сварных соединений требуют семейства версии 5.");
             if(Views!=null)foreach(var v in Views)
             {
                 Guard.Require(v!=null&&Guard.Text(v.Name)&&v.Frame!=null,"Неверные данные вида в шаблоне семейства.");
                 v.Frame.Validate();
+                Guard.Require(!v.SinglePartDetail||Schema>=6&&v.IncludedPartIds!=null&&v.IncludedPartIds.Count==1,"Эскиз одной позиции требует семейства версии 6 и выбранной детали.");
                 Guard.Require((v.AnnotationRules?.Count??0)==0||Schema>=4&&Mark.Schema>=30,"Правила оформления требуют семейства версии 4 и модели версии 30.");
                 AnnotationRules.Validate(v.AnnotationRules,v.Id);
                 Guard.Require(!(v.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty)||Schema>=5&&Mark.Schema>=31,"Гребёнки соединений требуют семейства 5 и модели 31.");

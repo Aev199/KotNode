@@ -35,8 +35,9 @@ namespace KotNode.Core
         {
             double x0=Positive(cut.Wing)?beam.Width/2-cut.Width:-beam.Width/2;
             double x1=Positive(cut.Wing)?beam.Width/2:-beam.Width/2+cut.Width;
-            double y0=Upper(cut.Wing)?beam.Height/2-beam.FlangeThickness:-beam.Height/2;
-            double y1=Upper(cut.Wing)?beam.Height/2:-beam.Height/2+beam.FlangeThickness;
+            double thickness=BeamSection.FlangeAt(beam,beam.Width/2-cut.Width);
+            double y0=Upper(cut.Wing)?beam.Height/2-thickness:-beam.Height/2;
+            double y1=Upper(cut.Wing)?beam.Height/2:-beam.Height/2+thickness;
             return new List<Point2>{new Point2(x0,y0),new Point2(x1,y0),new Point2(x1,y1),new Point2(x0,y1)};
         }
         public static void Validate(PartDefinition part)
