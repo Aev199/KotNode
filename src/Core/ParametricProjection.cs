@@ -25,6 +25,8 @@ namespace KotNode.Core
             // World-side projection for model weld glyphs; independent of curve direction.
             public double WeldSideX { get; set; }
             public double WeldSideY { get; set; }
+            public bool WeldObstacleStart { get; set; }
+            public bool WeldObstacleEnd { get; set; }
             public bool Cut { get; set; }
             public Guid InstanceId { get; set; }
             public string SourceKey { get; set; }
@@ -36,6 +38,8 @@ namespace KotNode.Core
             internal Curve2 Piece(double a,double b)
             {
                 var c=(Curve2)MemberwiseClone();
+                c.WeldObstacleStart=WeldObstacleStart&&a<=1e-7;
+                c.WeldObstacleEnd=WeldObstacleEnd&&b>=1-1e-7;
                 c.SourceFrom=SourceFrom+(SourceTo-SourceFrom)*a;
                 c.SourceTo=SourceFrom+(SourceTo-SourceFrom)*b;
                 if(Circular) { c.Start=Start+Sweep*a; c.Sweep=Sweep*(b-a); }

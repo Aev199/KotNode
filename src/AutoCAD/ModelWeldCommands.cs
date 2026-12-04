@@ -133,21 +133,23 @@ namespace KotNode.AutoCAD
                     var secondaryArray=ArrayAnchors.Owner(mark,support);
                     bool canPair=primaryArray!=null&&secondaryArray!=null;
                     bool pairArrays=false;
+                    double graphicGap=0;
                     var definition=new WeldDefinition();
                     var selected=new List<AssemblyViews.Entry>();
                     using(var form=new Fields("Сварной шов в модели"))
                     {
                         form.Number("Катет, мм","leg",definition.LegMm);
                         form.Check("Прерывать шов другими деталями","trim",true);
+                        form.Number("Графический отступ от препятствия, мм","graphicGap",0);
                         if(canPair)form.Check("Связать ячейки массивов со смещением выбранной пары","pair",true);
                         form.Choice("Выполнение","style",new Dictionary<string,string>{{"Factory","Заводской"},{"Site","Монтажный"}},"Factory");
                         foreach(var v in views)form.Check("Показать на "+v.Data.Name,v.Data.Id.ToString(),false);
-                        form.ValidateFields=()=>{definition.LegMm=form.Value("leg");definition.Validate();};
+                        form.ValidateFields=()=>{definition.LegMm=form.Value("leg");definition.Validate();double v=form.Value("graphicGap");if(double.IsNaN(v)||double.IsInfinity(v)||v<0||v>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");};
                         if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
                         definition.LegMm=form.Value("leg");definition.Style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
                         selected.AddRange(views.Where(v=>form.Checked(v.Data.Id.ToString())));
                         path.TrimObstacles=form.Checked("trim")?(bool?)null:false;
-                        pairArrays=canPair&&form.Checked("pair");
+                        pairArrays=canPair&&form.Checked("pair");graphicGap=form.Value("graphicGap");
                     }
                     mark.Schema=Math.Max(32,mark.Schema);
                     if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
@@ -167,7 +169,7 @@ namespace KotNode.AutoCAD
                     foreach(var v in selected)
                     {
                         var image=Presentation(v,root,new ViewWeldOverlay{InstanceId=primary,DefinitionId=definition.Id,
-                            SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm});
+                            SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm,ObstacleClearanceMm=graphicGap});
                         // The connection owns the perimeter. An unrestricted presentation follows later scope edits.
                         image.Scope.SliceKind=ArraySliceKind.All;
                         v.Data.AnnotationRules.Add(image);

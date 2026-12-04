@@ -22,6 +22,8 @@ namespace KotNode.Core
         public Vector3 BarOutlineA { get; set; }
         public Vector3 BarOutlineB { get; set; }
         public Vector3 BarFlankDirection { get; set; }
+        public bool ObstacleStart { get; set; }
+        public bool ObstacleEnd { get; set; }
         public double? SourceFrom { get; set; }
         public double? SourceTo { get; set; }
         public string FaceKey { get; set; }
@@ -263,6 +265,7 @@ namespace KotNode.Core
                             FaceKey=s.FaceKey,AlongPlate=s.AlongPlate,AlongPart=s.AlongPart,PlateNormal=s.PlateNormal,
                             BarOutlineA=Interpolate(s.BarOutlineA,s.BarOutlineB,lo),BarOutlineB=Interpolate(s.BarOutlineA,s.BarOutlineB,hi),
                             BarFlankDirection=s.BarFlankDirection,
+                            ObstacleStart=lo>E||s.ObstacleStart,ObstacleEnd=hi<1-E||s.ObstacleEnd,
                             SourceFrom=sourceA+(sourceB-sourceA)*lo,SourceTo=sourceA+(sourceB-sourceA)*hi});
                     }
                     double cursor=0;
@@ -450,6 +453,7 @@ namespace KotNode.Core
                     yield return new ParametricProjection.Curve2{X0=pa.X+lo*dx,Y0=pa.Y+lo*dy,
                         X1=pa.X+hi*dx,Y1=pa.Y+hi*dy,InstanceId=primary,SourceKey=Source(rule),Hidden=range.Item3,
                         WeldSideX=sx,WeldSideY=sy,
+                        WeldObstacleStart=segment.ObstacleStart&&lo<=1e-7,WeldObstacleEnd=segment.ObstacleEnd&&hi>=1-1e-7,
                         SourceFrom=(segment.SourceFrom??(double)i/path.Count)+((segment.SourceTo??(double)(i+1)/path.Count)-(segment.SourceFrom??(double)i/path.Count))*lo,
                         SourceTo=(segment.SourceFrom??(double)i/path.Count)+((segment.SourceTo??(double)(i+1)/path.Count)-(segment.SourceFrom??(double)i/path.Count))*hi};
                 }

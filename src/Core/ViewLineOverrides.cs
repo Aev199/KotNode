@@ -113,6 +113,7 @@ namespace KotNode.Core
                 Circular=c.Circular,X0=c.X1,Y0=c.Y1,X1=c.X0,Y1=c.Y0,
                 Radius=c.Radius,Start=c.Start,Sweep=c.Sweep,
                 Hidden=c.Hidden,Cut=c.Cut,InstanceId=c.InstanceId,WeldSideX=c.WeldSideX,WeldSideY=c.WeldSideY,
+                WeldObstacleStart=c.WeldObstacleEnd,WeldObstacleEnd=c.WeldObstacleStart,
                 SourceKey=c.SourceKey,SourceFrom=c.SourceTo,SourceTo=c.SourceFrom
             };
         }

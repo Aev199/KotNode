@@ -74,6 +74,20 @@ static class ModelWeldTests
         Check(split.Count==3&&Math.Abs(split.Sum(s=>Math.Abs(s.B.X-s.A.X))-792)<1e-5,
             "cross rib splits only the obstructed flank by its thickness");
         Check(split.All(s=>s.SourceFrom.HasValue&&s.SourceTo.HasValue),"trimmed pieces retain original source intervals");
+        Check(split.Count(s=>s.ObstacleStart)+split.Count(s=>s.ObstacleEnd)==2,"only two sides of the physical gap are flagged");
+        var gapRule=Guid.NewGuid();var gapFrame=new RigidPlacement();
+        var gapCurves=ModelWelds.Project(split,gapFrame,false,rib.Id,gapRule).ToList();
+        var splitSide=split.Where(s=>s.ObstacleStart||s.ObstacleEnd).ToList();
+        var gapY=splitSide[0].A.Y;
+        foreach(var style in new[]{ViewWeldStyle.Site,ViewWeldStyle.Factory})
+        {
+            var gapImage=new ViewWeldOverlay{InstanceId=rib.Id,SourceKey=ModelWelds.Source(gapRule),Style=style,ObstacleClearanceMm=30};
+            var projectedSide=gapCurves.Where(c=>Math.Abs(c.Y0-gapY)<1e-7).ToList();
+            var graphic=ViewWelds.Build(projectedSide,new[]{gapImage},20,out var unmatchedGap);
+            Check(unmatchedGap==0&&graphic.Count>0&&graphic.All(s=>Math.Max(s.X0,s.X1)<=170+1e-6||Math.Min(s.X0,s.X1)>=238-1e-6),"full glyphs respect 30 mm clearance around 8 mm obstacle");
+            gapImage.ObstacleClearanceMm=1000;
+            Check(ViewWelds.Build(projectedSide,new[]{gapImage},20,out unmatchedGap).Count==0&&unmatchedGap==0,"large graphical clearance safely hides short fragments");
+        }
         var obstructed=roots.Single(s=>trim(rib.Id,basePlate.Id,new List<ModelWeldSegment>{s}).Count==2);
         var rule=new WeldConnectionRule{SourcePrimaryId=rib.Id,SourceSecondaryId=basePlate.Id,
             FixedSecondaryId=basePlate.Id,DefinitionId=def.Id,PrimaryScope=new AnnotationScope{InstanceId=rib.Id},

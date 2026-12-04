@@ -34,6 +34,8 @@ namespace KotNode.Core
         public ViewWeldSide Side { get; set; }=ViewWeldSide.Left;
         public double LegMm { get; set; }=6;
         public double OffsetMm { get; set; }
+        // Clearance of the displayed marks only, along the projected root in model mm.
+        public double? ObstacleClearanceMm { get; set; }
         public bool ReverseBoundaryLabels { get; set; }
         public WeldBoundary StartBoundary { get; set; }
         public WeldBoundary EndBoundary { get; set; }
@@ -64,6 +66,7 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            Guard.Require(!w.ObstacleClearanceMm.HasValue||(Guard.Finite(w.ObstacleClearanceMm.Value)&&w.ObstacleClearanceMm.Value>=0&&w.ObstacleClearanceMm.Value<=10000),"Графический отступ от препятствия должен быть от 0 до 10000 мм.");
             WeldBounds.Validate(w.StartBoundary);WeldBounds.Validate(w.EndBoundary);
             if(w.SectionOnly&&(w.StartBoundary!=null||w.EndBoundary!=null))throw new InvalidDataException("Границы участка допустимы только для продольного изображения шва.");
             if(w.MinimumSectionSizePaperMm.HasValue&&(!Guard.Finite(w.MinimumSectionSizePaperMm.Value)||w.MinimumSectionSizePaperMm.Value<0||w.MinimumSectionSizePaperMm.Value>20))throw new InvalidDataException("Минимальное изображение шва должно быть от 0 до 20 мм на бумаге.");
@@ -182,18 +185,33 @@ namespace KotNode.Core
             // dashed runs over the foreground part. Legacy 2D welds retain
             // their existing hidden-symbol convention.
             if(model&&hidden&&!includeHiddenModel)return;
+            double start=0,end=0;
+            bool trimStart=model&&!chain.Closed&&chain.Segments[0].WeldObstacleStart;
+            bool trimEnd=model&&!chain.Closed&&chain.Segments.Last().WeldObstacleEnd;
+            if(!includeHiddenModel)
+            {
+                if(trimStart)start=w.ObstacleClearanceMm??0;
+                if(trimEnd)end=w.ObstacleClearanceMm??0;
+            }
+            double available=L-start-end;
+            if(available<=1e-6)return;
             if(w.Style==ViewWeldStyle.Site)
             {
-                double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
+                double r=Math.Min(0.45*scale,Math.Max(0.4,available/4));
+                if(trimStart||trimEnd)r=Math.Min(r,available/(2*Math.Sqrt(2)));
                 double step=Math.Max(r*3.6,1e-3);
-                int count=Math.Max(1,Math.Min(500,(int)Math.Round(L/step)));
+                int count=Math.Max(1,Math.Min(500,(int)Math.Round(available/step)));
+                // Entire X, not only its center, must clear the obstacle.
+                double margin=r/Math.Sqrt(2);
+                double first=trimStart?start+margin:start,last=trimEnd?L-end-margin:L-end;
+                if(last<first)return;
                 // The normal projection of each 45-degree stroke is r/sqrt(2).
                 // Place its near endpoints directly on the selected straight edge;
                 // only the explicitly requested OffsetMm may introduce clearance.
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
+                    SampleAt(chain,Math.Max(first,Math.Min(last,start+available*(i+0.5)/count)),out var px,out var py,out var tx,out var ty,out var sampled);
                     int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
@@ -207,13 +225,13 @@ namespace KotNode.Core
             }
             else
             {
-                double tickLen=Math.Min(1.1*scale,Math.Max(0.8,L/2));
+                double tickLen=Math.Min(1.1*scale,Math.Max(0.8,available/2));
                 double step=Math.Max(0.75*scale,1e-3);
-                int count=Math.Max(2,Math.Min(600,(int)Math.Floor(L/step)+1));
+                int count=Math.Max(2,Math.Min(600,(int)Math.Floor(available/step)+1));
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
+                    SampleAt(chain,start+available*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
                     int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;

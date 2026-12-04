@@ -30,9 +30,13 @@ namespace KotNode.AutoCAD
                     };
                     form.Changed(field,enabled);enabled();
                 }
+            if(!weld.SectionOnly&&ModelWelds.IsModelSource(weld.SourceKey))
+                form.Number("Графический отступ от препятствия, мм","obstacleGap",weld.ObstacleClearanceMm??0);
             var previous=form.ValidateFields;
             form.ValidateFields=()=>{
                 previous?.Invoke();
+                if(!weld.SectionOnly&&ModelWelds.IsModelSource(weld.SourceKey))
+                {double value=form.Value("obstacleGap");if(double.IsNaN(value)||double.IsInfinity(value)||value<0||value>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");}
                 if(form.Get("drawing")=="paper")
                 {double value=form.Value("paper");if(double.IsNaN(value)||double.IsInfinity(value)||value<=0||value>20)throw new InvalidOperationException("Минимальное изображение должно быть положительным и не более 20 мм на бумаге.");}
                 if(!weld.SectionOnly)foreach(var field in new[]{"startGap","endGap"})
@@ -95,6 +99,7 @@ namespace KotNode.AutoCAD
                 if((weld.StartBoundary!=null||weld.EndBoundary!=null)&&!WeldBounds.TryResolve(weld,raw,mark,out _,out var reason))
                 {Diagnostics.Step("Проверка привязки шва: "+reason);throw new InvalidOperationException(reason);}
             }
+            if(!weld.SectionOnly&&ModelWelds.IsModelSource(weld.SourceKey))weld.ObstacleClearanceMm=form.Value("obstacleGap");
             ViewWelds.Validate(weld);
             if(weld.StartBoundary!=null||weld.EndBoundary!=null||weld.MinimumSectionSizePaperMm.HasValue)mark.Schema=Math.Max(mark.Schema,25);
             if(weld.ReverseBoundaryLabels||weld.StartBoundary?.ExtendEdge==true||weld.EndBoundary?.ExtendEdge==true)mark.Schema=Math.Max(mark.Schema,26);
@@ -110,7 +115,7 @@ namespace KotNode.AutoCAD
                 try
                 {
                     if(!ReadPresentation(doc,form,mark,candidate,raw,toLocal))return false;
-                    weld.MinimumSectionSizePaperMm=candidate.MinimumSectionSizePaperMm;
+                    weld.MinimumSectionSizePaperMm=candidate.MinimumSectionSizePaperMm;weld.ObstacleClearanceMm=candidate.ObstacleClearanceMm;
                     weld.From=candidate.From;weld.To=candidate.To;
                     weld.StartBoundary=candidate.StartBoundary;weld.EndBoundary=candidate.EndBoundary;return true;
                 }

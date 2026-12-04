@@ -74,6 +74,7 @@ namespace KotNode.AutoCAD
             var options=new Dictionary<string,string>{{"properties","Изменить свойства шва / изображения"}};
             if(weld.ConnectionRuleId==Guid.Empty){options.Add("repeat","Создать правило повторяемого соединения");if((mark.WeldConnectionRules?.Count??0)>0)options.Add("attach","Связать это изображение с существующим соединением");}
             else {options.Add("scope","Изменить область действия соединения");options.Add("reset","Сбросить правки и удаления изображений этого правила");}
+            if(ModelWelds.IsModelSource(weld.SourceKey)&&weld.ConnectionRuleId!=Guid.Empty)options.Add("clearance","Графический отступ от препятствий (всё правило на этом виде)");
             string action;
             using(var form=new Fields("Сварной шов"))
             {
@@ -81,6 +82,31 @@ namespace KotNode.AutoCAD
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;action=form.Get("action");
             }
             if(action=="properties")return ConnectionAction.Properties;
+            if(action=="clearance")
+            {
+                var presentations=source.Owner.Data.AnnotationRules.Where(r=>r.ConnectionRuleId==weld.ConnectionRuleId&&ModelWelds.IsModelSource(r.Template?.Weld?.SourceKey)).ToList();
+                if(presentations.Count==0)throw new InvalidOperationException("Не найден шаблон изображения шва.");
+                double gap;
+                using(var form=new Fields("Графический отступ шва"))
+                {
+                    form.Number("Отступ внутрь шва от препятствия, мм","gap",weld.ObstacleClearanceMm??0);
+                    form.ReadOnlyText("Область","info","Все элементы этого правила на выбранном виде. Физическая длина и сечения не меняются.");
+                    form.ValidateFields=()=>{double v=form.Value("gap");if(double.IsNaN(v)||double.IsInfinity(v)||v<0||v>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");};
+                    if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;gap=form.Value("gap");
+                }
+                foreach(var presentation in presentations)
+                {
+                    presentation.Template.Weld.ObstacleClearanceMm=gap;
+                    foreach(var member in AnnotationRules.Members(new[]{presentation}))
+                    {
+                        member.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ObstacleClearanceMm));
+                        if(member.Content?.Weld!=null)member.Content.Weld.ObstacleClearanceMm=gap;
+                        if(member.Baseline?.Weld!=null)member.Baseline.Weld.ObstacleClearanceMm=gap;
+                    }
+                }
+                AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
+                return ConnectionAction.Completed;
+            }
             if(action=="scope")
             {
                 var rule=mark.WeldConnectionRules.Single(r=>r.Id==weld.ConnectionRuleId);
