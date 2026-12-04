@@ -271,7 +271,8 @@ namespace KotNode.Core
         public static IEnumerable<WeldCutPatch> ModelEndView(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld,
             Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null,bool section=false)
         {
-            if(weld.ModelHiddenOverride==true||(weld.IsHidden&&weld.ModelHiddenOverride!=false))yield break;
+            var mode=ViewWelds.Visibility(weld);
+            if(mode==ModelWeldVisibility.Suppressed||mode==ModelWeldVisibility.Hidden)yield break;
             var normal=frame.AxisX.Cross(frame.AxisY);
             var candidates=new List<Tuple<double,WeldCutPatch>>();
             foreach(var s in path)
@@ -286,7 +287,7 @@ namespace KotNode.Core
                 var a=Toe(s.AlongPlate);var b=Toe(s.AlongPart);
                 var center=new Vector3((end.X+a.X+b.X)/3,(end.Y+a.Y+b.Y)/3,(end.Z+a.Z+b.Z)/3);
                 var probe=new Vector3(center.X+.01*frame.AxisX.X,center.Y+.01*frame.AxisX.Y,center.Z+.01*frame.AxisX.Z);
-                if(weld.ModelHiddenOverride!=false&&visibility!=null&&!visibility(center,probe).Any(r=>!r.Item3))continue;
+                if(mode!=ModelWeldVisibility.Visible&&visibility!=null&&!visibility(center,probe).Any(r=>!r.Item3))continue;
                 Point2 InView(Vector3 p)
                 {
                     var v=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);

@@ -42,7 +42,7 @@ namespace KotNode.AutoCAD
                     var mark=Load(doc,tr,out var refs);
                     var pick=doc.Editor.GetPoint("\nУкажите ряд шва на виде или заполненный треугольник на сечении: ");
                     if(pick.Status!=PromptStatus.OK)return;
-                    var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance());
+                    var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance(),true);
                     if(hit==null)throw new InvalidOperationException("Шов не найден. Укажите его графику, при необходимости обновите виды.");
                     var captured=AssemblyViews.Find(doc.Database,tr,mark);captured.RemoveAll(v=>v.Data.Id==hit.Source.Owner.Data.Id);captured.Add(hit.Source.Owner);
                     foreach(var view in captured){ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,view);AssemblyViews.Save(view.Reference,tr,view.Data);}
@@ -99,7 +99,7 @@ namespace KotNode.AutoCAD
                         var sides=new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}};
                         if(model)sides.Add("Auto","По пространственной геометрии");
                         form.Choice("Сторона графики этого изображения","side",sides,model&&weld.ModelAutoSide!=false?"Auto":weld.Side.ToString());
-                        if(model)form.Choice("Видимость этого изображения","modelHidden",new Dictionary<string,string>{{"Auto","По перекрытию деталями"},{"Visible","Видимый"},{"Hidden","Скрыть изображение"}},weld.ModelHiddenOverride.HasValue?(weld.ModelHiddenOverride.Value?"Hidden":"Visible"):weld.IsHidden?"Hidden":"Auto");
+                        if(model)form.Choice("Видимость этого изображения","modelHidden",ModelVisibilityChoices(),ViewWelds.Visibility(weld).ToString());
                         else form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
@@ -122,7 +122,8 @@ namespace KotNode.AutoCAD
                             if(model)
                             {
                                 w.ModelAutoSide=form.Get("side")=="Auto";
-                                w.ModelHiddenOverride=form.Get("modelHidden")=="Auto"?(bool?)null:form.Get("modelHidden")=="Hidden";
+                                w.ModelVisibility=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("modelHidden"));
+                                w.ModelHiddenOverride=null;
                                 w.IsHidden=false;
                             }
                             else w.IsHidden=form.Checked("hidden");

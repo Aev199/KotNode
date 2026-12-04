@@ -92,7 +92,7 @@ namespace KotNode.AutoCAD
             {
                 var frame=AssemblyViews.ResolveFrame(mark,data);
                 var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
-                foreach(var group in local.Where(w=>w.ConnectionRuleId!=Guid.Empty&&w.SourceKey==ModelWelds.Source(w.ConnectionRuleId)&&w.ShowInSections!=false)
+                foreach(var group in local.Where(w=>w.ConnectionRuleId!=Guid.Empty&&w.SourceKey==ModelWelds.Source(w.ConnectionRuleId)&&w.ShowInSections!=false&&ViewWelds.Visibility(w)!=ModelWeldVisibility.Suppressed)
                     .GroupBy(w=>w.ConnectionRuleId))
                 {
                     var rule=mark.WeldConnectionRules.First(r=>r.Id==group.Key);
@@ -110,9 +110,9 @@ namespace KotNode.AutoCAD
             patches.AddRange(WeldSections.BuildLocal(raw,local,out _,mark,omitted));
             return patches;
         }
-        internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)
+        internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance,bool includeHiddenRoots=false)
         {
-            var sources=Sources(db,tr,mark);var all=Effective(mark,sources);Hit best=null;
+            var sources=Sources(db,tr,mark);var all=Effective(mark,sources);Hit best=null,rootBest=null;
             foreach(var view in AssemblyViews.Find(db,tr,mark).Where(v=>v.Data.ParametricPrototype&&!v.Data.ManualSnapshot))
             {
                 var local=world.TransformBy(view.Reference.BlockTransform.Inverse());
@@ -125,9 +125,18 @@ namespace KotNode.AutoCAD
                 foreach(var w in All(mark,view.Data).Select(w=>WeldCatalog.Effective(mark,w)))
                     foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _,mark))
                         consider(w.Id,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=s.X0,Y0=s.Y0,X1=s.X1,Y1=s.Y1},local.X,local.Y,out _,out _,out _));
+                // Only the edit command can pick a suppressed seam via its raw
+                // projected root; ordinary picking/deletion still sees drawn symbols.
+                if(includeHiddenRoots)
+                    foreach(var source in sources.Where(s=>s.Owner.Data.Id==view.Data.Id&&ModelWelds.IsModelSource(s.Weld.SourceKey)))
+                    foreach(var curve in raw.Where(c=>c.InstanceId==source.Weld.InstanceId&&c.SourceKey==source.Weld.SourceKey))
+                    {
+                        double d=ViewLineOverrides.DistanceToCurve(curve,local.X,local.Y,out _,out _,out _);
+                        if(d<=tolerance&&(rootBest==null||d<rootBest.Distance))rootBest=new Hit{Displayed=view,Source=source,Distance=d};
+                    }
                 foreach(var patch in WeldSections.Display(Patches(mark,view.Data,raw,all),all,view.Data.AnnotationScale,mark.WeldSectionMinimumPaperMm??0))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));
             }
-            return best;
+            return best??rootBest;
         }
     }
 }

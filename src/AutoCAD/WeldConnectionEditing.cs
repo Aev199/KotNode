@@ -86,13 +86,56 @@ namespace KotNode.AutoCAD
                 }
             }
         }
+        static Dictionary<string,string> ModelVisibilityChoices()=>new Dictionary<string,string>{
+            {"Auto","Автоматически (видимый / невидимый)"},{"Visible","Видимый"},{"Hidden","Невидимый"},
+            {"Suppressed","Скрыть изображение"},{"VisibleOnly","Только видимые участки"}};
+
+        static bool EditModelVisibilityFragment(Document doc,AssemblyMark mark,WeldContext.Source source)
+        {
+            var weld=source.Weld;
+            var raw=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data)
+                .Where(c=>c.InstanceId==weld.InstanceId&&c.SourceKey==weld.SourceKey).ToList();
+            if(raw.Count==0)throw new InvalidOperationException("На этом виде нет продольной проекции шва.");
+            string action;ModelWeldVisibility mode;
+            using(var form=new Fields("Видимость участка шва"))
+            {
+                form.Height=240;
+                form.Choice("Действие","action",new Dictionary<string,string>{{"fragment","Указать две границы участка"},{"reset","Сбросить все ручные правки участков"}},"fragment");
+                form.Choice("Видимость участка","mode",ModelVisibilityChoices(),"Suppressed");
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
+                action=form.Get("action");mode=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("mode"));
+            }
+            if(action=="reset"){weld.ModelVisibilityFragments=null;return true;}
+            var ed=doc.Editor;var inv=source.Owner.Reference.BlockTransform.Inverse();
+            bool Pick(string prompt,out double parameter)
+            {
+                parameter=0;
+                var point=ed.GetPoint(prompt);if(point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.OK)return false;
+                var p=point.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(inv);
+                double best=double.PositiveInfinity;
+                foreach(var c in raw)
+                {
+                    double distance=ViewLineOverrides.DistanceToCurve(c,p.X,p.Y,out var t,out _,out _);
+                    if(distance>=best)continue;
+                    best=distance;parameter=c.SourceFrom+(c.SourceTo-c.SourceFrom)*t;
+                }
+                if(best>Tolerance())throw new InvalidOperationException("Укажите границу на исходной линии выбранного шва, в том числе скрытой.");
+                return true;
+            }
+            if(!Pick("\nПервая граница участка на линии шва: ",out var a)||!Pick("\nВторая граница участка на линии шва: ",out var b))return false;
+            ViewWelds.SetVisibilityFragment(weld,a,b,mode);ViewWelds.Validate(weld);return true;
+        }
         static ConnectionAction ManageConnection(Document doc,Transaction tr,AssemblyMark mark,WeldContext.Hit hit)
         {
             var source=hit.Source;var weld=source.Weld;
             var options=new Dictionary<string,string>{{"properties","Изменить свойства шва / изображения"}};
             if(weld.ConnectionRuleId==Guid.Empty){options.Add("repeat","Создать правило повторяемого соединения");if((mark.WeldConnectionRules?.Count??0)>0)options.Add("attach","Связать это изображение с существующим соединением");}
             else {options.Add("scope","Изменить область действия соединения");options.Add("reset","Сбросить правки и удаления изображений этого правила");}
-            if(ModelWelds.IsModelSource(weld.SourceKey)&&weld.ConnectionRuleId!=Guid.Empty)options.Add("clearance","Графический отступ от препятствий (всё правило на этом виде)");
+            if(ModelWelds.IsModelSource(weld.SourceKey)&&weld.ConnectionRuleId!=Guid.Empty)
+            {
+                options.Add("clearance","Графический отступ от препятствий (всё правило на этом виде)");
+                options.Add("visibilityFragment","Видимость отдельного участка шва");
+            }
             string action;
             using(var form=new Fields("Сварной шов"))
             {
@@ -100,6 +143,12 @@ namespace KotNode.AutoCAD
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;action=form.Get("action");
             }
             if(action=="properties")return ConnectionAction.Properties;
+            if(action=="visibilityFragment")
+            {
+                if(!EditModelVisibilityFragment(doc,mark,source))return ConnectionAction.Cancelled;
+                WeldContext.Capture(source);AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
+                return ConnectionAction.Completed;
+            }
             if(action=="clearance")
             {
                 var presentations=source.Owner.Data.AnnotationRules.Where(r=>r.ConnectionRuleId==weld.ConnectionRuleId&&ModelWelds.IsModelSource(r.Template?.Weld?.SourceKey)).ToList();

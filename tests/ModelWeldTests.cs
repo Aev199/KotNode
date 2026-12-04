@@ -125,8 +125,9 @@ static class ModelWeldTests
         foreach(var style in new[]{ViewWeldStyle.Factory,ViewWeldStyle.Site})
         {
             var image=new ViewWeldOverlay{InstanceId=plate.Id,SourceKey=ModelWelds.Source(ruleId),Style=style};
-            Check(ViewWelds.Build(hidden,new[]{image},20,out var unmatchedHidden).Count==0&&unmatchedHidden==0,
-                "fully occluded spatial weld has no drawing marks but remains matched");
+            var invisible=ViewWelds.Build(hidden,new[]{image},20,out var unmatchedHidden);
+            Check(invisible.Count>0&&invisible.All(s=>s.Hidden)&&unmatchedHidden==0,
+                "fully occluded spatial weld is drawn as invisible marks");
             Check(ViewWelds.Build(visible,new[]{image},20,out _).Count>0,"visible spatial weld remains drawn");
             image.ModelHiddenOverride=false;
             Check(ViewWelds.Build(hidden,new[]{image},20,out _).Count>0,"manual visible override still displays occluded seam");
@@ -135,13 +136,29 @@ static class ModelWeldTests
             Check(ViewWelds.Build(visible,new[]{image},20,out _,includeHiddenModel:true).Count>0,
                 "hidden seam remains available to a saved leader");
             image.ModelHiddenOverride=null;
+            image.ModelVisibility=ModelWeldVisibility.Hidden;
+            Check(ViewWelds.Build(visible,new[]{image},20,out _).All(s=>s.Hidden)&&ViewWelds.Build(visible,new[]{image},20,out _).Count>0,"forced invisible is different from suppression");
+            image.ModelVisibility=ModelWeldVisibility.Auto;
             var partial=new[]{new ParametricProjection.Curve2{InstanceId=plate.Id,SourceKey=image.SourceKey,
                 X0=0,Y0=0,X1=150,Y1=0,SourceFrom=0,SourceTo=.5,Hidden=true,WeldSideY=1},
                 new ParametricProjection.Curve2{InstanceId=plate.Id,SourceKey=image.SourceKey,
                 X0=150,Y0=0,X1=300,Y1=0,SourceFrom=.5,SourceTo=1,WeldSideY=1}};
-            var remaining=ViewWelds.Build(partial,new[]{image},20,out var missingPartial);
-            Check(missingPartial==0&&remaining.Count>0&&remaining.All(s=>s.X0>=150-1e-7&&s.X1>=150-1e-7),
-                "partial obstruction suppresses only the occluded fragment");
+            var both=ViewWelds.Build(partial,new[]{image},20,out var missingPartial);
+            Check(missingPartial==0&&both.Any(s=>s.Hidden)&&both.Any(s=>!s.Hidden),"automatic visibility draws both types");
+            image.ModelVisibility=ModelWeldVisibility.VisibleOnly;
+            var remaining=ViewWelds.Build(partial,new[]{image},20,out missingPartial);
+            Check(missingPartial==0&&remaining.Count>0&&remaining.All(s=>s.X0>=150-1e-7&&s.X1>=150-1e-7),"visible-only suppresses occluded fragment");
+            image.ModelVisibility=ModelWeldVisibility.Auto;
+            ViewWelds.SetVisibilityFragment(image,0,.5,ModelWeldVisibility.Suppressed);
+            image=Json.Copy(image);
+            remaining=ViewWelds.Build(partial,new[]{image},20,out missingPartial);
+            Check(missingPartial==0&&remaining.Count>0&&remaining.All(s=>s.X0>=150-1e-7&&s.X1>=150-1e-7),"saved fragment override suppresses only selected range");
+            partial[0].X1=200;partial[1].X0=200;partial[1].X1=400;
+            remaining=ViewWelds.Build(partial,new[]{image},20,out _);
+            Check(remaining.Count>0&&remaining.All(s=>s.X0>=200-1e-7&&s.X1>=200-1e-7),"fragment fractions follow changed projected length");
+            ViewWelds.SetVisibilityFragment(image,0,.25,ModelWeldVisibility.Visible);
+            remaining=ViewWelds.Build(partial,new[]{image},20,out _);
+            Check(remaining.Any(s=>s.X0<100)&&remaining.All(s=>!s.Hidden),"overlapping edit restores only selected interval");
         }
         foreach(var axis in new[]{new Vector3(1,0,0),new Vector3(-1,0,0)})
         {
