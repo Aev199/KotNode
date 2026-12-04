@@ -236,7 +236,7 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            var solid=Extrude(ContourRing(p.Contour()),p.Thickness);
+            var solid=Extrude(ContourRing(p.StockContour()),p.Thickness);
             try
             {
                 foreach(var hole in p.Holes)
@@ -245,9 +245,26 @@ namespace KotNode.AutoCAD
                 foreach(var hole in p.RoundHoles)
                     using(var cut=Extrude(new Circle(new Point3d(hole.Center.X,hole.Center.Y,0),Vector3d.ZAxis,hole.Radius),p.Thickness))
                         solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
+                if(p.SideBevel!=null)
+                {
+                    TrimPlateSide(solid,p.Outer[0],p.Outer[3],p.Thickness,p.SideBevel.LeftShift,true);
+                    TrimPlateSide(solid,p.Outer[1],p.Outer[2],p.Thickness,p.SideBevel.RightShift,false);
+                }
                 return solid;
             }
             catch {solid.Dispose();throw;}
+        }
+
+        static void TrimPlateSide(Solid3d solid,KotNode.Core.Point2 bottom,KotNode.Core.Point2 top,
+            double thickness,double shift,bool left)
+        {
+            if(shift==0)return;
+            var along=new Vector3d(top.X-bottom.X,top.Y-bottom.Y,0);
+            var through=new Vector3d(shift,0,thickness);
+            var inward=along.CrossProduct(through);
+            if(!left)inward=-inward;
+            using(var plane=new Plane(new Point3d(bottom.X,bottom.Y,0),inward.GetNormal()))
+                solid.Slice(plane,false);
         }
         static Solid3d Curved(CurvedPlateShape p)
         {

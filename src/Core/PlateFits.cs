@@ -46,18 +46,20 @@ namespace KotNode.Core
             }
         }
 
-        static double Intercept(AssemblyMark mark,PartInstance target,Guid supportId,PlateFace face,double y,double offset)
+        static Func<double,double,double> Intercept(AssemblyMark mark,PartInstance target,Guid supportId,PlateFace face,double offset)
         {
             var support=mark.Instances.Single(i=>i.Id==supportId);
             Guard.Require(ArrayExclusions.IsActive(mark,supportId),"Опора подгонки листа исключена из массива.");
             var plane=EndPlaneLinks.FacePlane(mark.Parts.Single(p=>p.Id==support.PartId),face).InParent(support.Placement);
             var n=plane.AxisX.Cross(plane.AxisY);
             var z=target.Placement.AxisX.Cross(target.Placement.AxisY);
-            Guard.Require(Math.Abs(n.Dot(z))<1e-7,"Опора наклонена поперёк толщины ребра: требуется скос торца листа. Поверните плоскость ребра или задайте другой контур.");
             double nx=n.Dot(target.Placement.AxisX);
             Guard.Require(Math.Abs(nx)>1e-7,"Опора не пересекает направление X листа. Измените ориентацию листа или выбранную грань.");
             var d=new Vector3(plane.Origin.X-target.Placement.Origin.X,plane.Origin.Y-target.Placement.Origin.Y,plane.Origin.Z-target.Placement.Origin.Z);
-            return (n.Dot(d)+offset-n.Dot(target.Placement.AxisY)*y)/nx;
+            double x0=(n.Dot(d)+offset)/nx;
+            double byY=-n.Dot(target.Placement.AxisY)/nx;
+            double byZ=-n.Dot(z)/nx;
+            return (y,depth)=>x0+byY*y+byZ*depth;
         }
 
         internal static int Apply(AssemblyMark mark,IDictionary<string,double> values)
@@ -70,11 +72,20 @@ namespace KotNode.Core
                 double bottom=FormulaEngine.Evaluate(r.Bottom,values),top=FormulaEngine.Evaluate(r.Top,values);
                 Guard.Require(top-bottom>1e-6,"Верхняя граница ребра должна быть выше нижней.");
                 double left=FormulaEngine.Evaluate(r.LeftOffset,values),right=FormulaEngine.Evaluate(r.RightOffset,values);
-                double lb=Intercept(mark,target,r.LeftInstanceId,r.LeftFace,bottom,left),lt=Intercept(mark,target,r.LeftInstanceId,r.LeftFace,top,left);
-                double rb=Intercept(mark,target,r.RightInstanceId,r.RightFace,bottom,right),rt=Intercept(mark,target,r.RightInstanceId,r.RightFace,top,right);
+                var leftX=Intercept(mark,target,r.LeftInstanceId,r.LeftFace,left);
+                var rightX=Intercept(mark,target,r.RightInstanceId,r.RightFace,right);
+                double lb=leftX(bottom,0),lt=leftX(top,0);
+                double rb=rightX(bottom,0),rt=rightX(top,0);
                 Guard.Require(rb-lb>1e-6&&rt-lt>1e-6,"Опоры пересекаются в диапазоне ребра или выбраны в обратном порядке.");
                 var shape=mark.Parts.Single(p=>p.Id==target.PartId).PolygonPlate;
                 shape.Outer=new List<Point2>{new Point2(lb,bottom),new Point2(rb,bottom),new Point2(rt,top),new Point2(lt,top)};
+                double leftShift=leftX(bottom,shape.Thickness)-lb;
+                double rightShift=rightX(bottom,shape.Thickness)-rb;
+                if(Math.Abs(leftShift)<PolygonChecks.Eps)leftShift=0;
+                if(Math.Abs(rightShift)<PolygonChecks.Eps)rightShift=0;
+                shape.SideBevel=leftShift==0&&rightShift==0?null:
+                    new PlateSideBevel{LeftShift=leftShift,RightShift=rightShift};
+                if(shape.SideBevel!=null)mark.Schema=Math.Max(mark.Schema,37);
                 // Existing corner machining and holes keep their semantic identities.
                 shape.Validate();count++;
             }

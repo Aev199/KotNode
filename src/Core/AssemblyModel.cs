@@ -32,7 +32,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -48,6 +48,7 @@ namespace KotNode.Core
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
                 Guard.Require(p.Kind!=PartKind.IBeam||p.IBeam.FlangeSlope==0||Schema>=36,"Наклонные полки требуют модели версии 36.");
+                Guard.Require(Schema>=37||!p.HasPlateSideBevel,"Скос листа требует модели версии 37.");
                 Guard.Require(Schema>=12||!BeamFlangeNotches.HasCuts(p),"Местные вырезы двутавров требуют версии модели 12.");
                 Guard.Require(Schema>=11||!PlateCorners.HasFillets(p),"Скругления листа требуют версии модели 11.");
                 Guard.Require(Schema>=10||!PlateCorners.HasCuts(p),"Обработка углов листа требует версии модели 10.");
@@ -103,6 +104,7 @@ namespace KotNode.Core
             draft.Parts.Add(part);
             draft.Instances.Add(instance);
             if(part.Kind==PartKind.IBeam&&part.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
+            if(part.HasPlateSideBevel)draft.Schema=Math.Max(draft.Schema,37);
             if(part.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(part))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(part))draft.Schema=Math.Max(draft.Schema,11);
@@ -133,6 +135,7 @@ namespace KotNode.Core
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
             if(copy.Kind==PartKind.IBeam&&copy.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
+            if(copy.HasPlateSideBevel)draft.Schema=Math.Max(draft.Schema,37);
             if(copy.UsesPlateBlank)draft.Schema=Math.Max(draft.Schema,6);
             if(PlateCorners.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(copy))draft.Schema=Math.Max(draft.Schema,11);
@@ -278,6 +281,7 @@ namespace KotNode.Core
         public RebarShape Rebar { get; set; }
         public MemberEndTreatment EndCuts { get; set; }
         public List<BeamFlangeNotch> FlangeNotches { get; set; }=new List<BeamFlangeNotch>();
+        public bool HasPlateSideBevel => Kind==PartKind.PolygonPlate&&PolygonPlate?.SideBevel!=null;
         public bool UsesPlateBlank => Kind==PartKind.PolygonPlate && PolygonPlate!=null && PolygonPlate.MassBasis!=PlateMassBasis.NetContour;
 
         public void Validate()
@@ -368,33 +372,51 @@ namespace KotNode.Core
         public List<List<Point2>> Holes { get; set; } = new List<List<Point2>>();
         public List<RoundHole> RoundHoles { get; set; } = new List<RoundHole>();
         public List<PlateCorner> Corners { get; set; } = new List<PlateCorner>();
+        public PlateSideBevel SideBevel { get; set; }
         public PlateContour Contour() => PlateCorners.Build(this);
+        public PlateContour UpperContour() => SideBevel==null?Contour():SideBevel.Upper(this).Contour();
+        public PlateContour StockContour() => SideBevel==null?Contour():SideBevel.Stock(this).Contour();
         // Accounting only: the physical contour and holes are never changed.
         public PlateMassBasis MassBasis { get; set; }
         public double BlankLength { get; set; } // local X, mm
         public double BlankWidth { get; set; } // local Y, mm
 
-        public double StockLengthMm() => MassBasis==PlateMassBasis.ExplicitRectangle?BlankLength:Outer.Max(p=>p.X)-Outer.Min(p=>p.X);
+        public double StockLengthMm() => MassBasis==PlateMassBasis.ExplicitRectangle?BlankLength:StockXSpan();
         public double StockWidthMm() => MassBasis==PlateMassBasis.ExplicitRectangle?BlankWidth:Outer.Max(p=>p.Y)-Outer.Min(p=>p.Y);
+
+        double StockXSpan()
+        {
+            if(SideBevel==null)return Outer.Max(p=>p.X)-Outer.Min(p=>p.X);
+            var stock=SideBevel.Stock(this).Outer;
+            return stock.Max(p=>p.X)-stock.Min(p=>p.X);
+        }
 
         public void Validate()
         {
-            NetAreaMm2();
+            double netArea=NetAreaMm2();
             Guard.Require(Enum.IsDefined(typeof(PlateMassBasis),MassBasis),"Неизвестный способ учёта листа.");
             if(MassBasis==PlateMassBasis.ExplicitRectangle)
             {
                 Guard.Require(Guard.Positive(BlankLength)&&Guard.Positive(BlankWidth),"Размеры заготовки должны быть положительными.");
-                var contour=Contour();
+                var contour=StockContour();
                 Guard.Require(BlankLength>=contour.MaxX-contour.MinX-PolygonChecks.Eps &&
                     BlankWidth>=contour.MaxY-contour.MinY-PolygonChecks.Eps,
                     "Заготовка меньше контура листа по локальным осям X/Y.");
             }
-            Guard.Require(Guard.Positive(AccountingAreaMm2()),"Неверная площадь заготовки.");
+            Guard.Require(Guard.Positive(MassBasis==PlateMassBasis.NetContour?netArea:StockLengthMm()*StockWidthMm()),"Неверная площадь заготовки.");
         }
 
         public double AccountingAreaMm2() => MassBasis==PlateMassBasis.NetContour?NetAreaMm2():StockLengthMm()*StockWidthMm();
 
+        // Section area varies linearly through thickness for planar side bevels.
         public double NetAreaMm2()
+        {
+            SideBevel?.Validate(this);
+            double lower=FaceNetAreaMm2();
+            return SideBevel==null?lower:(lower+SideBevel.Upper(this).FaceNetAreaMm2())/2;
+        }
+
+        double FaceNetAreaMm2()
         {
             Guard.Require(Guard.Positive(Thickness) && Holes != null && RoundHoles != null, "Неверные параметры листа.");
             var contour=Contour();var outer=contour.Points;

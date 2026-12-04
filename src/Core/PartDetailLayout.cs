@@ -35,7 +35,7 @@ namespace KotNode.Core
             {
                 double minX=0,minY=0,maxX,maxY;
                 if(part.Kind==PartKind.RectangularPlate){maxX=part.Plate.Length;maxY=part.Plate.Width;}
-                else{var c=part.PolygonPlate.Contour();minX=c.MinX;minY=c.MinY;maxX=c.MaxX;maxY=c.MaxY;}
+                else{var c=part.PolygonPlate.StockContour();minX=c.MinX;minY=c.MinY;maxX=c.MaxX;maxY=c.MaxY;}
                 double w=maxX-minX+2*gap,h=maxY-minY+3*gap;
                 if(x>0&&x+w>rowWidth){x=0;y-=rowHeight;rowHeight=0;}
                 result.Add(new PartDetailCell{PartId=part.Id,X=x+gap-minX,Y=y-gap-maxY});

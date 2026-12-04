@@ -87,6 +87,7 @@ namespace KotNode.Core
         static string Polygon(PolygonPlateShape plate)
         {
             var contour=plate.Contour();var points=contour.ControlPoints;var candidates=new List<string>();
+            var upper=plate.SideBevel==null?null:plate.UpperContour();
             for(int k=0;k<points.Count*2;k++)
             {
                 var origin=points[k%points.Count];var next=points[(k%points.Count+(k<points.Count?1:points.Count-1))%points.Count];
@@ -102,9 +103,10 @@ namespace KotNode.Core
                     }
                     return Record(edges.OrderBy(e=>e,StringComparer.Ordinal).ToArray());
                 };
-                candidates.Add(Record(loop(points,contour.Bulges),
+                string face=Record(loop(points,contour.Bulges),
                     Record(plate.Holes.Select(h=>loop(h,null)).OrderBy(h=>h,StringComparer.Ordinal).ToArray()),
-                    Record(plate.RoundHoles.Select(h=>Record(at(h.Center),N(h.Radius))).OrderBy(h=>h,StringComparer.Ordinal).ToArray())));
+                    Record(plate.RoundHoles.Select(h=>Record(at(h.Center),N(h.Radius))).OrderBy(h=>h,StringComparer.Ordinal).ToArray()));
+                candidates.Add(upper==null?face:Record(face,loop(upper.ControlPoints,upper.Bulges)));
             }
             return Record(N(plate.Thickness),Canonical(plate.MassBasis),N(plate.MassBasis==PlateMassBasis.ExplicitRectangle?Math.Min(plate.BlankLength,plate.BlankWidth):0),N(plate.MassBasis==PlateMassBasis.ExplicitRectangle?Math.Max(plate.BlankLength,plate.BlankWidth):0),candidates.OrderBy(c=>c,StringComparer.Ordinal).First());
         }

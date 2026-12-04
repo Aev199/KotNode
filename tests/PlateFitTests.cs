@@ -39,8 +39,44 @@ static class PlateFitTests
         Check(Json.Write(saved)==Json.Write(m),"serialized fit solves without drift");
         m.Instances[2].Placement.Origin.X=5;var snapshot=Json.Write(m);
         Reject(()=>ParametricEngine.Solve(m),"crossed support planes rejected");Check(snapshot==Json.Write(m),"invalid angle leaves previous geometry and metadata intact");
-        m=Example();m.Instances[2].Placement.AxisY=new Vector3(.1,0,Math.Sqrt(.99));snapshot=Json.Write(m);
-        Reject(()=>ParametricEngine.Solve(m),"unsupported through-thickness bevel is reported explicitly");Check(snapshot==Json.Write(m),"bevel failure is atomic");
+        m=Example();
+        var straightKey=PartIdentity.Key(m.Parts[0]);
+        m.Instances[2].Placement.AxisY=new Vector3(.1,0,Math.Sqrt(.99));
+        ParametricEngine.Solve(m);
+        shape=m.Parts[0].PolygonPlate;
+        double shift=8*.1/Math.Sqrt(.99);
+        Check(m.Schema==37&&Near(shape.SideBevel.RightShift,shift)&&
+            Near(shape.UpperContour().MaxX,500+shift),"skew support fits the full thickness");
+        Check(Near(shape.StockLengthMm(),490+shift)&&Near(shape.NetAreaMm2(),300*(490+shift/2)),
+            "bevel accounts for the envelope of stock and the mean area of the two faces");
+        Check(straightKey!=PartIdentity.Key(m.Parts[0]),"bevel changes fabrication identity");
+        var scene=ViewComposition.Scene(m,new[]{m.Parts[0].Id});
+        var cut=ParametricProjection.BuildStable(scene,new RigidPlacement{
+            Origin=new Vector3(0,150,0),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)},true,true);
+        Check(cut.Sections.Any()&&cut.Curves.Where(c=>c.Cut).Any(c=>
+            Near(Math.Max(c.X0,c.X1),500+shift)&&Near(Math.Min(c.X0,c.X1),500)),
+            "cross section displays the inclined face");
+        var restored=Json.Read<AssemblyMark>(Json.Write(m));
+        ParametricEngine.Solve(restored);
+        Check(Json.Write(restored)==Json.Write(m),"bevel roundtrips and recalculates without drift");
+        m.Parts[0].PolygonPlate.RoundHoles.Add(new RoundHole{Center=new Point2(200,40),Radius=10});
+        m.Parts[0].PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=0,Kind=PlateCornerKind.Chamfer,Size=10});
+        ParametricEngine.Solve(m);
+        Check(Near(m.Parts[0].PolygonPlate.NetAreaMm2(),300*(490+shift/2)-50-100*Math.PI),
+            "hole and treatment on the straight edge coexist with bevel");
+        m.Parts[0].PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=1,Kind=PlateCornerKind.Chamfer,Size=10});
+        snapshot=Json.Write(m);
+        Reject(()=>ParametricEngine.Solve(m),"treatment on bevelled side rejected");
+        Check(snapshot==Json.Write(m),"unsupported treatment leaves the model unchanged");
+        m=Example();
+        m.Instances[2].Placement.Origin.X=10.1;
+        m.Instances[2].Placement.AxisY=new Vector3(-.1,0,Math.Sqrt(.99));
+        Reject(()=>ParametricEngine.Solve(m),"supports crossing at the upper face are rejected");
+        m=restored;
+        m.Instances[2].Placement.AxisY=new Vector3(0,0,1);
+        ParametricEngine.Solve(m);
+        Check(m.Parts[0].PolygonPlate.SideBevel==null&&PartIdentity.Key(m.Parts[0])==straightKey,
+            "straightening the support removes the derived bevel");
         m=Example();m.PolygonBindings.Add(new PolygonBinding{PartId=m.Parts[0].Id,Outer=new List<VertexExpr>{new VertexExpr(),new VertexExpr(),new VertexExpr()}});
         Reject(()=>ParametricEngine.Solve(m),"two owners cannot control one contour");
         m=Example();m.PlateFits.Add(Json.Copy(m.PlateFits[0]));Reject(()=>ParametricEngine.Solve(m),"duplicate fit rejected");

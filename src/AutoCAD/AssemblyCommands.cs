@@ -121,7 +121,7 @@ namespace KotNode.AutoCAD
                     var plate=part.PolygonPlate;
                     f.Choice("Масса листа","massBasis",new Dictionary<string,string>{
                         {"0","По готовому контуру"},{"1","По габариту контура (заготовка)"},{"2","По заданной заготовке"}},((int)plate.MassBasis).ToString());
-                    f.Number("Заготовка вдоль X, мм","blankL",plate.BlankLength>0?plate.BlankLength:plate.Outer.Max(p=>p.X)-plate.Outer.Min(p=>p.X));
+                    f.Number("Заготовка вдоль X, мм","blankL",plate.BlankLength>0?plate.BlankLength:plate.StockLengthMm());
                     f.Number("Заготовка вдоль Y, мм","blankW",plate.BlankWidth>0?plate.BlankWidth:plate.Outer.Max(p=>p.Y)-plate.Outer.Min(p=>p.Y));
                     Action updateBlank=()=>{bool enabled=f.Get("massBasis")=="2";f.EnabledField("blankL",enabled);f.EnabledField("blankW",enabled);};
                     f.Changed("massBasis",updateBlank);updateBlank();

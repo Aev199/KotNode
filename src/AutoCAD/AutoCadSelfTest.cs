@@ -781,6 +781,16 @@ namespace KotNode.AutoCAD
                             Assert(part.UnitMassKg()==mass,part.Kind+" takeoff retains original stock mass after ACIS slicing",log);
                             mark.AddPart(part,new RigidPlacement());
                         }
+                        var rib=new PartDefinition{Name="Ребро со скосами",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,
+                                Outer=new List<KotNode.Core.Point2>{new KotNode.Core.Point2(0,0),new KotNode.Core.Point2(200,0),
+                                    new KotNode.Core.Point2(180,100),new KotNode.Core.Point2(0,100)},
+                                SideBevel=new PlateSideBevel{LeftShift=5,RightShift=9}}};
+                        var ribBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,rib),OpenMode.ForRead);
+                        var ribSolid=ribBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        Assert(Math.Abs(ribSolid.MassProperties.Volume-230400)<.03,
+                            "Native ACIS slices produce the expected volume for both skewed sides",log);
+                        mark.AddPart(rib,new RigidPlacement());
                         AssemblyDrawing.Save(cutDb,tr,mark);
                         var restored=AssemblyDrawing.Load(cutDb,tr);
                         Assert(restored.Schema==3&&restored.Parts.All(p=>p.EndCuts.Start!=null&&p.EndCuts.End!=null),

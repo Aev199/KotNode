@@ -656,7 +656,13 @@ namespace KotNode.Core
             var profile=Shape(p);
             Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
             var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
-            var top=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
+            var upperRings=profile.Rings;
+            if(p.HasPlateSideBevel)
+            {
+                upperRings=new List<List<Vector3>>(profile.Rings);
+                upperRings[0]=p.PolygonPlate.UpperContour().Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+            }
+            var top=upperRings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
             var own=new List<Face>{
                 new Face(bottom){CutKey=Source(p,"cut:bottom")},
                 new Face(top){CutKey=Source(p,"cut:top")}};
