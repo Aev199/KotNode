@@ -41,6 +41,27 @@ static class WeldConnectionRuleTests
         Check(ViewAnnotations.ResolveAnchor(point,raw,one.Welds,20,out _,null,mark)!=null,"connection leader can retain a chosen semantic edge point");
         first.Members["9:9"].Content.Weld.OffsetMm=3;first.Members["9:9"].Content.Weld.IsHidden=true;AnnotationRules.CaptureEdits(new[]{first});
         first.Members["1:1"].Suppressed=true;
+        // A disabled view owns the same saved members. The physical connection
+        // and independent presentation in another view must stay untouched.
+        var toggle=Json.Copy(first);toggle.Template.Weld.SourceKey=ModelWelds.Source(rule.Id);
+        toggle.Members["9:9"].Content.Weld.ObstacleClearanceMm=30;AnnotationRules.CaptureEdits(new[]{toggle});
+        toggle.ModelPresentationDisabled=true;toggle=Json.Copy(toggle);
+        var disabled=AnnotationRules.DisabledModelConnections(new[]{toggle});
+        Check(disabled.SetEquals(new[]{rule.Id})&&AnnotationRules.Expand(mark,view1,new[]{toggle}).Welds.Count==0&&toggle.Members.Count==100,
+            "disabled model presentation keeps saved members without expanding graphics");
+        Check(ViewAnnotations.ResolveLeaders(new[]{label,automatic},mark,raw,two.Welds,20,out lost,disabledModelConnections:disabled).Count==0&&lost==0,
+            "disabled view sleeps both individual and automatic weld leaders without diagnostics");
+        var smaller=Json.Copy(mark);Size(smaller,2,3);
+        Check(AnnotationRules.Expand(smaller,view1,new[]{toggle}).Welds.Count==0&&toggle.Members.Count==100,
+            "resizing while hidden preserves dormant graphic edits");
+        toggle.ModelPresentationDisabled=null;toggle=Json.Copy(toggle);
+        var restored=AnnotationRules.Expand(mark,view1,new[]{toggle});
+        Check(restored.Welds.Count==99&&restored.Welds.Single(w=>w.ConnectionSlotKey=="9:9").Id==image&&
+            restored.Welds.Single(w=>w.ConnectionSlotKey=="9:9").ObstacleClearanceMm==30&&
+            restored.Welds.Single(w=>w.ConnectionSlotKey=="9:9").OffsetMm==3,
+            "reenabling restores identity, clearance, offset and cell deletion exceptions");
+        Check(AnnotationRules.DisabledModelConnections(new[]{toggle}).Count==0&&AnnotationRules.Expand(mark,view2,new[]{second}).Welds.Count==100,
+            "other view and physical rule remain independent of toggle");
         var labels=new List<ViewLeader>{label};labels.Clear();
         Check(WeldConnections.Resolve(mark,rule).Count(c=>c.State==AnnotationReferenceState.Active)==100,"deleting a leader does not delete its connection or weld");
         foreach(var size in new[]{new[]{2,3},new[]{1,1},new[]{12,4},new[]{10,10}})

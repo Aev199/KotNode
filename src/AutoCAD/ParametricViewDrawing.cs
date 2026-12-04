@@ -75,7 +75,7 @@ namespace KotNode.AutoCAD
         static IEnumerable<ParametricProjection.Curve2> ModelCurves(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var presentations=new HashSet<Guid>((data.AnnotationRules??new List<AnnotationRule>())
-                .Where(r=>r.Template?.Weld?.SourceKey==ModelWelds.Source(r.ConnectionRuleId)).Select(r=>r.ConnectionRuleId));
+                .Where(r=>AnnotationRules.IsModelPresentation(r)&&r.ModelPresentationDisabled!=true).Select(r=>r.ConnectionRuleId));
             if(presentations.Count==0)yield break;
             var frame=AssemblyViews.ResolveFrame(mark,data);
             var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);

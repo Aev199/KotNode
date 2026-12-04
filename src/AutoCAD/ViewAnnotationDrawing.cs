@@ -418,7 +418,7 @@ namespace KotNode.AutoCAD
             var ruleAnnotations=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules);
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark,omitted);
-            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted);
+            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted,AnnotationRules.DisabledModelConnections(data.AnnotationRules));
             var allViews=AssemblyViews.Find(db,tr,mark).ToDictionary(e=>e.Data.Id,e=>e.Data.Name);
             Func<Guid,string> viewLookup=id=>allViews.TryGetValue(id,out var n)?n:null;
             var resolvedCallouts=ViewAnnotations.ResolveSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(ruleAnnotations.Callouts),rawCurves,viewLookup,scale,out var unmatchedCallouts,mark,omitted);

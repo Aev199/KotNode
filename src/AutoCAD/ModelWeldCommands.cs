@@ -97,11 +97,15 @@ namespace KotNode.AutoCAD
                         .SelectMany(r=>WeldConnections.Resolve(mark,r)).FirstOrDefault(c=>ModelWeldDrawing.Contains(doc.Database,tr,c,pick.ObjectId));
                     if(pair==null)throw new InvalidOperationException("Выберите деталь или линию шва активного узла.");
                     var root=mark.WeldConnectionRules.Single(r=>r.Id==pair.RuleId);
-                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude/Trim/Delete]: ");
-                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");edit.Keywords.Add("Trim");edit.Keywords.Add("Delete");
+                    var edit=new PromptKeywordOptions("\nИзменить область или исключить этот шов во всём узле [Scope/Exclude/Trim/Views/Delete]: ");
+                    edit.Keywords.Add("Scope");edit.Keywords.Add("Exclude");edit.Keywords.Add("Trim");edit.Keywords.Add("Views");edit.Keywords.Add("Delete");
                     var action=ed.GetKeywords(edit);
                     if(action.Status!=PromptStatus.OK)return;
                     if(action.StringResult=="Exclude"){if(root.SuppressedSlots==null)root.SuppressedSlots=new List<string>();root.SuppressedSlots.Add(root.PrimaryScope.Kind==AnnotationScopeKind.Role?"instance:"+pair.PrimaryId.ToString("N"):pair.SlotKey);}
+                    else if(action.StringResult=="Views")
+                    {
+                        if(!ConfigureModelWeldViews(mark,root,views))return;
+                    }
                     else if(action.StringResult=="Delete")
                     {
                         if(!RemoveModelWeld(ed,mark,views,pair,true))return;
@@ -181,6 +185,37 @@ namespace KotNode.AutoCAD
                 tr.Commit();
             }
             Finish(doc);
+        }
+
+        static bool ConfigureModelWeldViews(AssemblyMark mark,WeldConnectionRule root,List<AssemblyViews.Entry> views)
+        {
+            if(views.Count==0)throw new InvalidOperationException("Нет параметрических видов. Сначала создайте NAVIEW или NASECTION.");
+            Func<AssemblyViews.Entry,List<AnnotationRule>> presentations=v=>(v.Data.AnnotationRules??new List<AnnotationRule>())
+                .Where(r=>r.ConnectionRuleId==root.Id&&AnnotationRules.IsModelPresentation(r)).ToList();
+            var definition=mark.WeldDefinitions.Single(d=>d.Id==root.DefinitionId);
+            using(var form=new Fields("Отображение сварного соединения"))
+            {
+                form.ReadOnlyText("Область","info","Всё правило сварки, включая массив. Скрытые настройки и выноски сохраняются.");
+                foreach(var v in views)
+                    form.Check(v.Data.Name,v.Data.Id.ToString(),presentations(v).Any(r=>r.ModelPresentationDisabled!=true));
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
+                foreach(var v in views)
+                {
+                    bool enabled=form.Checked(v.Data.Id.ToString());
+                    var existing=presentations(v);
+                    if(existing.Count==0)
+                    {
+                        if(!enabled)continue;
+                        var image=Presentation(v,root,new ViewWeldOverlay{InstanceId=root.SourcePrimaryId,DefinitionId=root.DefinitionId,
+                            SourceKey=ModelWelds.Source(root.Id),Style=definition.Style,LegMm=definition.LegMm});
+                        image.Scope.SliceKind=ArraySliceKind.All;
+                        if(v.Data.AnnotationRules==null)v.Data.AnnotationRules=new List<AnnotationRule>();
+                        v.Data.AnnotationRules.Add(image);
+                    }
+                    else foreach(var image in existing)image.ModelPresentationDisabled=enabled?(bool?)null:true;
+                }
+            }
+            return true;
         }
 
         // Remove a physical connection, not just its drawing presentation.

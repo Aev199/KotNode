@@ -500,16 +500,18 @@ namespace KotNode.Core
                 return definition.Name+" из трубы Ø"+definition.Pipe.OuterDiameter.ToString("0.###",CultureInfo.InvariantCulture)+"×"+definition.Pipe.Thickness.ToString("0.###",CultureInfo.InvariantCulture);
             return definition.Name;
         }
-        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,IEnumerable<Guid> omittedInstances=null)
+        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,IEnumerable<Guid> omittedInstances=null,IEnumerable<Guid> disabledModelConnections=null)
         {
             var result=new List<ResolvedLeader>();unmatched=0;
             if(leaders==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             var lifecycle=new AnnotationLifecycle(mark,weldList,omittedInstances);
+            var disabled=new HashSet<Guid>(disabledModelConnections??Enumerable.Empty<Guid>());
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
+                if(l.TargetConnectionRuleId!=Guid.Empty&&disabled.Contains(l.TargetConnectionRuleId))continue;
                 if(l.TargetArrayId!=Guid.Empty)
                 {
                     var arrayState=lifecycle.Array(l.TargetArrayId);
@@ -520,6 +522,8 @@ namespace KotNode.Core
                 var tips=new List<Point2>();ViewAnchor first=null;int unresolvedActive=0;
                 foreach(var target in targets)
                 {
+                    if(target.WeldConnectionRuleId!=Guid.Empty&&disabled.Contains(target.WeldConnectionRuleId))continue;
+                    if(target.WeldId!=Guid.Empty&&weldList.Any(w=>disabled.Contains(w.ConnectionRuleId)&&(w.Id==target.WeldId||w.ConnectionId==target.WeldId)))continue;
                     var state=lifecycle.Anchor(target);
                     if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                     var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);

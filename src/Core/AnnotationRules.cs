@@ -81,6 +81,8 @@ namespace KotNode.Core
         public Guid OwnerViewId { get; set; }
         public Guid SourceInstanceId { get; set; }
         public Guid ConnectionRuleId { get; set; }
+        // View-level switch, independent of per-cell overrides and the physical rule.
+        public bool? ModelPresentationDisabled { get; set; }
         public AnnotationScope Scope { get; set; }=new AnnotationScope();
         public AnnotationTemplate Template { get; set; }
         public Dictionary<string,AnnotationRuleMember> Members { get; set; }=new Dictionary<string,AnnotationRuleMember>();
@@ -205,6 +207,13 @@ namespace KotNode.Core
                 yield return new KeyValuePair<string,Guid>(x+":"+y,cells[i]);
             }
         }
+        public static bool IsModelPresentation(AnnotationRule rule)
+            =>rule?.Template?.Weld!=null&&rule.ConnectionRuleId!=Guid.Empty&&rule.Template.Weld.SourceKey==ModelWelds.Source(rule.ConnectionRuleId);
+
+        public static HashSet<Guid> DisabledModelConnections(IEnumerable<AnnotationRule> source)
+            =>new HashSet<Guid>((source??Enumerable.Empty<AnnotationRule>()).Where(IsModelPresentation)
+                .GroupBy(r=>r.ConnectionRuleId).Where(g=>g.All(r=>r.ModelPresentationDisabled==true)).Select(g=>g.Key));
+
         // Preview never overwrites the last rendered state needed for native grip capture.
         public static AnnotationRuleExpansion Expand(AssemblyMark mark,Guid viewId,IEnumerable<AnnotationRule> source,bool remember=true)
         {
@@ -215,6 +224,7 @@ namespace KotNode.Core
             Guard.Require(rules.Sum(r=>Targets(mark,r).Count(t=>r.Members==null||!r.Members.ContainsKey(t.Key)))+rules.Sum(r=>r.Members?.Count??0)<=40000,"Превышено количество сохранённых мест оформления.");
             foreach(var rule in rules)
             {
+                if(IsModelPresentation(rule)&&rule.ModelPresentationDisabled==true)continue;
                 if(rule.Template.Weld!=null)
                 {
                     var connectionRule=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==rule.ConnectionRuleId);
