@@ -299,7 +299,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,bool includeHiddenModel=false)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,bool includeHiddenModel=false,Action<ViewWeldOverlay,string> reportFailure=null,Action<ViewWeldOverlay> reportNoProjection=null)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -312,8 +312,13 @@ namespace KotNode.Core
             {
                 if(stored.SectionOnly)continue;
                 var state=lifecycle.Weld(stored);
-                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
-                if(!WeldBounds.TryResolve(stored,curves,mark,out var w)){unmatched++;continue;}
+                if(state!=AnnotationReferenceState.Active)
+                {
+                    if(state==AnnotationReferenceState.Lost){unmatched++;reportFailure?.Invoke(stored,"Утрачена ссылка на деталь или соединение.");}
+                    continue;
+                }
+                if(!WeldBounds.TryResolve(stored,curves,mark,out var w,out var reason))
+                {unmatched++;reportFailure?.Invoke(stored,reason);continue;}
                 var matched=new List<ParametricProjection.Curve2>();
                 foreach(var c in curves)
                 {
@@ -331,7 +336,15 @@ namespace KotNode.Core
                     piece.Cut=false;
                     matched.Add(piece);
                 }
-                if(matched.Count==0){unmatched++;continue;}
+                if(matched.Count==0)
+                {
+                    // A valid, resolved physical seam may be parallel to the
+                    // viewing direction, clipped by the section plane or have
+                    // no longitudinal image. This is not a broken edge binding.
+                    if(ModelWelds.IsModelSource(w.SourceKey)&&w.ConnectionRuleId!=Guid.Empty&&mark!=null&&stored.StartBoundary==null&&stored.EndBoundary==null)
+                    {reportNoProjection?.Invoke(stored);continue;}
+                    unmatched++;reportFailure?.Invoke(stored,"Не найдена исходная кромка или диапазон шва на виде.");continue;
+                }
                 // Coincident forward/back projections of the same physical seam are drawn once.
                 if(ModelWelds.IsModelSource(w.SourceKey))matched=matched.GroupBy(c=>{
                     var a=Tuple.Create(Math.Round(c.X0,5),Math.Round(c.Y0,5));var b=Tuple.Create(Math.Round(c.X1,5),Math.Round(c.Y1,5));

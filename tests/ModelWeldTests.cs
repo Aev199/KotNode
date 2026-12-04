@@ -95,6 +95,13 @@ static class ModelWeldTests
         mark.WeldConnectionRules.Add(rule);
         var pair=WeldConnections.Resolve(mark,rule).Single();
         Check(pair.State==AnnotationReferenceState.Active&&pair.Path.Count==2,"one connection owns both trimmed fragments");
+        var noProjection=new ViewWeldOverlay{InstanceId=rib.Id,SourceKey=ModelWelds.Source(rule.Id),ConnectionRuleId=rule.Id,ConnectionSlotKey=pair.SlotKey,ConnectionId=pair.Id};
+        int absent=0,failures=0;
+        Check(ViewWelds.Build(new ParametricProjection.Curve2[0],new[]{noProjection},20,out var absentErrors,mark,reportFailure:(w,why)=>failures++,reportNoProjection:w=>absent++).Count==0&&absentErrors==0&&absent==1&&failures==0,
+            "active physical seam without a longitudinal projection is not an error");
+        var missingEdge=new ViewWeldOverlay{InstanceId=rib.Id,SourceKey="missing-edge"};
+        Check(ViewWelds.Build(new ParametricProjection.Curve2[0],new[]{missingEdge},20,out absentErrors,mark,reportFailure:(w,why)=>failures++).Count==0&&absentErrors==1&&failures==1,
+            "missing manually referenced 2D edge remains a reported failure");
         using(var batch=WeldConnections.BeginReadBatch(mark))
         {
             for(int i=0;i<20;i++)

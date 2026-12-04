@@ -390,6 +390,20 @@ namespace KotNode.AutoCAD
                             var node=branch.Nodes.Add(label);
                             node.Tag=new NodeTag{Kind=view.Data.ManualSnapshot?NodeKind.ManualView:legacy?NodeKind.LegacyView:NodeKind.View,Key=key};
                             node.ToolTipText=(stale?"Требуется перестроение. ":"Актуально. ")+"Масштаб 1:"+(view.Data.AnnotationScale>0?view.Data.AnnotationScale:20);
+                            int errors=view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations;
+                            if(errors>0||view.Data.WeldsWithoutProjection>0)
+                            {
+                                var diagnostic=node.Nodes.Add("Диагностика");
+                                diagnostic.Tag=new NodeTag{Kind=NodeKind.None};
+                                Action<string> detail=message=>{
+                                    var item=diagnostic.Nodes.Add(message);item.ToolTipText=message;item.Tag=new NodeTag{Kind=NodeKind.None};
+                                };
+                                detail("Правки линий: "+view.Data.UnmatchedLineOverrides);
+                                detail("Изображения швов: "+view.Data.UnmatchedWelds);
+                                detail("Привязки и правила оформления: "+view.Data.UnmatchedAnnotations);
+                                if(view.Data.WeldsWithoutProjection>0)detail("Швы без продольной проекции (не ошибка): "+view.Data.WeldsWithoutProjection);
+                                foreach(var message in view.Data.RebuildIssues??new List<string>())detail(message);
+                            }
                             if(stale||view.Data.UnmatchedLineOverrides>0||view.Data.UnmatchedWelds>0||view.Data.UnmatchedAnnotations>0)node.ForeColor=Color.DarkRed;
                             if(key==previous)selected=node;
                         }

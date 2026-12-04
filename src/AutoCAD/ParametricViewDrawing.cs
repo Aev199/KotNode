@@ -195,10 +195,20 @@ namespace KotNode.AutoCAD
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
             var cutIds=new HashSet<Guid>(sectionWelds.Select(p=>p.WeldId));
             var longitudinal=localWelds.Where(w=>!cutIds.Contains(w.Id)||w.SourceKey!=ModelWelds.Source(w.ConnectionRuleId));
-            var weldStrokes=ViewWelds.Build(rawCurves,longitudinal,scale,out var unmatchedWelds,mark,omitted);
+            data.RebuildIssues=new List<string>(rules.LostDetails);
+            data.WeldsWithoutProjection=0;
+            Action<ViewWeldOverlay,string> report=(w,reason)=>{
+                if(data.RebuildIssues.Count>=200)return;
+                var part=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId);
+                var name=part==null?"Деталь":mark.Parts.FirstOrDefault(p=>p.Id==part.PartId)?.Name??"Деталь";
+                data.RebuildIssues.Add("Шов "+name+"; "+(w.ConnectionSlotKey??"2D")+"; "+w.Id.ToString("N").Substring(0,8)+": "+reason);
+            };
+            var weldStrokes=ViewWelds.Build(rawCurves,longitudinal,scale,out var unmatchedWelds,mark,omitted,reportFailure:report,
+                reportNoProjection:w=>data.WeldsWithoutProjection++);
             data.UnmatchedWelds=unmatchedWelds;
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
+            if(unmatchedLocalWelds>0&&data.RebuildIssues.Count<200)data.RebuildIssues.Add("Не разрешены привязки локальных швов сечения: "+unmatchedLocalWelds);
             var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
             data.UnmatchedAnnotations=unmatchedAxes+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);

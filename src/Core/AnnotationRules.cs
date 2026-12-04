@@ -98,6 +98,9 @@ namespace KotNode.Core
         public List<ViewSectionCallout> Callouts { get; }=new List<ViewSectionCallout>();
         public List<ViewLineOverride> Lines { get; }=new List<ViewLineOverride>();
         public int LostRules { get; internal set; }
+        public List<string> LostDetails { get; }=new List<string>();
+        internal void Lost(AnnotationRule rule,string reason)
+        {LostRules++;if(LostDetails.Count<200)LostDetails.Add("Правило "+rule.Id.ToString("N").Substring(0,8)+": "+reason);}
         internal void Add(AnnotationTemplate t)
         {
             Contents.Add(t);if(t.Weld!=null)Welds.Add(t.Weld);
@@ -274,7 +277,7 @@ namespace KotNode.Core
                 if(rule.Template.Weld!=null)
                 {
                     var connectionRule=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==rule.ConnectionRuleId);
-                    if(connectionRule==null){result.LostRules++;continue;}
+                    if(connectionRule==null){result.Lost(rule,"Не найдено правило сварного соединения.");continue;}
                     Guard.Require(rule.SourceInstanceId==connectionRule.SourcePrimaryId,"Исходная деталь изображения не совпадает с соединением.");
                     Guard.Require(new[]{rule.Template.Weld.InstanceId}.Concat(rule.Template.Anchors().SelectMany(ReferenceInstances)).All(id=>id==connectionRule.SourcePrimaryId||id==connectionRule.SourceSecondaryId),"Кромки изображения должны принадлежать двум участникам соединения.");
                     var sliceArray=rule.Scope.Kind==AnnotationScopeKind.Array&&rule.Scope.SliceKind!=ArraySliceKind.All
@@ -286,7 +289,7 @@ namespace KotNode.Core
                             var xy=(connection.SlotKey??"").Split(':');
                             if(xy.Length!=2||!int.TryParse(xy[0],out var sx)||!int.TryParse(xy[1],out var sy)||!MatchesSlice(rule.Scope,sliceArray,sx,sy))continue;
                         }
-                        if(connection.State!=AnnotationReferenceState.Active){if(connection.State==AnnotationReferenceState.Lost)result.LostRules++;continue;}
+                        if(connection.State!=AnnotationReferenceState.Active){if(connection.State==AnnotationReferenceState.Lost)result.Lost(rule,"Шов, ячейка "+connection.SlotKey+": отсутствует участник или линия контакта ("+(connectionRule.ModelPath?.FaceKey??"2D")+").");continue;}
                         var member=rule.Members!=null&&rule.Members.TryGetValue(connection.SlotKey,out var existing)?existing:null;
                         if(member?.Suppressed==true)continue;
                         var content=Json.Copy(rule.Template);content.SetId(MemberId(viewId,rule.Id,connection.SlotKey));
@@ -299,11 +302,11 @@ namespace KotNode.Core
                     continue;
                 }
                 if(rule.Scope.Kind!=AnnotationScopeKind.Instance&&!mark.PlacementRules.Any(r=>r.Id==rule.Scope.ArrayRuleId&&PlacementArrays.IsArray(r.Kind)))
-                {result.LostRules++;continue;}
+                {result.Lost(rule,"Не найден исходный массив.");continue;}
                 foreach(var target in Targets(mark,rule))
                 {
                     var state=lifecycle.Instance(target.Value);
-                    if(state==AnnotationReferenceState.Lost){result.LostRules++;continue;}
+                    if(state==AnnotationReferenceState.Lost){result.Lost(rule,"Ячейка "+target.Key+": отсутствует исходная деталь.");continue;}
                     // Excluded cells keep saved edits but do not instantiate new graphics.
                     if(state==AnnotationReferenceState.Dormant)continue;
                     var member=rule.Members!=null&&rule.Members.TryGetValue(target.Key,out var found)?found:null;
