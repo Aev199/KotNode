@@ -657,7 +657,8 @@ namespace KotNode.AutoCAD
             public Guid Id;
             public string Name;
             public bool ModelStale;
-            public AssemblyMark Mark;
+            public readonly AssemblyMark Mark;
+            public EditableViewCache(AssemblyMark mark){Mark=mark??throw new ArgumentNullException(nameof(mark));}
             public string Signature;
             public double AnnotationScale;
             public Matrix3d ToWorld;
@@ -786,9 +787,9 @@ namespace KotNode.AutoCAD
                         }
                         var world=entry.Reference.BlockTransform;
                         var chains=modelStale?new List<CurveChain>():ParametricViewDrawing.ComputeChains(m,entry.Data);
-                        cache.Add(new EditableViewCache
+                        cache.Add(new EditableViewCache(m)
                         {
-                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,Mark=m,Signature=signature,
+                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,Signature=signature,
                             ToWorld=world,ToLocal=world.Inverse(),Chains=chains
                         });
                     }
@@ -1078,7 +1079,7 @@ namespace KotNode.AutoCAD
                         var world=entry.Reference.BlockTransform;
                         var raw=modelStale?new List<ParametricProjection.Curve2>():ParametricViewDrawing.ComputeRawCurves(m,entry.Data);
                         var chains=modelStale?new List<CurveChain>():ParametricViewDrawing.ComputeChains(m,entry.Data);
-                        cache.Add(new EditableViewCache
+                        cache.Add(new EditableViewCache(m)
                         {
                             Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,
                             AnnotationScale=entry.Data.AnnotationScale>0?entry.Data.AnnotationScale:20,
