@@ -25,7 +25,7 @@ namespace KotNode.AutoCAD
         {
             // Unbound items retain selection before the modal form creates its BindingContext.
             // DataSource/SelectedValue set before parenting can reset to the first item on show.
-            var c=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Value",ValueMember="Key",AutoCompleteMode=AutoCompleteMode.SuggestAppend,AutoCompleteSource=AutoCompleteSource.ListItems};
+            var c=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,DisplayMember="Value",ValueMember="Key"};
             c.Items.AddRange(options.Select(pair=>(object)pair).ToArray());
             c.DropDownWidth=Math.Min(1000,Math.Max(220,options.Values.Select(v=>TextRenderer.MeasureText(v,c.Font).Width+30).DefaultIfEmpty(220).Max()));
             var keys=options.Keys.ToList();
