@@ -32,6 +32,11 @@ namespace KotNode.AutoCAD
             Diagnostics.Begin("NAWELDEDIT");
             try
             {
+                var mode=new PromptKeywordOptions("\nГде редактировать шов [View/Model] <View>: "){AllowNone=true};
+                mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
+                var modeAnswer=doc.Editor.GetKeywords(mode);
+                if(modeAnswer.Status!=PromptStatus.OK&&modeAnswer.Status!=PromptStatus.None)return;
+                if(modeAnswer.StringResult=="Model"){EditExistingModelWeld(doc);return;}
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=Load(doc,tr,out var refs);

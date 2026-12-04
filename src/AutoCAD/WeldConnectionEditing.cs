@@ -68,6 +68,24 @@ namespace KotNode.AutoCAD
                 AssemblyViews.Save(view.Reference,tr,view.Data);
             }
         }
+        static void ValidateGraphicClearance(double value)
+        {
+            if(double.IsNaN(value)||double.IsInfinity(value)||value<0||value>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");
+        }
+        static void SetPresentationClearance(AssemblyViews.Entry owner,Guid ruleId,double gap)
+        {
+            ValidateGraphicClearance(gap);
+            foreach(var presentation in owner.Data.AnnotationRules.Where(r=>r.ConnectionRuleId==ruleId&&AnnotationRules.IsModelPresentation(r)))
+            {
+                presentation.Template.Weld.ObstacleClearanceMm=gap;
+                foreach(var member in AnnotationRules.Members(new[]{presentation}))
+                {
+                    member.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ObstacleClearanceMm));
+                    if(member.Content?.Weld!=null)member.Content.Weld.ObstacleClearanceMm=gap;
+                    if(member.Baseline?.Weld!=null)member.Baseline.Weld.ObstacleClearanceMm=gap;
+                }
+            }
+        }
         static ConnectionAction ManageConnection(Document doc,Transaction tr,AssemblyMark mark,WeldContext.Hit hit)
         {
             var source=hit.Source;var weld=source.Weld;
@@ -94,16 +112,7 @@ namespace KotNode.AutoCAD
                     form.ValidateFields=()=>{double v=form.Value("gap");if(double.IsNaN(v)||double.IsInfinity(v)||v<0||v>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");};
                     if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;gap=form.Value("gap");
                 }
-                foreach(var presentation in presentations)
-                {
-                    presentation.Template.Weld.ObstacleClearanceMm=gap;
-                    foreach(var member in AnnotationRules.Members(new[]{presentation}))
-                    {
-                        member.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ObstacleClearanceMm));
-                        if(member.Content?.Weld!=null)member.Content.Weld.ObstacleClearanceMm=gap;
-                        if(member.Baseline?.Weld!=null)member.Baseline.Weld.ObstacleClearanceMm=gap;
-                    }
-                }
+                SetPresentationClearance(source.Owner,weld.ConnectionRuleId,gap);
                 AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
                 return ConnectionAction.Completed;
             }

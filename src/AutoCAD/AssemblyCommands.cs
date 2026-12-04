@@ -1030,7 +1030,7 @@ namespace KotNode.AutoCAD
             ed.WriteMessage("\nОсталось корректировок: "+journal.Count);
         });
         [CommandMethod("NAWELD",CommandFlags.Modal)]
-        public void EditWelds()
+        public void CreateWelds()
         {
             Diagnostics.Begin("NAWELD");
             var doc=AcApp.DocumentManager.MdiActiveDocument;
@@ -1047,7 +1047,7 @@ namespace KotNode.AutoCAD
                 mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
                 var modeAnswer=ed.GetKeywords(mode);
                 if(modeAnswer.Status!=PromptStatus.OK&&modeAnswer.Status!=PromptStatus.None)return;
-                if(modeAnswer.StringResult=="Model"){WeldCommands.EditModelWeld(doc);return;}
+                if(modeAnswer.StringResult=="Model"){WeldCommands.CreateModelWeld(doc);return;}
 
                 AssemblyMark editingMark=null;
                 var cache=new List<EditableViewCache>();
