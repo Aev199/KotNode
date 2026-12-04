@@ -1269,10 +1269,10 @@ namespace KotNode.AutoCAD
                     if(entry.Data.Welds==null)entry.Data.Welds=new List<ViewWeldOverlay>();
                     foreach(var w in allWelds)WeldCatalog.Register(m,w);
                     entry.Data.Welds.AddRange(allWelds);
-                    AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);
                     AssemblyViews.Update(doc.Database,tr,m,refs);
                     AssemblyDrawing.Save(doc.Database,tr,m);
-                    unmatched=entry.Data.UnmatchedWelds;
+                    unmatched=AssemblyViews.Find(doc.Database,tr,m).Single(e=>e.Data.Id==entry.Data.Id).Data.UnmatchedWelds;
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();

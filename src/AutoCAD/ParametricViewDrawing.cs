@@ -9,6 +9,39 @@ namespace KotNode.AutoCAD
 {
     internal static class ParametricViewDrawing
     {
+        [ThreadStatic] static ProjectionBatch current;
+        internal sealed class ProjectionBatch : IDisposable
+        {
+            internal AssemblyMark Mark;
+            internal ProjectionBatch Previous,Shared;
+            internal readonly Dictionary<string,ParametricProjection.Result> Results=new Dictionary<string,ParametricProjection.Result>();
+            internal readonly Dictionary<string,Func<Vector3,Vector3,List<Tuple<double,double,bool>>>> Visibility=new Dictionary<string,Func<Vector3,Vector3,List<Tuple<double,double,bool>>>>();
+            internal int Hits;
+            internal int Projections=>Shared.Results.Count;
+            internal int CacheHits=>Shared.Hits;
+            internal ProjectionBatch(AssemblyMark mark)
+            {
+                Mark=mark;Previous=current;Shared=Previous!=null&&ReferenceEquals(Previous.Mark,mark)?Previous.Shared:this;current=this;
+            }
+            public void Dispose(){if(ReferenceEquals(current,this))current=Previous;}
+        }
+        internal static ProjectionBatch BeginBatch(AssemblyMark mark)=>new ProjectionBatch(mark);
+        static ProjectionBatch Batch(AssemblyMark mark)=>current!=null&&ReferenceEquals(current.Mark,mark)?current.Shared:null;
+        static string GeometryKey(AssemblyViews.ViewData data,RigidPlacement frame)
+            =>data.Id.ToString("N")+":"+data.IsSection+":"+data.FullCut+":"+KotNode.Core.Json.Write(frame)+":"+
+                (data.IncludedPartIds==null?"all":string.Join(",",data.IncludedPartIds.OrderBy(x=>x)));
+        internal static Func<Vector3,Vector3,List<Tuple<double,double,bool>>> VisibilityFor(AssemblyMark mark,AssemblyViews.ViewData data,RigidPlacement frame)
+        {
+            var batch=Batch(mark);
+            if(batch==null)return ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
+            var key=GeometryKey(data,frame);
+            if(!batch.Visibility.TryGetValue(key,out var visibility))
+            {
+                visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
+                batch.Visibility.Add(key,visibility);
+            }
+            return visibility;
+        }
         internal const string LineSourceTag="KOTNODE_LINE_SOURCE_1";
         internal static ParametricProjection.Curve2 Source(Transaction tr,Entity entity)
         {
@@ -65,10 +98,10 @@ namespace KotNode.AutoCAD
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
             return result;
         }
-        internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data)
-            {
+        internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data,bool includeModelWelds=true)
+        {
             var curves=ComputeResult(mark,data).Curves;
-            curves.AddRange(ModelCurves(mark,data));
+            if(includeModelWelds)curves.AddRange(ModelCurves(mark,data));
             return curves;
         }
 
@@ -78,7 +111,7 @@ namespace KotNode.AutoCAD
                 .Where(r=>AnnotationRules.IsModelPresentation(r)&&r.ModelPresentationDisabled!=true).Select(r=>r.ConnectionRuleId));
             if(presentations.Count==0)yield break;
             var frame=AssemblyViews.ResolveFrame(mark,data);
-            var visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection);
+            var visibility=VisibilityFor(mark,data,frame);
             var omitted=new HashSet<Guid>(AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds));
             foreach(var rule in mark.WeldConnectionRules.Where(r=>r.ModelPath!=null&&presentations.Contains(r.Id)))
             {
@@ -105,15 +138,25 @@ namespace KotNode.AutoCAD
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var frame=AssemblyViews.ResolveFrame(mark,data);
-            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
-            var result=ParametricProjection.BuildStable(scene,frame,data.IsSection,true);
+            var batch=Batch(mark);
+            string key=batch==null?null:GeometryKey(data,frame);
+            ParametricProjection.Result geometry;
+            if(batch!=null&&batch.Results.TryGetValue(key,out geometry))batch.Hits++;
+            else
+            {
+                geometry=ParametricProjection.BuildStable(ViewComposition.Scene(mark,data.IncludedPartIds),frame,data.IsSection,true);
+                if(batch!=null)batch.Results.Add(key,geometry);
+            }
+            // Never append weld curves to the cached projection or replace its
+            // collections with user-edited geometry.
+            var result=new ParametricProjection.Result{Curves=new List<ParametricProjection.Curve2>(geometry.Curves),Sections=new List<ParametricProjection.SectionArea>(geometry.Sections)};
             var stable=result.Curves;
             var anchors=Anchors(data);
             if(ViewReferenceMigration.Needed(data.LineOverrides,data.Welds,anchors))
             {
                 // Reconstruct legacy reference geometry without unrelated new shape
                 // types that used to switch the whole scene to a different engine.
-                var legacy=KotNode.Core.Json.Copy(scene);
+                var legacy=KotNode.Core.Json.Copy(ViewComposition.Scene(mark,data.IncludedPartIds));
                 legacy.Instances.RemoveAll(i=>{var p=legacy.Parts.Single(x=>x.Id==i.PartId);return p.Kind!=PartKind.Pipe&&p.Kind!=PartKind.RectangularPlate;});
                 var old=ParametricProjection.Build(legacy,frame,data.IsSection,true).Curves;
                 var lines=ViewReferenceMigration.Lines(data.LineOverrides,old,stable);

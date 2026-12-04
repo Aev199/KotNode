@@ -114,12 +114,42 @@ namespace KotNode.Core
         }
         public static Guid ConnectionId(AssemblyMark mark,Guid ruleId,string slot)
             =>AnnotationRules.MemberId(mark.Id,ruleId,slot);
+        // Read-only scope for a solved model during one drawing operation.
+        // Never keep geometry caches across parameter edits or transactions.
+        [ThreadStatic] static ReadBatch current;
+        public sealed class ReadBatch : IDisposable
+        {
+            internal AssemblyMark Mark;
+            internal ReadBatch Previous,Shared;
+            internal Dictionary<Guid,List<WeldConnection>> Results=new Dictionary<Guid,List<WeldConnection>>();
+            internal Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> Trimmer;
+            internal int Hits;
+            public int ResolvedRules=>Shared.Results.Count;
+            public int CacheHits=>Shared.Hits;
+            internal ReadBatch(AssemblyMark mark)
+            {
+                Mark=mark;Previous=current;Shared=Previous!=null&&ReferenceEquals(Previous.Mark,mark)?Previous.Shared:this;
+                if(Shared==this)Validate(mark);
+                current=this;
+            }
+            public void Dispose(){if(ReferenceEquals(current,this))current=Previous;}
+        }
+        public static ReadBatch BeginReadBatch(AssemblyMark mark)=>new ReadBatch(mark);
         public static List<WeldConnection> Resolve(AssemblyMark mark,WeldConnectionRule rule)
         {
-            Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
+            var batch=current!=null&&ReferenceEquals(current.Mark,mark)?current.Shared:null;
+            if(batch==null)return ResolveCore(mark,rule,null);
+            if(batch.Results.TryGetValue(rule.Id,out var cached)){batch.Hits++;return cached;}
+            var result=ResolveCore(mark,rule,batch);batch.Results.Add(rule.Id,result);return result;
+        }
+        static List<WeldConnection> ResolveCore(AssemblyMark mark,WeldConnectionRule rule,ReadBatch batch)
+        {
+            if(batch==null)Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
             var lifecycle=new AnnotationLifecycle(mark);var result=new List<WeldConnection>();
             var partner=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell?Array(mark,rule.SecondaryArrayId):null;
-            var trim=rule.ModelPath!=null&&rule.ModelPath.TrimObstacles!=false?ModelWelds.CreateTrimmer(mark):null;
+            Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> trim=null;
+            if(rule.ModelPath!=null&&rule.ModelPath.TrimObstacles!=false)
+                trim=batch==null?ModelWelds.CreateTrimmer(mark):batch.Trimmer??(batch.Trimmer=ModelWelds.CreateTrimmer(mark));
             foreach(var slot in Slots(mark,rule.PrimaryScope))
             {
                 Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X+(rule.SecondaryColumnOffset??0),slot.Y+(rule.SecondaryRowOffset??0));

@@ -508,6 +508,10 @@ namespace KotNode.AutoCAD
         }
         internal static void Rebuild(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,bool captureAnnotationOffsets=true)
         {
+            using(var batch=WeldConnections.BeginReadBatch(mark))
+            using(var projection=ParametricViewDrawing.BeginBatch(mark))
+            {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
             if(mark.AnnotationScale.HasValue)entry.Data.AnnotationScale=mark.AnnotationScale.Value;
             if(entry.Data.ManualSnapshot)throw new InvalidOperationException("Старый снимок не связан с параметрами. Создайте новый вид командой NAVIEW или NASECTION.");
             if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle))
@@ -520,6 +524,7 @@ namespace KotNode.AutoCAD
             Func<Guid,string> lookup=id=>allViews.TryGetValue(id,out var n)?n:null;
             var rawCurves=new List<ParametricProjection.Curve2>();
             var geometry=Build(db,tr,mark,refs,entry.Data,lookup,rawCurves);
+            long geometryMs=timer.ElapsedMilliseconds;
             AssemblyDrawing.Replace(child,geometry);
             child.RecordGraphicsModified(true);
             if(!entry.Reference.IsWriteEnabled)entry.Reference.UpgradeOpen();
@@ -531,6 +536,8 @@ namespace KotNode.AutoCAD
             // Stamp the resulting model, not its pre-capture version.
             entry.Data.SourceHash=Signature(mark);
             Save(entry.Reference,tr,entry.Data);
+            Diagnostics.Step("Вид «"+entry.Data.Name+"»: геометрия "+geometryMs+" мс, всего "+timer.ElapsedMilliseconds+" мс");
+            }
         }
         internal static void Migrate(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,Point3d backupAt)
         {
@@ -578,6 +585,10 @@ namespace KotNode.AutoCAD
         }
         internal static int Update(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Guid? only=null)
         {
+            using(var batch=WeldConnections.BeginReadBatch(mark))
+            using(var projection=ParametricViewDrawing.BeginBatch(mark))
+            {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
             var entries=Find(db,tr,mark).Where(e=>!only.HasValue||e.Data.Id==only.Value).ToList();
             if(only.HasValue&&entries.Count==0)throw new InvalidOperationException("Представление не найдено.");
             int count=0;
@@ -591,7 +602,10 @@ namespace KotNode.AutoCAD
                 if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle)&&!only.HasValue)continue;
                 Rebuild(db,tr,mark,refs,entry);count++;
             }
+            Diagnostics.Step("Обновление видов: "+count+", "+timer.ElapsedMilliseconds+" мс; расчётов правил сварки "+batch.ResolvedRules+", повторных обращений "+batch.CacheHits+"; проекций "+projection.Projections+", повторных обращений "+projection.CacheHits);
+            if(timer.ElapsedMilliseconds>=2000)Diagnostics.WritePerformance();
             return count;
+            }
         }
     }
 }

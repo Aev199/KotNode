@@ -95,7 +95,20 @@ static class ModelWeldTests
         mark.WeldConnectionRules.Add(rule);
         var pair=WeldConnections.Resolve(mark,rule).Single();
         Check(pair.State==AnnotationReferenceState.Active&&pair.Path.Count==2,"one connection owns both trimmed fragments");
+        using(var batch=WeldConnections.BeginReadBatch(mark))
+        {
+            for(int i=0;i<20;i++)
+            {
+                Check(WeldConnections.Resolve(mark,rule).Single().Path.Count==2,"cached path matches uncached path");
+                Check(WeldConnections.State(mark,rule.Id,pair.SlotKey)==AnnotationReferenceState.Active,"cached state remains active");
+            }
+            using(var nested=WeldConnections.BeginReadBatch(mark))
+                Check(WeldConnections.Resolve(mark,rule).Single().Id==pair.Id&&nested.ResolvedRules==1,"nested read scope shares one solved rule");
+            Check(batch.ResolvedRules==1&&batch.CacheHits==40,"repeated consumers resolve geometry exactly once per batch");
+        }
         rule.ModelPath.TrimObstacles=false;
+        using(var next=WeldConnections.BeginReadBatch(mark))
+            Check(WeldConnections.Resolve(mark,rule).Single().Path.Count==1&&next.ResolvedRules==1,"new read scope sees changed trim option");
         Check(WeldConnections.Resolve(mark,rule).Single().Path.Count==1,"manual trim override restores uninterrupted root");
         rule.ModelPath.TrimObstacles=null;
         cross.Placement.Origin.X=260;

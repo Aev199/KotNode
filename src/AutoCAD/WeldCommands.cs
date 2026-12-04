@@ -145,7 +145,6 @@ namespace KotNode.AutoCAD
                     if(visibilityScope!=null&&visibilityScope!="single")
                         AnnotationRules.SetModelVisibility(AnnotationRules.ModelVisibilityTargets(mark,hit.Source.Owner.Data.AnnotationRules,weld.ConnectionRuleId,visibilityScope=="group"),ViewWelds.Visibility(weld));
                     AssemblyViews.Save(hit.Source.Owner.Reference,tr,hit.Source.Owner.Data);
-                    AssemblyViews.Rebuild(doc.Database,tr,mark,refs,hit.Source.Owner);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
                     if(weld.IsHidden)mark.Schema=Math.Max(mark.Schema,19);
                     AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();
