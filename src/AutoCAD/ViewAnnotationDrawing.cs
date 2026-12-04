@@ -238,7 +238,10 @@ namespace KotNode.AutoCAD
                 case ViewDimensionKind.Vertical: return new RotatedDimension(Math.PI/2,a,b,line,text,style);
                 case ViewDimensionKind.Aligned: return new AlignedDimension(a,b,line,text,style);
                 case ViewDimensionKind.Diameter: return new DiametricDimension(a,b,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
-                case ViewDimensionKind.Angular: return new Point3AngularDimension(ToWorld(xform,rd.Center),a,b,line,text,style);
+                case ViewDimensionKind.Angular:
+                    if(rd.Source.AngularByLines)return new LineAngularDimension2{XLine1Start=ToWorld(xform,rd.LineAStart),XLine1End=ToWorld(xform,rd.LineAEnd),
+                        XLine2Start=ToWorld(xform,rd.LineBStart),XLine2End=ToWorld(xform,rd.LineBEnd),ArcPoint=line,DimensionText=text,DimensionStyle=style};
+                    return new Point3AngularDimension(ToWorld(xform,rd.Center),a,b,line,text,style);
                 case ViewDimensionKind.Radius: return new RadialDimension(ToWorld(xform,rd.Center),a,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
                 default: throw new InvalidOperationException("Неизвестный тип размера.");
             }
@@ -249,6 +252,8 @@ namespace KotNode.AutoCAD
             if(d is RotatedDimension rot){rot.Rotation=rd.Source.Kind==ViewDimensionKind.Vertical?Math.PI/2:0;rot.XLine1Point=a;rot.XLine2Point=b;rot.DimLinePoint=line;}
             else if(d is AlignedDimension al){al.XLine1Point=a;al.XLine2Point=b;al.DimLinePoint=line;}
             else if(d is DiametricDimension dia){dia.ChordPoint=a;dia.FarChordPoint=b;dia.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
+            else if(d is LineAngularDimension2 twoLines){twoLines.XLine1Start=ToWorld(xform,rd.LineAStart);twoLines.XLine1End=ToWorld(xform,rd.LineAEnd);
+                twoLines.XLine2Start=ToWorld(xform,rd.LineBStart);twoLines.XLine2End=ToWorld(xform,rd.LineBEnd);twoLines.ArcPoint=line;}
             else if(d is Point3AngularDimension angular){angular.CenterPoint=ToWorld(xform,rd.Center);angular.XLine1Point=a;angular.XLine2Point=b;angular.ArcPoint=line;}
             else if(d is RadialDimension rad){rad.Center=ToWorld(xform,rd.Center);rad.ChordPoint=a;rad.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
         }
@@ -295,12 +300,19 @@ namespace KotNode.AutoCAD
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
                     else if(dim is AlignedDimension ad){actualPt=ad.DimLinePoint;reference=ad.XLine1Point+(ad.XLine2Point-ad.XLine1Point)*0.5;}
+                    else if(dim is LineAngularDimension2 twoLines)
+                    {
+                        var u=twoLines.XLine1End-twoLines.XLine1Start;var v=twoLines.XLine2End-twoLines.XLine2Start;
+                        var q=twoLines.XLine2Start-twoLines.XLine1Start;double det=u.X*v.Y-u.Y*v.X;
+                        if(Math.Abs(det)<1e-9*u.Length*v.Length)continue;
+                        reference=twoLines.XLine1Start+u*((q.X*v.Y-q.Y*v.X)/det);actualPt=twoLines.ArcPoint;
+                    }
                     else if(dim is Point3AngularDimension angular){reference=angular.CenterPoint;actualPt=angular.ArcPoint;}
                     else if(dim is RadialDimension radial){reference=radial.Center;actualPt=dim.TextPosition;}
                     else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=dim.TextPosition;}
                     else continue;
                     var local=actualPt.TransformBy(toLocal);var localRef=reference.TransformBy(toLocal);
-                    if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||!dim.UsingDefaultTextPosition)
+                    if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||dim is LineAngularDimension2||!dim.UsingDefaultTextPosition)
                     {
                         var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
                         if(chainOwner==modelDim||!capturedChains.Contains(chainOwner.Id))

@@ -173,6 +173,7 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if(data.Dimensions?.Any(d=>d.AngularByLines)==true||data.AnnotationRules?.Any(r=>r.Template?.Dimension?.AngularByLines==true)==true)mark.Schema=Math.Max(mark.Schema,33);
             if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,data.AnnotationRules.Any(r=>r.Schema==2)?31:30);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             if(Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeMidline))mark.Schema=Math.Max(mark.Schema,29);

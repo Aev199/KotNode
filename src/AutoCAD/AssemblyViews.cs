@@ -569,6 +569,7 @@ namespace KotNode.AutoCAD
         {
             foreach(var d in entry.Data.Dimensions??new List<ViewDimension>())
             {
+                if(d.AngularByLines)continue;
                 d.AnchorA=ViewIntersections.Upgrade(d.AnchorA,raw,mark);d.AnchorB=ViewIntersections.Upgrade(d.AnchorB,raw,mark);
                 d.Vertex=ViewIntersections.Upgrade(d.Vertex,raw,mark);
             }

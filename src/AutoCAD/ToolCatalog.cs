@@ -73,7 +73,7 @@ namespace KotNode.AutoCAD
             new ToolAction("NADIMCHAIN","Оформление","Размерная цепочка массива",true),
             new ToolAction("NACOMBLEADER","Оформление","Гребенчатая выноска с общей полкой",true),
             new ToolAction("NADIM","Оформление","Добавить ассоциативный размер",true),
-            new ToolAction("NAANGDIM","Оформление","Угловой размер по вершине и двум лучам",true),
+            new ToolAction("NAANGDIM","Оформление","Угловой размер по двум линиям или трём точкам",true),
             new ToolAction("NABREAK","Оформление","Условный S-образный обрыв трубы",true),
             new ToolAction("NAPOS","Оформление","Выноска: позиция, описание или текст",true),
             new ToolAction("NAWELDLEADER","Оформление","Добавить выноску катета",true),

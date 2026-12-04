@@ -156,6 +156,7 @@ namespace KotNode.AutoCAD
                 if(entry==null)throw new InvalidOperationException("Представление не найдено.");
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 mutate(entry.Data);
+                if(entry.Data.Dimensions?.Any(d=>d.AngularByLines)==true)m.Schema=Math.Max(m.Schema,33);
                 if((entry.Data.Breaks?.Count??0)>0||(entry.Data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))m.Schema=Math.Max(m.Schema,19);
                 AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,m);

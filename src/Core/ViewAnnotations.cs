@@ -41,6 +41,7 @@ namespace KotNode.Core
         public ViewAnchor AnchorA { get; set; }
         public ViewAnchor AnchorB { get; set; }
         public ViewAnchor Vertex { get; set; }
+        public bool AngularByLines { get; set; }
         public double OffsetX { get; set; }
         public double OffsetY { get; set; }
         public string TextOverride { get; set; }="";
@@ -113,6 +114,10 @@ namespace KotNode.Core
     }
     public sealed class ResolvedDimension
     {
+        public Point2 LineAStart { get; set; }
+        public Point2 LineAEnd { get; set; }
+        public Point2 LineBStart { get; set; }
+        public Point2 LineBEnd { get; set; }
         public ViewDimension Source { get; set; }
         public Point2 A { get; set; }
         public Point2 B { get; set; }
@@ -186,7 +191,9 @@ namespace KotNode.Core
             if(d.Chain!=null){ArrayAnnotations.Validate(d);return;}
             if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned||d.Kind==ViewDimensionKind.Angular)
                 ValidateAnchor(d.AnchorB);
-            if(d.Kind==ViewDimensionKind.Angular)ValidateAnchor(d.Vertex);
+            if(d.AngularByLines&&(d.Kind!=ViewDimensionKind.Angular||d.AnchorA.Kind!=ViewAnchorKind.EdgePoint||d.AnchorB?.Kind!=ViewAnchorKind.EdgePoint))
+                throw new InvalidDataException("Угол по двум линиям требует двух привязок к кромкам.");
+            if(d.Kind==ViewDimensionKind.Angular&&!d.AngularByLines)ValidateAnchor(d.Vertex);
         }
         public static void ValidateLeader(ViewLeader l)
         {
@@ -426,13 +433,28 @@ namespace KotNode.Core
                 }
                 if(d.Kind==ViewDimensionKind.Angular)
                 {
-                    var c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
-                    var a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
-                    var b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
+                    Point2 c,a,b;
+                    if(d.AngularByLines)
+                    {
+                        if(!ViewAngularLines.Resolve(d.AnchorA,d.AnchorB,curves,mark,out c,out a,out b)){unmatched++;continue;}
+                    }
+                    else
+                    {
+                        c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
+                        a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
+                        b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
+                    }
                     if(c==null||a==null||b==null||Dist(c,a)<1e-6||Dist(c,b)<1e-6||
                        Math.Abs((a.X-c.X)*(b.Y-c.Y)-(a.Y-c.Y)*(b.X-c.X))<1e-8*Dist(c,a)*Dist(c,b))
                     {unmatched++;continue;}
-                    result.Add(new ResolvedDimension{Source=d,A=a,B=b,Center=c,LinePoint=new Point2(c.X+d.OffsetX,c.Y+d.OffsetY)});
+                    var resolved=new ResolvedDimension{Source=d,A=a,B=b,Center=c,LinePoint=new Point2(c.X+d.OffsetX,c.Y+d.OffsetY)};
+                    if(d.AngularByLines)
+                    {
+                        ViewAngularLines.Ends(d.AnchorA,curves,mark,out var a0,out var a1);
+                        ViewAngularLines.Ends(d.AnchorB,curves,mark,out var b0,out var b1);
+                        resolved.LineAStart=a0;resolved.LineAEnd=a1;resolved.LineBStart=b0;resolved.LineBEnd=b1;
+                    }
+                    result.Add(resolved);
                 }
                 else if(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius)
                 {

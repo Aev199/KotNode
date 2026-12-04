@@ -132,7 +132,7 @@ namespace KotNode.Core
             }
             var anchors=new List<ViewAnchor>{dimension.AnchorA};
             if(dimension.Kind!=ViewDimensionKind.Radius&&dimension.Kind!=ViewDimensionKind.Diameter)anchors.Add(dimension.AnchorB);
-            if(dimension.Kind==ViewDimensionKind.Angular)anchors.Add(dimension.Vertex);
+            if(dimension.Kind==ViewDimensionKind.Angular&&!dimension.AngularByLines)anchors.Add(dimension.Vertex);
             return Combine(anchors.Select(Anchor));
         }
     }
