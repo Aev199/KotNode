@@ -379,7 +379,7 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ручной корректировки линии.");
         }
         public static List<ParametricProjection.Curve2> Apply(IEnumerable<ParametricProjection.Curve2> curves,
-            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,ICollection<bool> matches=null)
+            IEnumerable<ViewLineOverride> rules,bool showHidden,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,ICollection<bool> matches=null,IEnumerable<ParametricProjection.Curve2> coincidentSources=null,Action<ViewLineOverride> reportNoProjection=null)
         {
             var journal=(rules??Enumerable.Empty<ViewLineOverride>()).ToList();
             foreach(var r in journal)Validate(r);
@@ -398,18 +398,41 @@ namespace KotNode.Core
                 var source=raw.Where(c=>c.InstanceId==rule.InstanceId&&c.SourceKey==rule.SourceKey).ToList();
                 var previous=resolved.Where(pair=>pair.Item2.InstanceId==rule.InstanceId&&pair.Item2.SourceKey==rule.SourceKey).ToList();
                 var current=ApplyResolved(source,previous,journal.Count,true,out _);
+                var selectedSpan=current.Where(c=>Math.Min(Math.Max(c.SourceFrom,c.SourceTo),rule.To)-
+                    Math.Max(Math.Min(c.SourceFrom,c.SourceTo),rule.From)>E).ToList();
+                // Array cells can already have the requested automatic HLR state.
+                bool satisfied=selectedSpan.Count>0&&
+                    (rule.Mode==ViewLineMode.Hidden&&selectedSpan.All(c=>c.Hidden&&!c.Cut)||
+                     rule.Mode==ViewLineMode.Visible&&selectedSpan.All(c=>!c.Hidden&&!c.Cut));
+                bool found=false;
                 foreach(var chain in Chain(current).Where(ch=>ch.InstanceId==rule.InstanceId&&ch.SourceKey==rule.SourceKey&&
                     ch.Hidden==rule.SelectedHidden&&ch.Cut==rule.SelectedCut))
                 {
                     bool overlaps=chain.Segments.Any(seg=>Math.Min(Math.Max(seg.SourceFrom,seg.SourceTo),rule.To)-
                         Math.Max(Math.Min(seg.SourceFrom,seg.SourceTo),rule.From)>E);
                     if(!overlaps)continue;
+                    found=true;
                     foreach(var range in CreateForChain(chain,rule.Mode,false,rule.BatchId))resolved.Add(Tuple.Create(index,range));
                 }
+                // Keep explicit Hidden visible even when automatic hidden lines
+                // are disabled for this view. Do not widen a fallback to a chain.
+                if(!found&&satisfied)resolved.Add(Tuple.Create(index,rule));
             }
             var result=ApplyResolved(raw,resolved,journal.Count,showHidden,out var applied);
+            var merged=(coincidentSources??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
+            var noProjection=new bool[journal.Count];
+            for(int i=0;i<journal.Count;i++)
+            {
+                if(applied[i]||inactive[i]!=AnnotationReferenceState.Active)continue;
+                var r=journal[i];
+                Func<ParametricProjection.Curve2,bool> overlaps=c=>c.InstanceId==r.InstanceId&&c.SourceKey==r.SourceKey&&
+                    Math.Min(Math.Max(c.SourceFrom,c.SourceTo),r.To)-Math.Max(Math.Min(c.SourceFrom,c.SourceTo),r.From)>E;
+                var source=raw.Where(overlaps).ToList();
+                if(source.Count==0&&merged.Any(overlaps))
+                {noProjection[i]=true;reportNoProjection?.Invoke(r);}
+            }
             if(matches!=null)foreach(var match in applied)matches.Add(match);
-            unmatched=applied.Where((value,index)=>!value&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
+            unmatched=applied.Where((value,index)=>!value&&!noProjection[index]&&inactive[index]!=AnnotationReferenceState.Dormant).Count();return result;
         }
         static List<ParametricProjection.Curve2> ApplyResolved(List<ParametricProjection.Curve2> raw,
             List<Tuple<int,ViewLineOverride>> resolved,int ruleCount,bool showHidden,out bool[] applied)

@@ -706,9 +706,12 @@ namespace KotNode.Core
                     bool hidden=near.Any(f=>{var z=f.Depth(m);return z.HasValue&&(!section||z.Value<=E)&&z.Value>m.Z+E;});
                     if(hidden&&!showHidden)continue;
                     var piece=new Segment(s.At(a),s.At(b),s.Id,s.Cut){SourceKey=s.SourceKey,SourceFrom=s.SourceFrom+(s.SourceTo-s.SourceFrom)*a,SourceTo=s.SourceFrom+(s.SourceTo-s.SourceFrom)*b};var key=Key(piece);var c=Curve(piece,hidden);
-                    if(!unique.TryGetValue(key,out var old)||old.Hidden&&!hidden||old.Hidden==hidden&&c.Cut&&!old.Cut||
-                        old.Hidden==hidden&&old.Cut==c.Cut&&m.Z>depths[key]+E)
+                    if(!unique.TryGetValue(key,out var old))
                     {unique[key]=c;depths[key]=m.Z;}
+                    else if(old.Hidden&&!hidden||old.Hidden==hidden&&c.Cut&&!old.Cut||
+                        old.Hidden==hidden&&old.Cut==c.Cut&&m.Z>depths[key]+E)
+                    {result.CoincidentSources.Add(old);unique[key]=c;depths[key]=m.Z;}
+                    else result.CoincidentSources.Add(c);
                 }
             }
             result.Curves=unique.Values.ToList();return result;

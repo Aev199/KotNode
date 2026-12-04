@@ -57,6 +57,8 @@ namespace KotNode.Core
         {
             public List<Curve2> Curves { get; set; } = new List<Curve2>();
             public List<SectionArea> Sections { get; set; } = new List<SectionArea>();
+            // Source spans removed only by geometric coincidence, for edit diagnostics.
+            public List<Curve2> CoincidentSources { get; set; } = new List<Curve2>();
         }
         sealed class Body
         {

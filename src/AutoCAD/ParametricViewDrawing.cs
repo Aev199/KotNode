@@ -149,7 +149,7 @@ namespace KotNode.AutoCAD
             }
             // Never append weld curves to the cached projection or replace its
             // collections with user-edited geometry.
-            var result=new ParametricProjection.Result{Curves=new List<ParametricProjection.Curve2>(geometry.Curves),Sections=new List<ParametricProjection.SectionArea>(geometry.Sections)};
+            var result=new ParametricProjection.Result{Curves=new List<ParametricProjection.Curve2>(geometry.Curves),Sections=new List<ParametricProjection.SectionArea>(geometry.Sections),CoincidentSources=geometry.CoincidentSources};
             var stable=result.Curves;
             var anchors=Anchors(data);
             if(ViewReferenceMigration.Needed(data.LineOverrides,data.Welds,anchors))
@@ -183,7 +183,12 @@ namespace KotNode.AutoCAD
             var rawCurves=result.Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
 
-            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
+            var lineRules=rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()).ToList();
+            var lineMatches=new List<bool>();
+            data.LineOverridesWithoutProjection=0;
+            var coincidentLines=new HashSet<ViewLineOverride>();
+            result.Curves=ViewLineOverrides.Apply(rawCurves,lineRules,data.Hidden,out var unmatched,mark,omitted,lineMatches,
+                result.CoincidentSources,r=>{data.LineOverridesWithoutProjection++;coincidentLines.Add(r);});
             data.UnmatchedLineOverrides=unmatched;
             if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
             var chains=ViewLineOverrides.Chain(result.Curves);
@@ -196,6 +201,16 @@ namespace KotNode.AutoCAD
             var cutIds=new HashSet<Guid>(sectionWelds.Select(p=>p.WeldId));
             var longitudinal=localWelds.Where(w=>!cutIds.Contains(w.Id)||w.SourceKey!=ModelWelds.Source(w.ConnectionRuleId));
             data.RebuildIssues=new List<string>(rules.LostDetails);
+            var lineLifecycle=new AnnotationLifecycle(mark,null,omitted);
+            foreach(var line in lineRules.Where((r,i)=>!lineMatches[i]&&lineLifecycle.Instance(r.InstanceId)==AnnotationReferenceState.Active))
+            {
+                if(data.RebuildIssues.Count>=200)break;
+                if(coincidentLines.Contains(line))continue;
+                var instance=mark.Instances.FirstOrDefault(i=>i.Id==line.InstanceId);
+                var part=instance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
+                data.RebuildIssues.Add("Линия "+(part?.Name??"Деталь")+"; "+line.InstanceId.ToString("N").Substring(0,8)+
+                    "; "+line.Mode+" / "+line.Scope+"; "+line.SourceKey+": не найден исходный участок с выбранным состоянием.");
+            }
             data.WeldsWithoutProjection=0;
             Action<ViewWeldOverlay,string> report=(w,reason)=>{
                 if(data.RebuildIssues.Count>=200)return;
