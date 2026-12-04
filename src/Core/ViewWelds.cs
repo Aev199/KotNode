@@ -171,12 +171,17 @@ namespace KotNode.Core
             double sign=tx*c.WeldSideY-ty*c.WeldSideX;
             return Math.Abs(sign)>1e-8?(sign>0?1:-1):1;
         }
-        static void EmitChainStrokes(CurveChain chain,ViewWeldOverlay w,double scale,List<WeldStroke> strokes)
+        static void EmitChainStrokes(CurveChain chain,ViewWeldOverlay w,double scale,List<WeldStroke> strokes,bool includeHiddenModel)
         {
             double L=chain.TotalLength;
             if(L<=1e-6)return;
             bool model=ModelWelds.IsModelSource(w.SourceKey);
             bool hidden=w.Style==ViewWeldStyle.Hidden||(model?(w.ModelHiddenOverride??(w.IsHidden||chain.Hidden)):w.IsHidden);
+            // Occluded model welds are not visible drafting marks. Keep the
+            // underlying curves for semantic anchors, but never emit their
+            // dashed runs over the foreground part. Legacy 2D welds retain
+            // their existing hidden-symbol convention.
+            if(model&&hidden&&!includeHiddenModel)return;
             if(w.Style==ViewWeldStyle.Site)
             {
                 double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
@@ -225,7 +230,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,bool includeHiddenModel=false)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -264,7 +269,7 @@ namespace KotNode.Core
                     return a.Item1<b.Item1||a.Item1==b.Item1&&a.Item2<=b.Item2?Tuple.Create(a,b):Tuple.Create(b,a);
                 }).Select(g=>g.OrderBy(c=>c.Hidden).First()).ToList();
                 foreach(var chain in ViewLineOverrides.Chain(matched))
-                    EmitChainStrokes(chain,w,scale,strokes);
+                    EmitChainStrokes(chain,w,scale,strokes,includeHiddenModel);
             }
             return strokes;
         }

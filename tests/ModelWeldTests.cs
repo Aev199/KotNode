@@ -108,6 +108,27 @@ static class ModelWeldTests
         var hidden=ModelWelds.Project(path,topView,false,plate.Id,ruleId,ModelWelds.CreateVisibility(mark,topView,false)).ToList();
         var visible=ModelWelds.Project(path,bottomView,false,plate.Id,ruleId,ModelWelds.CreateVisibility(mark,bottomView,false)).ToList();
         Check(hidden.Count>0&&hidden.All(c=>c.Hidden)&&visible.Count>0&&visible.All(c=>!c.Hidden),"plate hides underside weld only from above");
+        foreach(var style in new[]{ViewWeldStyle.Factory,ViewWeldStyle.Site})
+        {
+            var image=new ViewWeldOverlay{InstanceId=plate.Id,SourceKey=ModelWelds.Source(ruleId),Style=style};
+            Check(ViewWelds.Build(hidden,new[]{image},20,out var unmatchedHidden).Count==0&&unmatchedHidden==0,
+                "fully occluded spatial weld has no drawing marks but remains matched");
+            Check(ViewWelds.Build(visible,new[]{image},20,out _).Count>0,"visible spatial weld remains drawn");
+            image.ModelHiddenOverride=false;
+            Check(ViewWelds.Build(hidden,new[]{image},20,out _).Count>0,"manual visible override still displays occluded seam");
+            image.ModelHiddenOverride=true;
+            Check(ViewWelds.Build(visible,new[]{image},20,out _).Count==0,"manual hidden override suppresses visible seam");
+            Check(ViewWelds.Build(visible,new[]{image},20,out _,includeHiddenModel:true).Count>0,
+                "hidden seam remains available to a saved leader");
+            image.ModelHiddenOverride=null;
+            var partial=new[]{new ParametricProjection.Curve2{InstanceId=plate.Id,SourceKey=image.SourceKey,
+                X0=0,Y0=0,X1=150,Y1=0,SourceFrom=0,SourceTo=.5,Hidden=true,WeldSideY=1},
+                new ParametricProjection.Curve2{InstanceId=plate.Id,SourceKey=image.SourceKey,
+                X0=150,Y0=0,X1=300,Y1=0,SourceFrom=.5,SourceTo=1,WeldSideY=1}};
+            var remaining=ViewWelds.Build(partial,new[]{image},20,out var missingPartial);
+            Check(missingPartial==0&&remaining.Count>0&&remaining.All(s=>s.X0>=150-1e-7&&s.X1>=150-1e-7),
+                "partial obstruction suppresses only the occluded fragment");
+        }
         foreach(var axis in new[]{new Vector3(1,0,0),new Vector3(-1,0,0)})
         {
             var sideView=new RigidPlacement{AxisX=axis,AxisY=new Vector3(0,0,1)};

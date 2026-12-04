@@ -94,7 +94,7 @@ namespace KotNode.AutoCAD
                         var sides=new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}};
                         if(model)sides.Add("Auto","По пространственной геометрии");
                         form.Choice("Сторона графики этого изображения","side",sides,model&&weld.ModelAutoSide!=false?"Auto":weld.Side.ToString());
-                        if(model)form.Choice("Видимость этого изображения","modelHidden",new Dictionary<string,string>{{"Auto","По перекрытию деталями"},{"Visible","Видимый"},{"Hidden","Невидимый"}},weld.ModelHiddenOverride.HasValue?(weld.ModelHiddenOverride.Value?"Hidden":"Visible"):weld.IsHidden?"Hidden":"Auto");
+                        if(model)form.Choice("Видимость этого изображения","modelHidden",new Dictionary<string,string>{{"Auto","По перекрытию деталями"},{"Visible","Видимый"},{"Hidden","Скрыть изображение"}},weld.ModelHiddenOverride.HasValue?(weld.ModelHiddenOverride.Value?"Hidden":"Visible"):weld.IsHidden?"Hidden":"Auto");
                         else form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);

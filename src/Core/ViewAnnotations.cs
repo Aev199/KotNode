@@ -302,12 +302,18 @@ namespace KotNode.Core
                     foreach(var image in group)
                     {
                         var imageStrokes=ViewWelds.Build(curves,new[]{image},scale,out var missing,mark);
+                        // Hiding graphics must not destroy a saved leader to a physical weld.
+                        // Prefer visible strokes; a fully occluded seam can still resolve its anchor.
+                        if(missing==0&&imageStrokes.Count==0&&ModelWelds.IsModelSource(image.SourceKey))
+                            imageStrokes=ViewWelds.Build(curves,new[]{image},scale,out missing,mark,includeHiddenModel:true);
                         if(missing>0||imageStrokes.Count==0)continue;
                         var middle=imageStrokes[imageStrokes.Count/2];return new Point2((middle.X0+middle.X1)/2,(middle.Y0+middle.Y1)/2);
                     }
                     return null;
                 }
                 var strokes=ViewWelds.Build(curves,group,scale,out var unmatched,mark);
+                if(unmatched==0&&strokes.Count==0&&group.Any(w=>ModelWelds.IsModelSource(w.SourceKey)))
+                    strokes=ViewWelds.Build(curves,group,scale,out unmatched,mark,includeHiddenModel:true);
                 if(unmatched>0||strokes.Count==0)return null;
                 var mid=strokes[strokes.Count/2];
                 return new Point2((mid.X0+mid.X1)/2,(mid.Y0+mid.Y1)/2);
