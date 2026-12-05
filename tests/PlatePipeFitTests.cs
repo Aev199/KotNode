@@ -121,6 +121,131 @@ static class PlatePipeFitTests
         Check(oldSchemaRejected,"older model schema cannot silently drop the fitted weld");
     }
 
+    static void WeldFollowsInclinedFit(bool left,bool twoAxes)
+    {
+        var mark=Example(left);
+        var pipe=mark.Instances[0];
+        var plate=mark.Instances[2];
+        var axis=twoAxes?new Vector3(.36,.48,.8):new Vector3(.6,0,.8);
+        var x=twoAxes?new Vector3(.8,-.6,0):new Vector3(.8,0,-.6);
+        double direction=left?1:-1;
+        var signedAxis=new Vector3(direction*axis.X,direction*axis.Y,direction*axis.Z);
+        pipe.Placement.AxisX=x;
+        pipe.Placement.AxisY=signedAxis.Cross(x);
+        pipe.Placement.Origin=new Vector3(-signedAxis.X*500,-signedAxis.Y*500,-signedAxis.Z*500);
+        ParametricEngine.Solve(mark);
+
+        double Distance(Vector3 a,Vector3 b)=>Math.Sqrt(
+            Math.Pow(a.X-b.X,2)+Math.Pow(a.Y-b.Y,2)+Math.Pow(a.Z-b.Z,2));
+        void CheckPoint(Vector3 root,Vector3 across,Vector3 along,bool top)
+        {
+            var station=root.Dot(axis);
+            var radial=new Vector3(root.X-axis.X*station,root.Y-axis.Y*station,root.Z-axis.Z*station);
+
+            if(!Near(radial.Dot(radial),22500,1e-5)||!Near(root.Z,top?12:0)||
+                !Near(radial.Dot(along),0)||!Near(along.Dot(along),1)||
+                !Near(across.Z,0)||!Near(across.Dot(across),1)||
+                radial.Dot(across)<=0||along.Z*(top?1:-1)<=0)
+                throw new Exception("inclined weld root and both fillet directions follow the fitted solids");
+        }
+
+        var rootId=Guid.NewGuid();
+        var picture=new ViewWeldOverlay{InstanceId=pipe.Id,SourceKey=ModelWelds.Source(rootId),
+            Style=ViewWeldStyle.Site,LegMm=6};
+        var paths=new List<List<ModelWeldSegment>>();
+        foreach(bool top in new[]{true,false})
+        {
+            var path=ModelWelds.Contact(mark,pipe.Id,plate.Id,top);
+            paths.Add(path);
+            Check(path.Count>5&&path.All(s=>s.FaceKey==ModelWelds.PipeFitFaceKey)&&
+                path.First().SourceFrom==0&&path.Last().SourceTo==1,
+                "inclined contact is a continuous selectable path with normalized stations");
+            foreach(var segment in path)
+            {
+                CheckPoint(segment.A,segment.AlongPlateA,segment.AlongPartA,top);
+                CheckPoint(segment.B,segment.AlongPlateB,segment.AlongPartB,top);
+            }
+            var rails=path.Select(s=>ModelWelds.DisplayStripes(s,6).ToList()).ToList();
+            Check(Enumerable.Range(1,rails.Count-1).All(i=>rails[i].Zip(rails[i-1],(a,b)=>Distance(a.Item1,b.Item2)<1e-8).All(ok=>ok)),
+                "rails at an inclined seam share endpoints");
+            var section=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
+            var patches=WeldSections.ModelSection(path,section,picture).ToList();
+            var patch=patches.Single();
+            Check(Near(patch.Root.Y,top?12:0)&&patch.Points.Count==3&&patch.Points.All(q=>
+                (q.Y-patch.Root.Y)*(top?1:-1)>-1e-6),
+                "inclined contact shows one full fillet on each plate face in section");
+            foreach(bool onPipe in new[]{true,false})
+            {
+                var toes=path.SelectMany(s=>new[]{(Root:s.A,Dir:onPipe?s.AlongPartA:s.AlongPlateA),
+                    (Root:s.B,Dir:onPipe?s.AlongPartB:s.AlongPlateB)}).Select(q=>new Vector3(
+                    q.Root.X+6*q.Dir.X,q.Root.Y+6*q.Dir.Y,q.Root.Z+6*q.Dir.Z)).ToList();
+                var crossing=toes.Zip(toes.Skip(1),(a,b)=>(A:a,B:b))
+                    .First(pair=>pair.A.Y*pair.B.Y<=0&&Math.Abs(pair.A.Y-pair.B.Y)>1e-7);
+                double t=crossing.A.Y/(crossing.A.Y-crossing.B.Y);
+                Check(patch.Points.Any(q=>Near(q.X,crossing.A.X+t*(crossing.B.X-crossing.A.X))&&
+                    Near(q.Y,crossing.A.Z+t*(crossing.B.Z-crossing.A.Z))),
+                    "section includes the toe even when its crossing is in a neighboring facet");
+            }
+        }
+
+        var view=left?new RigidPlacement{AxisY=new Vector3(0,-1,0)}:new RigidPlacement();
+        var visible=ModelWelds.CreateVisibility(mark,view,false);
+        var projected=ModelWelds.Project(paths[left?1:0],view,false,pipe.Id,rootId,visible).ToList();
+        var strokes=ViewWelds.Build(projected,new[]{picture},20,out int unmatched);
+        Check(projected.Any(c=>!c.Hidden)&&strokes.Count>0&&unmatched==0,
+            "an inclined seam projects with visible symbols from the exposed side");
+        if(!twoAxes)
+        {
+            var fromOpposite=left?new RigidPlacement():new RigidPlacement{AxisY=new Vector3(0,-1,0)};
+            var occluded=ModelWelds.Project(paths[left?0:1],fromOpposite,false,pipe.Id,rootId,
+                ModelWelds.CreateVisibility(mark,fromOpposite,false)).ToList();
+            Check(occluded.Count>0&&occluded.All(c=>c.Hidden),"the pipe overhang hides the inclined seam on the opposite face");
+        }
+
+        var blocked=Json.Copy(mark);
+        var mid=paths[0][paths[0].Count/2].A;
+        blocked.AddPart(new PartDefinition{Name="Перекрывающая деталь",Kind=PartKind.RectangularPlate,
+            Plate=new RectangularPlateShape{Length=30,Width=12,Thickness=20}},
+            new RigidPlacement{Origin=new Vector3(mid.X-15,mid.Y-6,11)});
+        var trimmed=ModelWelds.CreateTrimmer(blocked)(pipe.Id,plate.Id,paths[0]);
+        Check(trimmed.Any(s=>s.ObstacleEnd)&&trimmed.Any(s=>s.ObstacleStart)&&trimmed.All(s=>s.AlongPartA!=null&&s.AlongPartB!=null)&&
+            trimmed.Zip(trimmed.Skip(1),(a,b)=>b.SourceFrom.Value-a.SourceTo.Value).Any(gapSize=>gapSize>.02)&&
+            trimmed.First().SourceFrom==0&&trimmed.Last().SourceTo==1,
+            "an obstruction interrupts the inclined seam without changing its source stations or fillet directions");
+
+        var rule=new WeldConnectionRule{Id=rootId,SourcePrimaryId=pipe.Id,SourceSecondaryId=plate.Id,
+            FixedSecondaryId=plate.Id,PrimaryScope=new AnnotationScope{InstanceId=pipe.Id},
+            ModelPath=new ModelWeldPath{Top=true,FaceKey=ModelWelds.PipeFitFaceKey}};
+        var definition=new WeldDefinition{LegMm=6};
+        rule.DefinitionId=definition.Id;
+        mark.WeldDefinitions.Add(definition);
+        mark.WeldConnectionRules.Add(rule);
+        var initial=WeldConnections.Resolve(mark,rule).Single();
+        var template=new NodeFamilyTemplate{Schema=5,Name="Косое сопряжение со швом",Mark=mark};
+        var changed=NodeFamilyLibrary.Instantiate(Json.Copy(template),"OBLIQUE-WELD",null,
+            new Dictionary<string,double>{{"Diameter",340}}).Mark;
+        var resized=WeldConnections.Resolve(changed,changed.WeldConnectionRules.Single()).Single();
+        Vector3 first=resized.Path[0].A;
+        Check(initial.State==AnnotationReferenceState.Active&&resized.State==AnnotationReferenceState.Active&&
+            Near(first.Dot(first)-Math.Pow(first.Dot(axis),2),170*170,1e-5),
+            "the inclined weld rebuilds at the new pipe diameter in a family variant");
+
+        var gap=mark.PlateFits.Single();
+        if(left)gap.LeftOffset="4";else gap.RightOffset="4";
+        ParametricEngine.Solve(mark);
+        var idle=WeldConnections.Resolve(mark,mark.WeldConnectionRules.Single()).Single();
+        Check(idle.State==AnnotationReferenceState.Dormant&&idle.Id==initial.Id&&idle.Path.Count==0,
+            "an open radial gap suspends the inclined weld");
+        gap=mark.PlateFits.Single();
+        if(left)gap.LeftOffset="0";else gap.RightOffset="0";
+        mark.Instances[0].Placement.Origin.X+=10;
+        ParametricEngine.Solve(mark);
+        var resumed=WeldConnections.Resolve(mark,mark.WeldConnectionRules.Single()).Single();
+        Check(resumed.State==AnnotationReferenceState.Active&&resumed.Id==initial.Id&&
+            Near(resumed.Path[0].A.X,initial.Path[0].A.X+10),
+            "closing the gap restores the same weld at the new tube position");
+    }
+
     static void TwoAxisFit(bool left,double sign)
     {
         var mark=Example(left);
@@ -224,6 +349,9 @@ static class PlatePipeFitTests
     {
         WeldFollowsPipeFit(true);
         WeldFollowsPipeFit(false);
+        foreach(bool left in new[]{true,false})
+            foreach(bool twoAxes in new[]{false,true})
+                WeldFollowsInclinedFit(left,twoAxes);
         const double radius=150,halfWidth=80;
         double chordX=Math.Sqrt(radius*radius-halfWidth*halfWidth);
         double area=400*2*halfWidth-(halfWidth*chordX+radius*radius*Math.Asin(halfWidth/radius));

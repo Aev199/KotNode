@@ -21,6 +21,8 @@ namespace KotNode.Core
         // Per-end directions keep adjacent drawing rails and section toes joined.
         public Vector3 AlongPlateA { get; set; }
         public Vector3 AlongPlateB { get; set; }
+        public Vector3 AlongPartA { get; set; }
+        public Vector3 AlongPartB { get; set; }
         public Vector3 PlateNormal { get; set; }
         // Derived drawing geometry; never persisted as part of the weld rule.
         public Vector3 BarOutlineA { get; set; }
@@ -248,17 +250,19 @@ namespace KotNode.Core
                     if(d.Dot(d)<=Join*Join)continue;
                     // Probe the exposed groove, not the opposite side.
                     var shift=Mul(Add(s.AlongPlate??P(0,0),s.PlateNormal??P(0,0)),.02);
-                    var a=Add(s.A,shift);var b=Add(s.B,shift);
+                    var a=s.AlongPartA==null?Add(s.A,shift):ModelWelds.PipeGrooveProbe(s,true,.02);
+                    var b=s.AlongPartB==null?Add(s.B,shift):ModelWelds.PipeGrooveProbe(s,false,.02);
+                    var probeDirection=Sub(b,a);
                     var blocked=new List<Tuple<double,double>>();
                     foreach(var body in bodies.Where(x=>x.Id!=primary&&x.Id!=secondary&&x.Near(a,b)))
                     {
                         var cuts=new List<double>{0,1};
-                        cuts.AddRange(WeldHits(body,a,d).Where(t=>t>E&&t<1-E));
+                        cuts.AddRange(WeldHits(body,a,probeDirection).Where(t=>t>E&&t<1-E));
                         cuts.Sort();
                         for(int k=1;k<cuts.Count;k++)
                         {
                             double lo=cuts[k-1],hi=cuts[k];
-                            if(hi-lo>E&&WeldInside(body,Add(a,Mul(d,(lo+hi)/2))))
+                            if(hi-lo>E&&WeldInside(body,Add(a,Mul(probeDirection,(lo+hi)/2))))
                                 blocked.Add(Tuple.Create(lo,hi));
                         }
                     }
@@ -271,6 +275,8 @@ namespace KotNode.Core
                             FaceKey=s.FaceKey,AlongPlate=s.AlongPlate,AlongPart=s.AlongPart,PlateNormal=s.PlateNormal,
                             AlongPlateA=s.AlongPlateA==null?null:Norm(Interpolate(s.AlongPlateA,s.AlongPlateB,lo)),
                             AlongPlateB=s.AlongPlateB==null?null:Norm(Interpolate(s.AlongPlateA,s.AlongPlateB,hi)),
+                            AlongPartA=s.AlongPartA==null?null:Norm(Interpolate(s.AlongPartA,s.AlongPartB,lo)),
+                            AlongPartB=s.AlongPartB==null?null:Norm(Interpolate(s.AlongPartA,s.AlongPartB,hi)),
                             BarOutlineA=Interpolate(s.BarOutlineA,s.BarOutlineB,lo),BarOutlineB=Interpolate(s.BarOutlineA,s.BarOutlineB,hi),
                             BarFlankDirection=s.BarFlankDirection,
                             ObstacleStart=lo>E||s.ObstacleStart,ObstacleEnd=hi<1-E||s.ObstacleEnd,
@@ -344,6 +350,12 @@ namespace KotNode.Core
 
         static Vector3 Offset(Vector3 p,Vector3 u,double a,Vector3 v,double b)
             =>new Vector3(p.X+(u?.X??0)*a+(v?.X??0)*b,p.Y+(u?.Y??0)*a+(v?.Y??0)*b,p.Z+(u?.Z??0)*a+(v?.Z??0)*b);
+        // Move into the open groove on both sides of the weld cross section.
+        // At an acute contact, the plate normal alone can point into the pipe.
+        internal static Vector3 PipeGrooveProbe(ModelWeldSegment segment,bool start,double distance)
+            =>start?Offset(segment.A,segment.AlongPlateA,distance,segment.AlongPartA,distance):
+                Offset(segment.B,segment.AlongPlateB,distance,segment.AlongPartB,distance);
+
         // Three rails of a raised presentation ribbon. They are NOT the
         // physical root or a weld solid and never enter HLR, mass or sections.
         // A tangent round bar has nearly parallel fillet directions; give that
@@ -355,7 +367,7 @@ namespace KotNode.Core
             if(along==null||along.Dot(along)<1e-12)along=up;
             double size=Math.Max(leg,2);
             const double lift=.25;
-            bool narrow=along!=null&&across!=null&&along.Dot(across)>.92;
+            bool narrow=s.AlongPartA==null&&along!=null&&across!=null&&along.Dot(across)>.92;
             foreach(double fraction in new[]{0.0,.5,1.0})
             {
                 double a,b,c;
@@ -374,8 +386,10 @@ namespace KotNode.Core
                     b=size*(1-fraction);
                     c=lift+(fraction==.5?size*.28:0);
                 }
-                Vector3 Rail(Vector3 point,Vector3 transverse)=>Offset(Offset(point,up,c,transverse,a),along,b,null,0);
-                yield return Tuple.Create(Rail(s.A,s.AlongPlateA??across),Rail(s.B,s.AlongPlateB??across));
+                Vector3 Rail(Vector3 point,Vector3 transverse,Vector3 longitudinal)
+                    =>Offset(Offset(point,s.AlongPartA==null?up:longitudinal,c,transverse,a),longitudinal,b,null,0);
+                yield return Tuple.Create(Rail(s.A,s.AlongPlateA??across,s.AlongPartA??along),
+                    Rail(s.B,s.AlongPlateB??across,s.AlongPartB??along));
             }
         }
 
@@ -466,6 +480,11 @@ namespace KotNode.Core
                 // seams the sample remains at the actual root.
                 var av=Offset(outline?segment.BarOutlineA:a,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
                 var bv=Offset(outline?segment.BarOutlineB:b,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
+                if(segment.AlongPartA!=null)
+                {
+                    av=PipeGrooveProbe(segment,true,.05);
+                    bv=PipeGrooveProbe(segment,false,.05);
+                }
                 var ranges=visibility==null?new List<Tuple<double,double,bool>>{Tuple.Create(0.0,1.0,false)}:visibility(av,bv);
                 if(segment.FaceKey==PipeFitFaceKey&&ranges.Count>1)
                 {
@@ -473,13 +492,14 @@ namespace KotNode.Core
                     // The outward visibility probe can cross the plate side at
                     // the two ends by its own 0.05 mm offset.
                     double length=Math.Sqrt(Math.Pow(b.X-a.X,2)+Math.Pow(b.Y-a.Y,2)+Math.Pow(b.Z-a.Z,2));
-                    if(segment.SourceFrom==0&&ranges[0].Item2*length<=.05)
+                    double probeReach=segment.AlongPartA==null?.05:.1;
+                    if(segment.SourceFrom==0&&ranges[0].Item2*length<=probeReach)
                     {
                         ranges[1]=Tuple.Create(ranges[0].Item1,ranges[1].Item2,ranges[1].Item3);
                         ranges.RemoveAt(0);
                     }
                     int last=ranges.Count-1;
-                    if(last>0&&segment.SourceTo==1&&(1-ranges[last].Item1)*length<=.05)
+                    if(last>0&&segment.SourceTo==1&&(1-ranges[last].Item1)*length<=probeReach)
                     {
                         ranges[last-1]=Tuple.Create(ranges[last-1].Item1,ranges[last].Item2,ranges[last-1].Item3);
                         ranges.RemoveAt(last);
