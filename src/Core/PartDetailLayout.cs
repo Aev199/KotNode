@@ -41,8 +41,11 @@ namespace KotNode.Core
             if(plate.PipeEdge!=null)
             {
                 var edge=plate.PipeEdge;
-                var arc=ContourEdge.Create(plate.Outer[edge.EdgeIndex],plate.Outer[(edge.EdgeIndex+1)%plate.Outer.Count],edge.Bulge);
-                lines.Add("Дуговой вырез R"+Number(arc.Radius));
+                double stretch=edge.StretchX>1?edge.StretchX:1;
+                var a=plate.Outer[edge.EdgeIndex];var b=plate.Outer[(edge.EdgeIndex+1)%plate.Outer.Count];
+                var arc=ContourEdge.Create(new Point2(a.X/stretch,a.Y),new Point2(b.X/stretch,b.Y),edge.Bulge);
+                lines.Add(stretch>1?"Эллиптический вырез, полуоси "+FormatDimensions(arc.Radius*stretch,arc.Radius):
+                    "Дуговой вырез R"+Number(arc.Radius));
             }
             return string.Join("\n",lines);
         }

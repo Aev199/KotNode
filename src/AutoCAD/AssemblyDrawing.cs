@@ -236,7 +236,23 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            var solid=Extrude(ContourRing(p.StockContour()),p.Thickness);
+            bool oblique=p.PipeEdge?.StretchX>1;
+            Solid3d solid;
+            if(oblique)
+            {
+                solid=new Solid3d();
+                try
+                {
+                    using(var bottom=ContourRing(p.Contour()))
+                    using(var top=ContourRing(p.UpperContour()))
+                    {
+                        top.TransformBy(Matrix3d.Displacement(new Vector3d(0,0,p.Thickness)));
+                        solid.CreateLoftedSolid(new Entity[]{bottom,top},new Entity[0],null,new LoftOptions());
+                    }
+                }
+                catch{solid.Dispose();throw;}
+            }
+            else solid=Extrude(ContourRing(p.StockContour()),p.Thickness);
             try
             {
                 foreach(var hole in p.Holes)
@@ -245,7 +261,7 @@ namespace KotNode.AutoCAD
                 foreach(var hole in p.RoundHoles)
                     using(var cut=Extrude(new Circle(new Point3d(hole.Center.X,hole.Center.Y,0),Vector3d.ZAxis,hole.Radius),p.Thickness))
                         solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
-                if(p.SideBevel!=null)
+                if(p.SideBevel!=null&&!oblique)
                 {
                     TrimPlateSide(solid,p.Outer[0],p.Outer[3],p.Thickness,p.SideBevel.LeftShift,true);
                     TrimPlateSide(solid,p.Outer[1],p.Outer[2],p.Thickness,p.SideBevel.RightShift,false);

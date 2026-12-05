@@ -858,6 +858,17 @@ namespace KotNode.AutoCAD
                         // The shoulder lies at Z=100 and the trimmed strip starts at Z=5 on average.
                         Assert(Math.Abs(bevelBody.MassProperties.Volume-openBody.MassProperties.Volume-19000)<.01,
                             "Native ACIS flange relief opens onto the inclined end",log);
+                        double ellipseX=1.25*Math.Sqrt(150*150-80*80);
+                        var elliptical=new PartDefinition{Name="Лист по косой трубе",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<KotNode.Core.Point2>{
+                                new KotNode.Core.Point2(ellipseX,-80),new KotNode.Core.Point2(400,-80),
+                                new KotNode.Core.Point2(400,80),new KotNode.Core.Point2(ellipseX,80)},
+                                PipeEdge=new PlatePipeEdge{EdgeIndex=3,Bulge=-Math.Tan(Math.Asin(80.0/150)/2),StretchX=1.25},
+                                SideBevel=new PlateSideBevel{LeftShift=9}}};
+                        var ellipseBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,elliptical),OpenMode.ForRead);
+                        var ellipseBody=ellipseBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        Assert(Math.Abs(ellipseBody.MassProperties.Volume-elliptical.PolygonPlate.NetAreaMm2()*12)<.05,
+                            "Native loft of oblique pipe fit agrees with the contour volume",log);
                         var rib=new PartDefinition{Name="Ребро со скосами",Kind=PartKind.PolygonPlate,
                             PolygonPlate=new PolygonPlateShape{Thickness=12,
                                 Outer=new List<KotNode.Core.Point2>{new KotNode.Core.Point2(0,0),new KotNode.Core.Point2(200,0),

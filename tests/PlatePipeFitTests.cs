@@ -181,7 +181,40 @@ static class PlatePipeFitTests
         RejectWithoutChange(m,"negative radial gap is rejected");
         m=Example(true);m.Instances[0].Placement.Origin.Z=2;
         RejectWithoutChange(m,"the tube must span both broad faces");
-        m=Example(true);m.Instances[0].Placement.AxisY=new Vector3(0,.8,.6);
-        RejectWithoutChange(m,"nonperpendicular pipe is rejected");
+        m=Example(true);m.Instances[0].Placement.AxisY=new Vector3(.6,0,.8);
+        RejectWithoutChange(m,"pipe tilt outside local XZ is rejected");
+        foreach(bool left in new[]{true,false})
+        {
+            m=Example(left);
+            var pipe=m.Instances[0];
+            // Pipe axis is (.6,0,.8), centered at Z=0 in the plate.
+            pipe.Placement.AxisX=new Vector3(.8,0,-.6);
+            pipe.Placement.Origin=new Vector3(-300,0,-400);
+            ParametricEngine.Solve(m);
+            var plate=m.Parts[2].PolygonPlate;
+            Check(m.Schema==47&&Near(plate.PipeEdge.StretchX,1.25)&&
+                Near(left?plate.SideBevel.LeftShift:plate.SideBevel.RightShift,9),
+                "local XZ tilt produces an elliptical edge and a through-thickness shift");
+            foreach(var surface in new[]{plate.Contour(),plate.UpperContour()})
+            {
+                Check(surface.Points.Count>4,"elliptical contour is sampled to projection tolerance");
+            }
+            foreach(bool topFace in new[]{false,true})
+            {
+                double z=topFace?12:0;
+                var c=topFace?plate.UpperContour():plate.Contour();
+                var edge=left?3:1;
+                Check(c.Points.Where((p,i)=>c.EdgeKeys[i]=="outer:"+edge).All(p=>
+                    Near(Math.Pow((p.X-.75*z)/1.25,2)+p.Y*p.Y,22500,.001)),
+                    "both broad faces follow the same tilted cylinder");
+            }
+            var stored=Json.Copy(new NodeFamilyTemplate{Name="Косая труба",Mark=m});
+            var again=NodeFamilyLibrary.Instantiate(stored,"OBLIQUE",null,new Dictionary<string,double>{{"Diameter",360}});
+            Check(again.Mark.Parts[2].PolygonPlate.PipeEdge.StretchX==1.25&&
+                ParametricProjection.BuildStable(again.Mark,new RigidPlacement()).Curves.Count>0,
+                "oblique fitting survives family save and diameter override");
+            m.PlateFits.Clear();var before=Json.Write(m.Parts[2]);ParametricEngine.Solve(m);
+            Check(before==Json.Write(m.Parts[2]),"clearing the rule preserves the elliptical contour");
+        }
     }
 }

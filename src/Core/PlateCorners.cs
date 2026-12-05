@@ -145,6 +145,23 @@ namespace KotNode.Core
             void OuterVertex(int i)
             {
                 double bulge=shape.PipeEdge?.EdgeIndex==i?shape.PipeEdge.Bulge:0;
+                if(bulge!=0&&shape.PipeEdge.StretchX>1)
+                {
+                    double stretch=shape.PipeEdge.StretchX;
+                    var a=new Point2(ring[i].X/stretch,ring[i].Y);
+                    var b=new Point2(ring[(i+1)%ring.Count].X/stretch,ring[(i+1)%ring.Count].Y);
+                    var arc=ContourEdge.Create(a,b,bulge);
+                    double step=2*Math.Acos(Math.Max(-1,1-PlateContour.SagittaMm/(arc.Radius*stretch)));
+                    double required=Math.Ceiling(Math.Abs(arc.Sweep)/Math.Max(step,1e-12));
+                    Guard.Require(required<=2048,"Наклон трубы слишком велик для точности контура.");
+                    int count=Math.Max(2,(int)required);
+                    for(int j=0;j<count;j++)
+                    {
+                        var p=arc.PointAt((double)j/count);
+                        result.Add(new Point2(p.X*stretch,p.Y),"outer:"+i,"outer-v:"+i);
+                    }
+                    return;
+                }
                 result.Add(new Point2(ring[i].X,ring[i].Y),"outer:"+i,"outer-v:"+i,bulge);
             }
             if(corners.Count==0)

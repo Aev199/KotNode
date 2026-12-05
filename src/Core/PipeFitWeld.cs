@@ -12,7 +12,7 @@ namespace KotNode.Core
             PartInstance plate,PolygonPlateShape shape,bool top,int edgeIndex)
         {
             var result=new List<ModelWeldSegment>();
-            if(pipePart.Kind!=PartKind.Pipe||shape?.PipeEdge?.EdgeIndex!=edgeIndex||
+            if(pipePart.Kind!=PartKind.Pipe||shape?.PipeEdge?.EdgeIndex!=edgeIndex||shape.PipeEdge.StretchX>1||
                 MemberEndCuts.HasCuts(pipePart))return result;
 
             var relative=pipe.Placement.RelativeTo(plate.Placement);
