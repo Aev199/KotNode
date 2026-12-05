@@ -26,8 +26,63 @@ static class ReferenceBraceTests
         }),"ordered profiles stay in contact and their front flanges align");
     }
 
+    static void CheckObliqueBraces()
+    {
+        foreach(var preset in new[]{(Id:10,Rows:2,Stations:4,Angle:45,Mass:310.91),
+            (Id:11,Rows:4,Stations:5,Angle:40,Mass:357.82),(Id:12,Rows:2,Stations:4,Angle:40,Mass:239.98)})
+        {
+            var family=NodeFamilyLibrary.CreateReferenceBrace(preset.Id);
+            family.Validate();
+            var mark=family.Mark;
+            var tube=mark.Instances.Single(i=>mark.Parts.Single(p=>p.Id==i.PartId).Name=="Труба распорки");
+            var axis=tube.Placement.AxisX.Cross(tube.Placement.AxisY);
+            Check(mark.Parts.Count(p=>p.Kind==PartKind.IBeam)==preset.Rows&&Near(Math.Atan2(axis.Y,axis.X)*180/Math.PI,preset.Angle)&&
+                mark.PlateFits.Count==3*preset.Rows&&mark.Instances.Count(i=>mark.Parts.Any(p=>p.Id==i.PartId&&p.IncludeInSpec))==7+2*preset.Stations,
+                "oblique preset includes the correct stack, rib pattern, contact angle and wall supports");
+            Check(Math.Abs(AssemblyReporting.BuildMarkSpec(mark).TotalMassKg-preset.Mass)<.02,
+                "scheduled stock mass excludes contextual guard-wall components");
+            var states=mark.WeldConnectionRules.SelectMany(rule=>WeldConnections.Resolve(mark,rule)).Select(r=>r.State).ToList();
+            Check(states.Count==7&&states.All(state=>state==AnnotationReferenceState.Active),
+                "pipe end and both groups of gusset welds resolve at the preset angle");
+        }
+
+        var template=NodeFamilyLibrary.CreateReferenceBrace(10,new[]{"50Б1","70Ш1","55Б1"});
+        var familyCopy=NodeFamilyLibrary.Instantiate(Json.Copy(template),"MIX-OBLIQUE",null,
+            new System.Collections.Generic.Dictionary<string,double>{{"Alpha",35},{"Beta",10},{"Wall_D",760},{"Wall_pitch",1200}});
+        var variant=familyCopy.Mark;
+        CheckStack(variant,new[]{"50Б1","70Ш1","55Б1"});
+        foreach(var fit in variant.PlateFits)
+        {
+            var shelf=variant.Instances.Single(i=>i.Id==fit.TargetInstanceId);
+            var wall=variant.Instances.Single(i=>i.Id==fit.LeftInstanceId);
+            var shape=variant.Parts.Single(p=>p.Id==shelf.PartId).PolygonPlate;
+            var beam=variant.Instances.Single(i=>i.Id==fit.RightInstanceId);
+            var beamShape=variant.Parts.Single(p=>p.Id==beam.PartId).IBeam;
+            var perimeter=shape.Contour();
+            Check(perimeter.Points.Where((_,i)=>perimeter.EdgeKeys[i]=="outer:3").All(p=>
+            {
+                var pt=shelf.Placement.ToWorld(new Vector3(p.X,p.Y,0));
+                return Near(Math.Sqrt(Math.Pow(pt.X-wall.Placement.Origin.X,2)+Math.Pow(pt.Y-wall.Placement.Origin.Y,2)),380);
+            })&&Near(shelf.Placement.ToWorld(new Vector3(shape.Outer[1].X,0,0)).Y,-beamShape.Height),
+                "the fitted shelf tracks both resized wall pipe and the specific rear flange");
+        }
+        Check(variant.WeldConnectionRules.SelectMany(rule=>WeldConnections.Resolve(variant,rule))
+                .All(w=>w.State==AnnotationReferenceState.Active),
+            "the pipe-end and gusset contacts remain active after changing both angles");
+        var panel=variant.Parts.Single(p=>p.Name=="Опорный лист");
+        Check(panel.Plate.Length>=720/Math.Sin(35*Math.PI/180)&&template.Mark.Parameters.Single(p=>p.Name=="Wall_D").Value==630,
+            "changes in the variant do not propagate to the saved family");
+
+        variant.Parameters.Single(p=>p.Name=="Shelf_width").Value=900;
+        var before=Json.Write(variant);
+        bool rejected=false;
+        try{ParametricEngine.Solve(variant);}catch(System.IO.InvalidDataException){rejected=true;}
+        Check(rejected&&Json.Write(variant)==before,"an overwide cut is rejected without a partial rebuild");
+    }
+
     public static void Run()
     {
+        CheckObliqueBraces();
         foreach(var preset in new[]{(Id:4,Count:2,Profile:"55Б1",Mass:335.90),
             (Id:5,Count:3,Profile:"50Б1",Mass:213.94),(Id:6,Count:3,Profile:"55Б1",Mass:311.25)})
         {

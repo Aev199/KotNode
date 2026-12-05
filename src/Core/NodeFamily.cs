@@ -206,7 +206,10 @@ namespace KotNode.Core
                 CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.AlignedWebAndFlange),
                 CreateReferenceBrace(4),
                 CreateReferenceBrace(5),
-                CreateReferenceBrace(6)
+                CreateReferenceBrace(6),
+                CreateReferenceBrace(10),
+                CreateReferenceBrace(11),
+                CreateReferenceBrace(12)
             };
         }
 
