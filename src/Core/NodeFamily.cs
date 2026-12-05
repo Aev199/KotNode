@@ -38,6 +38,12 @@ namespace KotNode.Core
         public double? TitleOffsetX { get; set; }
         public double? TitleOffsetY { get; set; }
     }
+    public sealed class FamilyArrowSymbols
+    {
+        public string Drawing { get; set; }
+        public Dictionary<string,string> Handles { get; set; }=new Dictionary<string,string>();
+    }
+
     public sealed class NodeFamilyTemplate
     {
         public int Schema { get; set; }=1;
@@ -47,13 +53,31 @@ namespace KotNode.Core
         public string Description { get; set; }="";
         public AssemblyMark Mark { get; set; }=new AssemblyMark();
         public List<FamilyViewTemplate> Views { get; set; }=new List<FamilyViewTemplate>();
-        public bool IncludeSpecTable { get; set; }=true;
-        public bool IncludeVrsTable { get; set; }=true;
+        public FamilyArrowSymbols ArrowSymbols { get; set; }
+
+        // Include authored rules and dormant overrides; rendered content will be expanded again.
+        public IEnumerable<ViewLeader> AuthoredLeaders()
+        {
+            foreach(var view in Views??Enumerable.Empty<FamilyViewTemplate>())
+            {
+                foreach(var leader in view.Leaders??Enumerable.Empty<ViewLeader>())yield return leader;
+                foreach(var rule in view.AnnotationRules??Enumerable.Empty<AnnotationRule>())
+                {
+                    if(rule.Template?.Leader!=null)yield return rule.Template.Leader;
+                    foreach(var member in (rule.Members??new Dictionary<string,AnnotationRuleMember>()).Values)
+                        if(member.Edits?.Values?.Leader!=null)yield return member.Edits.Values.Leader;
+                }
+            }
+        }
 
         public void Validate()
         {
-            Guard.Require((Schema==1||Schema==2||Schema==3||Schema==4||Schema==5||Schema==6)&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
+            Guard.Require(Schema>=1&&Schema<=7&&Id!=Guid.Empty&&Guard.Text(Name)&&Mark!=null,"Неверные данные шаблона семейства.");
             Mark.Validate();
+            if(ArrowSymbols!=null)
+                Guard.Require(Schema>=7&&Guard.Text(ArrowSymbols.Drawing)&&ArrowSymbols.Handles!=null&&ArrowSymbols.Handles.Count>0&&
+                    ArrowSymbols.Handles.All(p=>ValidHandle(p.Key)&&ValidHandle(p.Value)),
+                    "Повреждены блоки стрелок семейства.");
             Guard.Require((Mark.WeldConnectionRules?.Count??0)==0||Schema>=5,"Правила сварных соединений требуют семейства версии 5.");
             if(Views!=null)foreach(var v in Views)
             {
@@ -78,6 +102,9 @@ namespace KotNode.Core
                 Guard.Require(Schema>=2||!anchors.Any(a=>a!=null&&a.ArrayRuleId!=Guid.Empty),"Роли массива требуют семейства версии 2 (Knot 0.3.15).");
             }
         }
+
+        static bool ValidHandle(string handle) =>
+            long.TryParse(handle,System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out var h)&&h>0;
     }
 
     public static class NodeFamilyLibrary
@@ -120,8 +147,13 @@ namespace KotNode.Core
                     if(old!=Guid.Empty)viewIds.Add(old,v.Id);
                 }
                 foreach(var v in copy.Views)AnnotationRules.RebindView(v.AnnotationRules,v.Id,viewIds);
-                foreach(var v in copy.Views)
-                    foreach(var leader in v.Leaders??new List<ViewLeader>()){leader.HasArrowOverride=false;leader.ArrowBlockHandle=null;}
+                foreach(var leader in copy.AuthoredLeaders())
+                {
+                    if(leader.HasArrowOverride&&copy.Schema>=7&&
+                       (string.IsNullOrEmpty(leader.ArrowBlockHandle)||copy.ArrowSymbols?.Handles?.ContainsKey(leader.ArrowBlockHandle)==true))continue;
+                    leader.HasArrowOverride=false;
+                    leader.ArrowBlockHandle=null;
+                }
                 foreach(var v in copy.Views)
                     foreach(var callout in v.SectionCallouts??new List<ViewSectionCallout>())
                     {

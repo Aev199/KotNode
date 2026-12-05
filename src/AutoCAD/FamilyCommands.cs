@@ -48,6 +48,7 @@ namespace KotNode.AutoCAD
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=chosen.Mark;
+                    FamilyManualGraphics.ImportArrows(doc.Database,chosen);
                     var refs=new Dictionary<Guid,BlockReference>();
                     var geomByPart=new Dictionary<Guid,ObjectId>();
                     foreach(var part in mark.Parts)
@@ -57,8 +58,6 @@ namespace KotNode.AutoCAD
                     // Normalize placements from inserted BlockReferences BEFORE computing view SourceHash
                     // so newly inserted views immediately match Signature(mark) with zero false [обновить] warnings.
                     AssemblyDrawing.Synchronize(doc.Database,tr,mark);
-                    double maxViewX=(mark.LayoutOrigin?.X??0)+1500,maxViewY=(mark.LayoutOrigin?.Y??0)+400;
-                    bool hasViewExt=false;
                     if(chosen.Views!=null)
                     {
                         foreach(var vt in chosen.Views)
@@ -82,41 +81,16 @@ namespace KotNode.AutoCAD
                             };
                             var vref=AssemblyViews.Create(doc.Database,tr,mark,refs,data,new Point3d(vt.OffsetX,vt.OffsetY,0));
                             FamilyManualGraphics.Import(doc.Database,tr,vref,vt.ManualGraphicsDwg);
-                            try
-                            {
-                                var ext=vref.GeometricExtents;
-                                if(!hasViewExt||ext.MaxPoint.X>maxViewX)maxViewX=ext.MaxPoint.X;
-                                if(!hasViewExt||ext.MaxPoint.Y>maxViewY)maxViewY=ext.MaxPoint.Y;
-                                hasViewExt=true;
-                            }
-                            catch { if(vt.OffsetX+1200>maxViewX)maxViewX=vt.OffsetX+1200; }
                         }
                     }
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
-                    double tableScale=mark.AnnotationScale??20;
-                    double tableX=maxViewX+600;
-                    double nextTableY=maxViewY;
-                    var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
-                    if(chosen.IncludeSpecTable)
-                    {
-                        var spec=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkSpec(mark));
-                        AssemblyDrawing.Write((DBDictionary)tr.GetObject(spec.ExtensionDictionary.IsNull?CreateExt(spec):spec.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=tableScale,SelfHandle=spec.Handle.ToString()},tr);
-                        nextTableY=AssemblyTableDrawing.PositionBelow(spec,tableScale).Y;
-                    }
-                    if(chosen.IncludeVrsTable)
-                    {
-                        var vrs=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkVrs(mark));
-                        AssemblyDrawing.Write((DBDictionary)tr.GetObject(vrs.ExtensionDictionary.IsNull?CreateExt(vrs):vrs.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="vrs",AnnotationScale=tableScale,SelfHandle=vrs.Handle.ToString()},tr);
-                    }
                     AssemblyDrawing.Save(doc.Database,tr,mark);
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
                 doc.Editor.Regen();
                 AssemblyCommands.RefreshPalette(doc);
-                doc.Editor.WriteMessage("\nСемейство «"+chosen.Name+"» (марка "+chosen.Mark.Code+") вставлено с видами и таблицами. Изменяйте параметры через NAPARAMS.");
+                doc.Editor.WriteMessage("\nСемейство «"+chosen.Name+"» (марка "+chosen.Mark.Code+") вставлено. Изменяйте параметры через NAPARAMS.");
             }
             catch(System.Exception ex)
             {
@@ -124,8 +98,6 @@ namespace KotNode.AutoCAD
                 doc.Editor.WriteMessage("\nСемейства: "+ex.Message+"\nЖурнал: "+log);
             }
         }
-        static ObjectId CreateExt(Entity e){e.CreateExtensionDictionary();return e.ExtensionDictionary;}
-
         [CommandMethod("NAFAMILYSAVE",CommandFlags.Modal)]
         public void SaveFamily()
         {
@@ -172,11 +144,12 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
-                        Schema=entries.Any(e=>e.Data.SinglePartDetail)?6:(m.WeldConnectionRules?.Count??0)>0||entries.Any(e=>(e.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||(e.Data.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty))?5:entries.Any(e=>(e.Data.AnnotationRules?.Count??0)>0)?4:3,
+                        Schema=7,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views
                     };
+                    template.ArrowSymbols=FamilyManualGraphics.ExportArrows(doc.Database,tr,template);
                     tr.Commit();
                 }
                 using(var f=new Fields("Сохранить параметрическое семейство"))

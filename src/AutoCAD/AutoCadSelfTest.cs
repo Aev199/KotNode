@@ -32,6 +32,41 @@ namespace KotNode.AutoCAD
             finally{HostApplicationServices.WorkingDatabase=prev;}
         }
 
+        static void CheckFamilyPresentation(List<string> log)
+        {
+            var source=NodeFamilyLibrary.BuiltIn()[0];
+            source.Schema=7;
+            NodePlacement.PlaceFamily(source,new Vector3(4000,3000,0));
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var bt=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                    var arrow=new BlockTableRecord{Name="KnotTestArrow"};
+                    bt.Add(arrow);tr.AddNewlyCreatedDBObject(arrow,true);
+                    var line=new Line(Point3d.Origin,new Point3d(1,1,0));
+                    arrow.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+                    source.Views[0].Leaders.Add(new ViewLeader{HasArrowOverride=true,ArrowBlockHandle=arrow.Handle.ToString(),
+                        Target=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=source.Mark.Instances[0].Id,Axis=0,Sign=1}});
+                    source.ArrowSymbols=FamilyManualGraphics.ExportArrows(db,tr,source);
+                    tr.Commit();
+                }
+            });
+            var variant=NodeFamilyLibrary.Instantiate(KotNode.Core.Json.Copy(source),"TEST-VARIANT",null,new Dictionary<string,double>{{"D",900}});
+            NodePlacement.PlaceFamily(variant,new Vector3(18000,12000,0));
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    FamilyManualGraphics.ImportArrows(db,variant);
+                    var handle=variant.Views[0].Leaders.Single().ArrowBlockHandle;
+                    var id=db.GetObjectId(false,new Handle(Convert.ToInt64(handle,16)),0);
+                    var block=(BlockTableRecord)tr.GetObject(id,OpenMode.ForRead);
+                    Assert(block.Cast<ObjectId>().Any(e=>tr.GetObject(e,OpenMode.ForRead) is Line),
+                        "Native custom arrow symbol transferred into a different DWG",log);
+                    tr.Commit();
+                }
+            });
+        }
+
         static void CheckContourLayout(List<string> log)
         {
             using(var db=new Database(true,true))WithDatabase(db,_=>{
@@ -386,6 +421,7 @@ namespace KotNode.AutoCAD
                 });
 
                 CheckContourLayout(log);
+                CheckFamilyPresentation(log);
                 CheckGeneratedBlockCleanup(log);
                 CheckArrayAnnotations(log);
                 CheckRuleRecovery(log);

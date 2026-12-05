@@ -107,6 +107,16 @@ static class AnnotationRuleTests
         Check(!firstExpansion.Dimensions.Select(d=>d.Id).Intersect(secondExpansion.Dimensions.Select(d=>d.Id)).Any(),"two instances of one family have independent generated annotation IDs");
         Check(firstExpansion.Dimensions.Count==99&&firstExpansion.Dimensions.Single(d=>d.Id==firstView.AnnotationRules[0].Members["9:9"].Id).OffsetY==123,"family insertion preserves dormant edits and suppressed results");
         Check(firstExpansion.Leaders.All(l=>!l.HasArrowOverride&&l.ArrowBlockHandle==null),"family insertion clears native arrow handles from individual overrides");
+        var portable=Json.Copy(family);portable.Schema=7;
+        portable.ArrowSymbols=new FamilyArrowSymbols{Drawing="cGF5bG9hZA==",Handles=new Dictionary<string,string>{{"AB","BA"}}};
+        var portableView=portable.Views.Single();
+        portableView.Leaders.Add(new ViewLeader{Target=Anchor(rib.Id),HasArrowOverride=true});
+        var portableCopy=NodeFamilyLibrary.Instantiate(Json.Copy(portable),"У-3",null);
+        var insertedView=portableCopy.Views.Single();
+        var portableExpansion=AnnotationRules.Expand(portableCopy.Mark,insertedView.Id,insertedView.AnnotationRules);
+        Check(portableExpansion.Leaders.Single(l=>l.Id==insertedView.AnnotationRules[1].Members["9:9"].Id).ArrowBlockHandle=="AB"&&
+            insertedView.Leaders.Single().HasArrowOverride&&insertedView.Leaders.Single().ArrowBlockHandle==null,
+            "portable family preserves arrow overrides for array members and explicit default arrows");
         firstView.AnnotationRules[0].Template.Dimension.OffsetY=250;
         AnnotationRules.Expand(first.Mark,firstView.Id,firstView.AnnotationRules);
         Check(secondView.AnnotationRules[0].Template.Dimension.OffsetY==90&&familyView.AnnotationRules[0].Template.Dimension.OffsetY==90,"editing one family instance leaves another and source template unchanged");
@@ -126,7 +136,7 @@ static class AnnotationRuleTests
         var inserted=NodeFamilyLibrary.Instantiate(linked,"У-3","Разрез");
         Check(inserted.Views[0].AnnotationRules.Last().Template.Callout.TargetViewId==inserted.Views[1].Id,"rule callout targets follow remapped family view IDs");
         old=Json.Copy(family);old.Mark.Schema=29;Reject(old.Validate,"old model schema cannot silently carry new rules");
-        old=Json.Copy(family);old.Schema=7;Reject(old.Validate,"future family schema rejected");
+        old=Json.Copy(family);old.Schema=8;Reject(old.Validate,"future family schema rejected");
         var bad=Json.Copy(rule);bad.Schema=2;before=Json.Write(bad);Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"future rule schema rejected");Check(before==Json.Write(bad),"rejected rule is not mutated");
         bad=Json.Copy(rule);bad.OwnerViewId=Guid.NewGuid();Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"rule with wrong view owner rejected");
         bad=Json.Copy(rule);bad.Members["9:9"].Edits.Fields.Add("Id");Reject(()=>AnnotationRules.Expand(mark,view,new[]{bad}),"identity cannot be overridden as a manual property");

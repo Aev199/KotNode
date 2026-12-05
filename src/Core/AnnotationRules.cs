@@ -366,7 +366,6 @@ namespace KotNode.Core
             {
                 rule.OwnerViewId=viewId;
                 Action<AnnotationTemplate> remap=t=>{
-                    if(t?.Leader!=null){t.Leader.HasArrowOverride=false;t.Leader.ArrowBlockHandle=null;}
                     if(t?.Callout!=null&&t.Callout.TargetViewId!=Guid.Empty)
                     {Guard.Require(viewIds.TryGetValue(t.Callout.TargetViewId,out var id),"Разрез правила ссылается на вид вне семейства.");t.Callout.TargetViewId=id;}
                 };

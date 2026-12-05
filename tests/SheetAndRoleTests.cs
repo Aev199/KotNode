@@ -64,6 +64,9 @@ static class SheetAndRoleTests
         Check(a.Parts[0].Position=="19"&&b.Parts[0].Position=="1","sheet registry does not overwrite local family positions");
         var items=SheetNumbering.Items(drawing,sheet);
         Check(items.Count==1&&items[0].Count==3,"sheet specification sums all instances across nodes with shared internal IDs");
+        var vrs=SheetNumbering.SteelConsumption(drawing,sheet);
+        Check(vrs.Rows[2][2]=="3"&&Math.Abs(vrs.TotalMassKg-3*a.Parts[0].UnitMassKg())<1e-8,
+            "sheet steel consumption totals both nodes even with identical internal IDs");
         b.Parts[0].Plate.Thickness=20;SheetNumbering.Refresh(drawing);
         string separate=SheetNumbering.Positions(drawing,b)[instance.PartId];
         Check(separate!="19"&&SheetNumbering.Positions(drawing,a)[instance.PartId]=="19","geometry change splits one node without renumbering its neighbour");
@@ -82,6 +85,16 @@ static class SheetAndRoleTests
         var c=Json.Copy(a);c.Id=Guid.NewGuid();c.Code="В";c.Parts[0].Plate.Thickness=40;drawing.Nodes.Add(c);
         var second=new DrawingSheet{Name="Лист 2",NodeIds=new List<Guid>{c.Id}};drawing.Sheets.Add(second);SheetNumbering.Refresh(drawing);drawing.Validate();
         Check(SheetNumbering.Positions(drawing,c)[instance.PartId]=="19","independent sheets have independent numbering scopes");
+        var vrsWithOtherSheet=SheetNumbering.SteelConsumption(drawing,sheet);
+        Check(vrsWithOtherSheet.Rows.Count==6&&Math.Abs(vrsWithOtherSheet.TotalMassKg-spec.TotalMassKg)<1e-8,
+            "steel consumption groups different profiles and agrees with only its own sheet specification");
+        b.Parts[0].Plate.Thickness=20;
+        double changedMass=SheetNumbering.SteelConsumption(drawing,sheet).TotalMassKg;
+        Check(changedMass>vrsWithOtherSheet.TotalMassKg,"changing an included node updates the sheet consumption");
+        sheet.NodeIds.Remove(b.Id);
+        Check(Math.Abs(SheetNumbering.SteelConsumption(drawing,sheet).TotalMassKg-a.Parts[0].UnitMassKg())<1e-8,
+            "removing a node from a sheet removes all of its steel consumption");
+        sheet.NodeIds.Add(b.Id);
         second.NodeIds.Add(a.Id);Reject(drawing.Validate,"one node cannot silently belong to two sheet scopes");second.NodeIds.Remove(a.Id);
         var legacy=Json.Copy(drawing);legacy.Schema=1;Reject(legacy.Validate,"old schema cannot drop the sheet registry");
         drawing.Remove(c.Id);Check(!drawing.Sheets[1].NodeIds.Contains(c.Id),"node deletion removes sheet membership and preserves registry history");

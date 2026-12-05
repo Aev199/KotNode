@@ -97,6 +97,20 @@ namespace KotNode.Core
             rows.Add(new[]{"","","Итого:","","",mass.ToString("0.00",CultureInfo.InvariantCulture),""});
             return new TablePlan{Title=rows[0][0],Rows=rows,ColumnWidths=new[]{5.0,23.0,19.0,5.5,11.5,9.0,9.5},MergedRows=new[]{0},TotalMassKg=mass};
         }
+        public static TablePlan SteelConsumption(DrawingNodes drawing,DrawingSheet sheet)
+        {
+            var summary=Items(drawing,sheet).Select(item=>new VrsSummaryRow
+                {
+                    Profile=AssemblyReporting.VrsProfile(item.Part),
+                    Material=(item.Part.Material??"").Trim(),
+                    DetailCount=item.Count,
+                    MassKg=item.Part.UnitMassKg()*item.Count
+                })
+                .GroupBy(s=>s.Profile+"|"+s.Material,StringComparer.OrdinalIgnoreCase)
+                .Select(g=>new VrsSummaryRow{Profile=g.First().Profile,Material=g.First().Material,
+                    DetailCount=g.Sum(s=>s.DetailCount),MassKg=g.Sum(s=>s.MassKg)});
+            return AssemblyReporting.BuildVrs("Ведомость расхода стали — "+sheet.Name,summary);
+        }
         public static Dictionary<int,int> Renumber(DrawingNodes drawing,DrawingSheet sheet)
         {
             var active=Items(drawing,sheet).Select(i=>i.Number).ToList();var mapping=active.Select((n,i)=>new{Old=n,New=i+1}).ToDictionary(p=>p.Old,p=>p.New);
