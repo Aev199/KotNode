@@ -34,7 +34,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43 || Schema == 44) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -144,7 +144,8 @@ namespace KotNode.Core
             var copy = Json.Copy(replacement);
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
-            Guid? mirrored=copy.Kind==PartKind.IBeam?draft.WalerSplice?.MirrorProfileEdit(draft,copy.Id,copy.IBeam):null;
+            Guid? mirrored=copy.Kind==PartKind.IBeam?(draft.WalerSplice?.MirrorProfileEdit(draft,copy.Id,copy.IBeam)??
+                draft.WalerCorner?.MirrorProfileEdit(draft,copy.Id,copy.IBeam)):null;
             if(copy.Kind==PartKind.IBeam&&copy.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
             if(copy.HasPlatePipeEdge)draft.Schema=Math.Max(draft.Schema,39);
             if(copy.HasMovingPlateCorners)draft.Schema=Math.Max(draft.Schema,38);
@@ -224,7 +225,7 @@ namespace KotNode.Core
             var removed=new HashSet<Guid>(ids);
             KotNode.Core.PlateFits.RemoveReferencesTo(this,removed);
             if(WalerSplice?.ContainsAny(removed)==true)WalerSplice=null;
-            if(WalerCorner?.Members.Any(removed.Contains)==true)WalerCorner=null;
+            if(WalerCorner?.RemoveReferences(removed)==true)WalerCorner=null;
             PlacementRules?.RemoveAll(r=>r!=null&&(removed.Contains(r.TargetInstanceId)||removed.Contains(r.ReferenceInstanceId)));
         }
 

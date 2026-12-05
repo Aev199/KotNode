@@ -364,8 +364,8 @@ static class ParametricProjectionTests
         Rejected(()=>ParametricEngine.Solve(cyclic),"cyclic parameter dependency rejected");
         // --- Stage 9: Built-in Parametric Families, Live Re-Solve & Roundtrip Persistence ---
         var families=NodeFamilyLibrary.BuiltIn();
-        Check(families.Count(f=>f.Mark.WalerSplice!=null)==2&&families.Count(f=>f.Mark.WalerCorner!=null)==2,
-            "built-in families include two longitudinal and two corner waler variants");
+        Check(families.Count(f=>f.Mark.WalerSplice!=null)==2&&families.Count(f=>f.Mark.WalerCorner!=null)==4,
+            "built-in families include two longitudinal and four corner waler variants");
         // Test 3D multi-plane junction angles (Alpha in plan + Beta in elevation) driving plate length, gusset polygon contour, and stiffener count
         var waler90=NodeFamilyLibrary.Instantiate(families[3],"У-04-90","Узел 90°",new Dictionary<string,double>{{"Alpha",90},{"Beta",0}});
         var waler45=NodeFamilyLibrary.Instantiate(families[3],"У-04-45","Узел 45°/20°",new Dictionary<string,double>{{"Alpha",45},{"Beta",20}});

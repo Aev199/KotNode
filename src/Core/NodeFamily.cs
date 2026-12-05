@@ -196,7 +196,9 @@ namespace KotNode.Core
                 CreateLongitudinalWalerSpliceFamily(2),
                 CreateLongitudinalWalerSpliceFamily(3),
                 CreateWalerCornerFamily(2),
-                CreateWalerCornerFamily(3)
+                CreateWalerCornerFamily(3),
+                CreateWalerCornerFamily(2,true),
+                CreateWalerCornerFamily(3,true)
             };
         }
 
@@ -418,10 +420,10 @@ namespace KotNode.Core
             };
         }
 
-        static NodeFamilyTemplate CreateWalerCornerFamily(int count)
+        static NodeFamilyTemplate CreateWalerCornerFamily(int count,bool mountingCovers=false)
         {
-            string name="Угловой стык пояса из "+count+" двутавров";
-            var mark=new AssemblyMark{Code="У-УГОЛ-"+count,Name=name};
+            string name="Угловой стык пояса из "+count+" двутавров"+(mountingCovers?" с монтажными накладками":"");
+            var mark=new AssemblyMark{Code="У-УГОЛ-"+count+(mountingCovers?"-Н":""),Name=name};
             var corner=new WalerCorner{Angle="Angle"};
             mark.Parameters.Add(new MarkParameter{Name="Angle",Label="Угол между ветвями",Value=90,Unit="град",Group="Стык"});
             foreach(var branch in new[]{corner.First,corner.Second})
@@ -444,12 +446,32 @@ namespace KotNode.Core
                 }
             }
             mark.Schema=42;
+            if(mountingCovers)
+            {
+                var covers=new WalerCornerCovers{OverlapA="Cover_A",OverlapB="Cover_B",FlangeClearance="Cover_inset",Thickness="Cover_t"};
+                void Input(string key,string label,double value)
+                    =>mark.Parameters.Add(new MarkParameter{Name=key,Label=label,Value=value,Unit="мм",Group="Монтажные накладки"});
+                Input(covers.OverlapA,"Нахлёст на ветвь А от её торца",100);
+                Input(covers.OverlapB,"Нахлёст на ветвь Б от её торца",100);
+                Input(covers.FlangeClearance,"Просвет от накладки до полки",8);
+                Input(covers.Thickness,"Толщина накладок",12);
+                for(int row=1;row<=count;row++)
+                {
+                    var plate=mark.AddPart(new PartDefinition{Name="Монтажная накладка, ряд "+row,Position=row.ToString(),
+                        Kind=PartKind.RectangularPlate,IncludeInSpec=true,Material="С255",
+                        Plate=new RectangularPlateShape{Length=200,Width=200,Thickness=12}},new RigidPlacement());
+                    covers.Plates.Add(plate.Id);
+                }
+                corner.Covers=covers;
+                mark.Schema=44;
+            }
             mark.WalerCorner=corner;
             ParametricEngine.Solve(mark);
             return new NodeFamilyTemplate
             {
                 Name=name,Category="Стыки поясов",
-                Description="Две ветви пояса с общей плоскостью подрезки по биссектрисе. Отступы и просветы задаются отдельно для каждой ветви.",
+                Description=mountingCovers?"Две ветви с горизонтальными стенками. Монтажные накладки располагаются на стенках парных рядов.":
+                    "Две ветви пояса с общей плоскостью подрезки по биссектрисе. Отступы и просветы задаются отдельно для каждой ветви.",
                 Mark=mark,
                 Views=new List<FamilyViewTemplate>
                 {

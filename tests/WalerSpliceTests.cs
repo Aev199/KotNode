@@ -40,7 +40,7 @@ static class WalerSpliceTests
 
     static void Corners()
     {
-        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner!=null).ToList();
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner!=null&&f.Mark.WalerCorner.Covers==null).ToList();
         Check(families.Select(f=>f.Mark.WalerCorner.First.Beams.Count).SequenceEqual(new[]{2,3}),"both corner package sizes are offered");
         var variant=NodeFamilyLibrary.Instantiate(families.Last(),"C","Угловой стык",new Dictionary<string,double>{
             {"Angle",63},{"Setback_A",12},{"Setback_B",27},{"Row_gap_A",16},{"L_B",1950}});
@@ -76,6 +76,64 @@ static class WalerSpliceTests
         bool rejected=false;
         try{ParametricEngine.Solve(reopened);}catch(InvalidDataException){rejected=true;}
         Check(rejected&&Json.Write(reopened)==before,"corner with no retained stock rejects the edits atomically");
+    }
+
+    static void MountingCovers()
+    {
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner?.Covers!=null).ToList();
+        Check(families.Select(f=>f.Mark.WalerCorner.Covers.Plates.Count).SequenceEqual(new[]{2,3}),
+            "mounting-cover families provide two and three vertically stacked rows");
+        foreach(var family in families)
+        {
+            var variant=NodeFamilyLibrary.Instantiate(Json.Copy(family),"COVER",null,new Dictionary<string,double>{
+                {"Angle",116},{"Setback_A",12},{"Setback_B",25},{"Cover_A",70},{"Cover_B",105},{"Cover_t",16}});
+            var mark=variant.Mark;
+            var corner=mark.WalerCorner;
+            double previousZ=double.NegativeInfinity;
+            foreach(var plateId in corner.Covers.Plates)
+            {
+                int row=corner.Covers.Plates.IndexOf(plateId);
+                var a=Instance(mark,corner.First.Beams[row]).Placement;
+                var b=Instance(mark,corner.Second.Beams[row]).Placement;
+                var plate=Part(mark,plateId).Plate;
+                var placement=Instance(mark,plateId).Placement;
+                Check(Near(a.AxisX.Z,1)&&Near(b.AxisX.Z,1)&&Near(placement.Origin.Z,a.Origin.Z+Part(mark,corner.First.Beams[row]).IBeam.WebThickness/2)&&
+                    Near(placement.Origin.Z,b.Origin.Z+Part(mark,corner.Second.Beams[row]).IBeam.WebThickness/2)&&placement.Origin.Z>previousZ,
+                    "each cover sits on the top surface of both horizontal webs of its own row");
+                var normal=new Vector3(Math.Sin(58*Math.PI/180),-Math.Cos(58*Math.PI/180),0);
+                Check(Near(normal.Dot(placement.Origin),82)&&Near(normal.Dot(placement.ToWorld(new Vector3(0,plate.Width,0))),-130)&&
+                    Near(plate.Width,212)&&Near(plate.Thickness,16),"cover crosses both setbacks and retains independent specified overlaps");
+                previousZ=placement.Origin.Z;
+            }
+            var beam=Part(mark,corner.First.Beams[0]);
+            var modified=Json.Copy(beam);
+            modified.EndCuts.Start=null;
+            string profile=beam.IBeam.Profile=="50Б1"?"55Б1":"50Б1";
+            modified.IBeam=BeamCatalog.Create(profile,beam.IBeam.Length);
+            var geometryBefore=Part(mark,corner.Covers.Plates[0]).Plate.Length;
+            mark.ReplaceDefinition(beam.Id,modified);
+            ParametricEngine.Solve(mark);
+            Check(Part(mark,corner.Second.Beams[0]).IBeam.Profile==profile&&
+                !Near(Part(mark,corner.Covers.Plates[0]).Plate.Length,geometryBefore),
+                "editing either beam changes the paired profile and resizes its cover");
+            Check(mark.Specification().Count==corner.Covers.Plates.Count&&
+                Near(mark.Specification().Sum(r=>r.TotalMassKg),corner.Covers.Plates.Sum(id=>Part(mark,id).UnitMassKg())),
+                "only mounting plates enter the takeoff at their solved dimensions");
+            NodePlacement.PlaceFamily(variant,new Vector3(14300,5210,0));
+            var stored=Json.Copy(variant).Mark;ParametricEngine.Solve(stored);
+            Check(corner.Covers.Plates.All(id=>Near(Instance(mark,id).Placement.Origin.X,Instance(stored,id).Placement.Origin.X)),
+                "cover identities and placement survive family serialization and relocation");
+            var old=Json.Copy(stored);old.Schema=43;
+            bool rejected=false;try{old.Validate();}catch(InvalidDataException){rejected=true;}
+            Check(rejected,"older schema cannot silently discard covers");
+            var removed=stored.WalerCorner.Covers.Plates[0];stored.RemoveInstance(removed);ParametricEngine.Solve(stored);
+            Check(stored.WalerCorner.Covers.Plates[0]==Guid.Empty&&stored.Specification().Count==corner.Covers.Plates.Count-1,
+                "removing one mounting plate preserves the other rows and corner geometry");
+            stored.Parameters.Single(p=>p.Name=="Cover_A").Value=3000;
+            var before=Json.Write(stored);rejected=false;
+            try{ParametricEngine.Solve(stored);}catch(InvalidDataException){rejected=true;}
+            Check(rejected&&Json.Write(stored)==before,"an oversized cover is rejected without partial changes");
+        }
     }
 
     public static void Run()
@@ -154,5 +212,6 @@ static class WalerSpliceTests
             Check(mark.WalerSplice==null,"erasing a member releases the group without dangling references");
         }
         Corners();
+        MountingCovers();
     }
 }

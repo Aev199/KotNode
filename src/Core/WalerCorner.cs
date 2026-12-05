@@ -19,9 +19,36 @@ namespace KotNode.Core
         public string Angle { get; set; }="90";
         public WalerCornerBranch First { get; set; }=new WalerCornerBranch();
         public WalerCornerBranch Second { get; set; }=new WalerCornerBranch();
+        public WalerCornerCovers Covers { get; set; }
 
-        internal IEnumerable<Guid> Members => First.Beams.Concat(Second.Beams);
+        IEnumerable<Guid> Beams=>First.Beams.Concat(Second.Beams);
+        internal IEnumerable<Guid> Members=>Beams.Concat((Covers?.Plates??Enumerable.Empty<Guid>()).Where(id=>id!=Guid.Empty));
         public bool ControlsPlacement(Guid id)=>Members.Contains(id);
+        public bool PairsProfile(Guid id)=>Covers!=null&&Beams.Contains(id);
+
+        internal bool RemoveReferences(HashSet<Guid> removed)
+        {
+            if(Beams.Any(removed.Contains))return true;
+            if(Covers!=null)
+                for(int i=0;i<Covers.Plates.Count;i++)
+                    if(removed.Contains(Covers.Plates[i]))Covers.Plates[i]=Guid.Empty;
+            return false;
+        }
+
+        internal Guid? MirrorProfileEdit(AssemblyMark mark,Guid edited,IBeamShape beam)
+        {
+            if(Covers==null)return null;
+            var editedInstance=mark.Instances.SingleOrDefault(i=>i.PartId==edited&&Beams.Contains(i.Id));
+            if(editedInstance==null)return null;
+            int index=First.Beams.IndexOf(editedInstance.Id);
+            var mateId=index>=0?Second.Beams[index]:First.Beams[Second.Beams.IndexOf(editedInstance.Id)];
+            var mate=mark.Parts.Single(p=>p.Id==mark.Instances.Single(i=>i.Id==mateId).PartId);
+            double length=mate.IBeam.Length;
+            mate.IBeam=Json.Copy(beam);
+            mate.IBeam.Length=length;
+            if(mate.EndCuts!=null)mate.EndCuts.Start=null;
+            return mate.Id;
+        }
 
         internal void Validate(AssemblyMark mark)
         {
@@ -33,12 +60,12 @@ namespace KotNode.Core
                 Guard.Require(Guard.Text(branch.Reach)&&Guard.Text(branch.Setback)&&Guard.Text(branch.RowGap),
                     "Не заданы длина ветви, отступ от стыка или просвет между двутаврами.");
             var owned=new HashSet<Guid>(Members);
-            Guard.Require(owned.Count==First.Beams.Count+Second.Beams.Count,"Один двутавр указан в нескольких рядах углового стыка.");
+            Guard.Require(owned.Count==Members.Count(),"Деталь указана в нескольких рядах углового стыка.");
             Guard.Require(!(mark.WalerSplice?.ContainsAny(owned)??false)&&
                 !(mark.PlacementRules?.Any(r=>r!=null&&owned.Contains(r.TargetInstanceId))??false)&&
                 !(mark.EndPlaneLinks?.Any(r=>r!=null&&r.Start&&owned.Contains(r.MemberInstanceId))??false),
                 "Положение двутавра или его торец одновременно управляется другим правилом.");
-            foreach(var id in owned)
+            foreach(var id in Beams)
             {
                 var instance=mark.Instances.SingleOrDefault(i=>i.Id==id);
                 Guard.Require(instance!=null,"Двутавр углового стыка отсутствует.");
@@ -49,6 +76,7 @@ namespace KotNode.Core
                     (b.Property=="IBeam.Length"||(b.Property??"").StartsWith("EndCuts.Start.",StringComparison.Ordinal)))??false),
                     "Длина двутавра или его торец уже управляется угловым стыком.");
             }
+            Covers?.Validate(mark,this);
         }
 
         internal void Apply(AssemblyMark mark,IDictionary<string,double> values,SolveReport report)
@@ -62,6 +90,7 @@ namespace KotNode.Core
             var normal=bisector.Cross(up);
             PlaceBranch(mark,First,new Vector3(1,0,0),up,bisector,normal,1,values,report);
             PlaceBranch(mark,Second,new Vector3(Math.Cos(radians),Math.Sin(radians),0),up,bisector,normal,-1,values,report);
+            Covers?.Apply(mark,this,bisector,normal,values,report);
         }
 
         void PlaceBranch(AssemblyMark mark,WalerCornerBranch branch,Vector3 along,Vector3 up,Vector3 bisector,
@@ -78,18 +107,21 @@ namespace KotNode.Core
             var parts=instances.Select(i=>mark.Parts.Single(p=>p.Id==i.PartId)).ToList();
             double edge=-(parts.Sum(p=>p.IBeam.Width)+rowGap*(parts.Count-1))/2;
             var plane=new RigidPlacement{Origin=Scale(normal,side*setback),AxisX=bisector,AxisY=up}.InParent(Frame);
+            bool horizontalWeb=Covers!=null;
+            var axisX=horizontalWeb?up:across;
+            var axisY=horizontalWeb?Scale(across,-1):up;
             for(int i=0;i<parts.Count;i++)
             {
                 var part=parts[i];
                 double width=part.IBeam.Width;
-                var center=Scale(across,side*(edge+width/2));
+                var center=horizontalWeb?Scale(up,edge+width/2):Scale(across,side*(edge+width/2));
                 edge+=width+rowGap;
-                double slope=-normal.Dot(across)/normalAlong;
+                double span=MemberEndCuts.Support(part,-normal.Dot(axisX)/normalAlong,-normal.Dot(axisY)/normalAlong);
                 double joint=(side*setback-normal.Dot(center))/normalAlong;
-                double stockStart=joint-width/2*Math.Abs(slope);
-                Guard.Require(Guard.Finite(stockStart)&&reach>joint+width/2*Math.Abs(slope)+1e-5,
+                double stockStart=joint-span;
+                Guard.Require(Guard.Finite(stockStart)&&reach>joint+span+1e-5,
                     "Стык выходит за длину ветви. Увеличьте длину либо измените угол или отступ.");
-                var placement=new RigidPlacement{Origin=NodePlacement.Add(center,Scale(along,stockStart)),AxisX=across,AxisY=up}.InParent(Frame);
+                var placement=new RigidPlacement{Origin=NodePlacement.Add(center,Scale(along,stockStart)),AxisX=axisX,AxisY=axisY}.InParent(Frame);
                 part.IBeam.Length=reach-stockStart;
                 if(part.EndCuts==null)part.EndCuts=new MemberEndTreatment();
                 part.EndCuts.Start=MemberEndCuts.FromPlane(part,placement,plane,true);
@@ -99,6 +131,6 @@ namespace KotNode.Core
             }
         }
 
-        static Vector3 Scale(Vector3 value,double factor)=>new Vector3(value.X*factor,value.Y*factor,value.Z*factor);
+        internal static Vector3 Scale(Vector3 value,double factor)=>new Vector3(value.X*factor,value.Y*factor,value.Z*factor);
     }
 }

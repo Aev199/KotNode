@@ -484,7 +484,7 @@ namespace KotNode.Core
             EndPlaneLinks.ClearDerivedCuts(draft);
             if(draft.WalerCorner!=null)
             {
-                draft.Schema=Math.Max(draft.Schema,42);
+                draft.Schema=Math.Max(draft.Schema,draft.WalerCorner.Covers!=null?44:42);
                 draft.WalerCorner.Apply(draft,report.Values,report);
             }
             // Validate final dimensions together, never transient combinations.

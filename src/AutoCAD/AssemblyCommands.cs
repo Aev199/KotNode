@@ -114,7 +114,7 @@ namespace KotNode.AutoCAD
                     f.Number("Длина, мм","l",part.Plate.Length);
                     f.Number("Ширина, мм","w",part.Plate.Width);
                     f.Number("Толщина, мм","t",part.Plate.Thickness);
-                    if(spliceMember)
+                    if(spliceMember||cornerMember)
                     {
                         f.EnabledField("l",false);f.EnabledField("w",false);f.EnabledField("t",false);
                     }
@@ -1558,7 +1558,7 @@ namespace KotNode.AutoCAD
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
             bool cornerMember=m.WalerCorner?.ControlsPlacement(instance.Id)==true;
             if(cornerMember&&part.EndCuts!=null)part.EndCuts.Start=null;
-            if(!EditForm(part,m.WalerSplice?.ControlsPlacement(instance.Id)==true,cornerMember))return;
+            if(!EditForm(part,m.WalerSplice?.ControlsPlacement(instance.Id)==true||m.WalerCorner?.PairsProfile(instance.Id)==true,cornerMember))return;
             m.ReplaceDefinition(part.Id,part);
             if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||m.WalerSplice!=null||m.WalerCorner!=null||BeamFlangeNotches.HasCuts(part))
             {
