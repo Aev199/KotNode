@@ -56,5 +56,22 @@ static class BeamCatalogAndDetailTests
         var family=new NodeFamilyTemplate{Schema=6,Name="Эскиз",Mark=mark,Views=new List<FamilyViewTemplate>{new FamilyViewTemplate{Name="Поз.7",SinglePartDetail=true,IncludedPartIds=new List<Guid>{p.Id}}}};
         var restored=NodeFamilyLibrary.Instantiate(Json.Read<NodeFamilyTemplate>(Json.Write(family)),"A","A");
         Check(restored.Views[0].SinglePartDetail&&ViewComposition.Scene(restored.Mark,restored.Views[0].IncludedPartIds,true).Instances.Count==1,"single-part detail survives family save and insertion");
+        var drilled=new PartDefinition{Name="Лист с отверстиями",Kind=PartKind.PolygonPlate,
+            PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<Point2>{
+                new Point2(0,0),new Point2(300,0),new Point2(300,200),new Point2(0,200)},
+                RoundHoles=new List<RoundHole>{new RoundHole{Center=new Point2(60,80),Radius=10}}}};
+        var drillMark=new AssemblyMark();
+        var drill=drillMark.AddPart(drilled,new RigidPlacement());
+        var holeDims=PartDetailLayout.HoleDimensions(drilled,drill.Id);
+        foreach(var dim in holeDims)ViewAnnotations.ValidateDimension(dim);
+        var holeCurves=ParametricProjection.BuildStable(drillMark,new RigidPlacement()).Curves;
+        var holes=ViewAnnotations.ResolveDimensions(holeDims,holeCurves,null,20,out missing,null,drillMark);
+        Check(missing==0&&holes.Count==2&&Near(Math.Abs(holes[0].A.X-holes[0].B.X),60)&&
+            Near(Math.Abs(holes[1].A.Y-holes[1].B.Y),80),"hole dimensions resolve from actual plate bounds to the circular center");
+        drillMark.Parts[0].PolygonPlate.RoundHoles[0].Center=new Point2(90,110);
+        holeCurves=ParametricProjection.BuildStable(drillMark,new RigidPlacement()).Curves;
+        holes=ViewAnnotations.ResolveDimensions(Json.Copy(holeDims),holeCurves,null,20,out missing,null,drillMark);
+        Check(missing==0&&Near(Math.Abs(holes[0].A.X-holes[0].B.X),90)&&
+            Near(Math.Abs(holes[1].A.Y-holes[1].B.Y),110),"stored hole anchors follow moved centers after geometry rebuild");
     }
 }

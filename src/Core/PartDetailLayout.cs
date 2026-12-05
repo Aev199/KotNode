@@ -84,6 +84,28 @@ namespace KotNode.Core
                     new ContourPlacement{XMode=-1,XValue=-paperGap,YMode=0,YValue=.5}
             }).ToList();
         }
+
+        public static List<ViewDimension> HoleDimensions(PartDefinition part,Guid instanceId)
+        {
+            part.Validate();
+            Guard.Require(instanceId!=Guid.Empty,"Не задан экземпляр эскиза.");
+            var dimensions=new List<ViewDimension>();
+            if(part.Kind!=PartKind.PolygonPlate)return dimensions;
+            for(int i=0;i<part.PolygonPlate.RoundHoles.Count;i++)
+            {
+                var center=new ViewAnchor{Kind=ViewAnchorKind.CurveCenter,InstanceId=instanceId,
+                    SourceKey="spatial:PolygonPlate:top:roundhole:"+i};
+                for(int axis=0;axis<2;axis++)
+                    dimensions.Add(new ViewDimension{
+                        Kind=axis==0?ViewDimensionKind.Horizontal:ViewDimensionKind.Vertical,
+                        AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=instanceId,Axis=axis,Sign=-1},
+                        AnchorB=Json.Copy(center),
+                        Layout=axis==0?new ContourPlacement{XMode=0,XValue=.5,YMode=-1,YValue=-16-i*8}:
+                            new ContourPlacement{XMode=-1,XValue=-16-i*8,YMode=0,YValue=.5}
+                    });
+            }
+            return dimensions;
+        }
         // Coordinates describe view origins; the supplied point is the layout's
         // upper-left corner. Duplicate instances never produce duplicate sketches.
         public static List<PartDetailCell> Build(AssemblyMark mark,double rowWidth,double gap)
