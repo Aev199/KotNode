@@ -194,7 +194,9 @@ namespace KotNode.Core
                 CreateIBeamSpliceFamily(),
                 CreateAngledPipeToWalerFamily(),
                 CreateLongitudinalWalerSpliceFamily(2),
-                CreateLongitudinalWalerSpliceFamily(3)
+                CreateLongitudinalWalerSpliceFamily(3),
+                CreateWalerCornerFamily(2),
+                CreateWalerCornerFamily(3)
             };
         }
 
@@ -412,6 +414,49 @@ namespace KotNode.Core
                     new FamilyViewTemplate{Name="1-1",IsSection=true,FullCut=true,Hidden=false,
                         Frame=across.InParent(first.Placement),RelativeFrame=across,FrameAnchorId=first.Id,
                         AnnotationScale=20,OffsetX=3400,OffsetY=0,ShowTitle=true}
+                }
+            };
+        }
+
+        static NodeFamilyTemplate CreateWalerCornerFamily(int count)
+        {
+            string name="Угловой стык пояса из "+count+" двутавров";
+            var mark=new AssemblyMark{Code="У-УГОЛ-"+count,Name=name};
+            var corner=new WalerCorner{Angle="Angle"};
+            mark.Parameters.Add(new MarkParameter{Name="Angle",Label="Угол между ветвями",Value=90,Unit="град",Group="Стык"});
+            foreach(var branch in new[]{corner.First,corner.Second})
+            {
+                bool first=branch==corner.First;
+                string suffix=first?"_A":"_B";
+                string label=first?"Ветвь А":"Ветвь Б";
+                branch.Reach="L"+suffix;
+                branch.Setback="Setback"+suffix;
+                branch.RowGap="Row_gap"+suffix;
+                mark.Parameters.Add(new MarkParameter{Name=branch.Reach,Label="Длина от оси стыка до дальнего торца",Value=1600,Unit="мм",Group=label});
+                mark.Parameters.Add(new MarkParameter{Name=branch.Setback,Label="Отступ торца от плоскости стыка",Value=5,Unit="мм",Group=label});
+                mark.Parameters.Add(new MarkParameter{Name=branch.RowGap,Label="Просвет между двутаврами",Value=0,Unit="мм",Group=label});
+                for(int row=1;row<=count;row++)
+                {
+                    string profile=count==2?"50Б1":"55Б1";
+                    var beam=mark.AddPart(new PartDefinition{Name=label+", двутавр "+row,Material="С255",Kind=PartKind.IBeam,
+                        IncludeInSpec=false,IBeam=BeamCatalog.Create(profile,1600)},new RigidPlacement());
+                    branch.Beams.Add(beam.Id);
+                }
+            }
+            mark.Schema=42;
+            mark.WalerCorner=corner;
+            ParametricEngine.Solve(mark);
+            return new NodeFamilyTemplate
+            {
+                Name=name,Category="Стыки поясов",
+                Description="Две ветви пояса с общей плоскостью подрезки по биссектрисе. Отступы и просветы задаются отдельно для каждой ветви.",
+                Mark=mark,
+                Views=new List<FamilyViewTemplate>
+                {
+                    new FamilyViewTemplate{Name="План",Frame=new RigidPlacement(),Hidden=true,
+                        AnnotationScale=20,OffsetX=2000,OffsetY=1400,ShowTitle=true},
+                    new FamilyViewTemplate{Name="Вид сбоку",Frame=new RigidPlacement{AxisY=new Vector3(0,0,1)},Hidden=true,
+                        AnnotationScale=20,OffsetX=2000,OffsetY=-600,ShowTitle=true}
                 }
             };
         }

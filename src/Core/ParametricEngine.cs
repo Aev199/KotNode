@@ -482,6 +482,11 @@ namespace KotNode.Core
             }
             report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);
             EndPlaneLinks.ClearDerivedCuts(draft);
+            if(draft.WalerCorner!=null)
+            {
+                draft.Schema=Math.Max(draft.Schema,42);
+                draft.WalerCorner.Apply(draft,report.Values,report);
+            }
             // Validate final dimensions together, never transient combinations.
             var fitTargets=new HashSet<Guid>((draft.PlateFits??new List<PlateFitRule>()).Where(r=>r!=null).Select(r=>r.TargetInstanceId));
             var fittedParts=new HashSet<Guid>(draft.Instances.Where(i=>fitTargets.Contains(i.Id)).Select(i=>i.PartId));

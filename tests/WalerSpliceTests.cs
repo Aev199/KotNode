@@ -16,6 +16,68 @@ static class WalerSpliceTests
     static PartDefinition Part(AssemblyMark mark,Guid id)=>mark.Parts.Single(p=>p.Id==Instance(mark,id).PartId);
     static RigidPlacement Local(AssemblyMark mark,Guid id)=>Instance(mark,id).Placement.RelativeTo(mark.WalerSplice.Frame);
 
+    static void CheckCorner(AssemblyMark mark,double angle,double firstSetback,double secondSetback)
+    {
+        double half=angle*Math.PI/360;
+        var normal=new Vector3(Math.Sin(half),-Math.Cos(half),0);
+        var origin=mark.LayoutOrigin??new Vector3();
+        foreach(var branch in new[]{mark.WalerCorner.First,mark.WalerCorner.Second})
+        {
+            double signedSetback=branch==mark.WalerCorner.First?firstSetback:-secondSetback;
+            foreach(var id in branch.Beams)
+            {
+                var part=Part(mark,id);
+                var placement=Instance(mark,id).Placement;
+                foreach(double x in new[]{-part.IBeam.Width/2,part.IBeam.Width/2})
+                {
+                    var point=placement.ToWorld(new Vector3(x,part.IBeam.Height/2,MemberEndCuts.Z(part,true,x,part.IBeam.Height/2)));
+                    var local=new Vector3(point.X-origin.X,point.Y-origin.Y,point.Z-origin.Z);
+                    Check(Near(normal.Dot(local),signedSetback),"corner end lies on its branch's offset plane across the flange");
+                }
+            }
+        }
+    }
+
+    static void Corners()
+    {
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner!=null).ToList();
+        Check(families.Select(f=>f.Mark.WalerCorner.First.Beams.Count).SequenceEqual(new[]{2,3}),"both corner package sizes are offered");
+        var variant=NodeFamilyLibrary.Instantiate(families.Last(),"C","Угловой стык",new Dictionary<string,double>{
+            {"Angle",63},{"Setback_A",12},{"Setback_B",27},{"Row_gap_A",16},{"L_B",1950}});
+        var mark=variant.Mark;
+        CheckCorner(mark,63,12,27);
+        var a=mark.WalerCorner.First.Beams;
+        var b=mark.WalerCorner.Second.Beams;
+        var first=Part(mark,a[0]);
+        var replacement=Json.Copy(first);
+        replacement.EndCuts.Start=null;
+        replacement.IBeam=BeamCatalog.Create("50Б1",first.IBeam.Length);
+        mark.ReplaceDefinition(first.Id,replacement);
+        var ids=mark.Instances.Select(i=>i.Id).ToArray();
+        ParametricEngine.Solve(mark);
+        CheckCorner(mark,63,12,27);
+        var p0=Instance(mark,a[0]).Placement;
+        var p1=Instance(mark,a[1]).Placement;
+        Check(Near(p1.Origin.Y-p0.Origin.Y,(Part(mark,a[0]).IBeam.Width+Part(mark,a[1]).IBeam.Width)/2+16)&&
+            Part(mark,a[0]).IBeam.Profile=="50Б1"&&Part(mark,b[0]).IBeam.Profile=="55Б1"&&
+            ids.SequenceEqual(mark.Instances.Select(i=>i.Id)),"corner relayout follows actual profile widths and preserves beam identities");
+        Check(!mark.Specification().Any(),"auxiliary corner beams are omitted from the default takeoff");
+        Check(ParametricProjection.BuildStable(mark,variant.Views[0].Frame).Curves.Select(c=>c.InstanceId).Distinct().Count()==6,
+            "parametric plan contains the two trimmed three-beam branches");
+        NodePlacement.PlaceFamily(variant,new Vector3(7800,-3300,0));
+        var reopened=Json.Copy(variant).Mark;
+        ParametricEngine.Solve(reopened);
+        CheckCorner(reopened,63,12,27);
+        reopened.Parameters.Single(p=>p.Name=="Angle").Value=180;
+        ParametricEngine.Solve(reopened);
+        CheckCorner(reopened,180,12,27);
+        reopened.Parameters.Single(p=>p.Name=="L_B").Value=1;
+        var before=Json.Write(reopened);
+        bool rejected=false;
+        try{ParametricEngine.Solve(reopened);}catch(InvalidDataException){rejected=true;}
+        Check(rejected&&Json.Write(reopened)==before,"corner with no retained stock rejects the edits atomically");
+    }
+
     public static void Run()
     {
         var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice!=null).ToList();
@@ -91,5 +153,6 @@ static class WalerSpliceTests
             mark.RemoveInstance(first.UpperPlate);
             Check(mark.WalerSplice==null,"erasing a member releases the group without dangling references");
         }
+        Corners();
     }
 }

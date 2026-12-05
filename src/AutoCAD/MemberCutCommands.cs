@@ -56,6 +56,8 @@ namespace KotNode.AutoCAD
                     if(part.Kind!=PartKind.Pipe&&part.Kind!=PartKind.IBeam)throw new InvalidOperationException("Подрезка доступна только для труб и двутавров.");
                     string end=Choice(doc.Editor,"Торец [Start/End] <End>: ",new[]{"Start","End"},"End");
                     if(end==null)return;bool start=end=="Start";
+                    if(start&&mark.WalerCorner?.ControlsPlacement(inst.Id)==true)
+                        throw new InvalidOperationException("Торец управляется общей плоскостью стыка. Измените угол или отступ ветви через NAPARAMS.");
                     var linked=(mark.EndPlaneLinks??new List<EndPlaneLink>()).FirstOrDefault(l=>l.MemberInstanceId==inst.Id&&l.Start==start);
                     if(linked!=null)doc.Editor.WriteMessage("\nТекущая связь: "+mark.Parts.Single(p=>p.Id==mark.Instances.Single(i=>i.Id==linked.PlateInstanceId).PartId).Name+", "+linked.Face+", отступ: "+linked.OffsetFormula);
                     string mode=Choice(doc.Editor,"Задать плоскость [Face/ThreePoints/Angles/Clear] <ThreePoints>: ",new[]{"Face","ThreePoints","Angles","Clear"},"ThreePoints");
