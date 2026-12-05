@@ -660,7 +660,15 @@ namespace KotNode.Core
             if(p.HasPlateSideBevel)
             {
                 upperRings=new List<List<Vector3>>(profile.Rings);
-                upperRings[0]=p.PolygonPlate.UpperContour().Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+                var bevel=p.PolygonPlate.SideBevel;
+                upperRings[0]=profile.Rings[0].Select((pt,j)=>{
+                    // Every tessellated point on a corner moves with its
+                    // original vertex, preserving the same arc subdivision.
+                    string key=profile.VertexKeys[0][j];
+                    var fields=key.Split(':');
+                    int vertex=int.Parse(fields[1],System.Globalization.CultureInfo.InvariantCulture);
+                    return P(pt.X+bevel.ShiftAt(vertex),pt.Y);
+                }).ToList();
             }
             var top=upperRings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
             var own=new List<Face>{

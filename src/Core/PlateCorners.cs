@@ -94,6 +94,27 @@ namespace KotNode.Core
         public static bool HasCuts(PartDefinition part)=>part.Kind==PartKind.PolygonPlate&&part.PolygonPlate?.Corners!=null&&part.PolygonPlate.Corners.Count>0;
         public static bool HasFillets(PartDefinition part)=>HasCuts(part)&&part.PolygonPlate.Corners.Any(c=>c!=null&&c.Kind==PlateCornerKind.Fillet);
         public static string BindingProperty(int vertex)=>"PolygonPlate.CornerSize."+vertex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Positive volume cutter at a convex corner. Its machined edge is
+        // shared with the production contour, including the exact arc bulge.
+        internal static PlateContour RemovedCorner(PolygonPlateShape shape,PlateCorner corner)
+        {
+            int vertex=corner.VertexIndex;
+            var profile=Build(new PolygonPlateShape
+            {
+                Outer=shape.Outer,Corners=new List<PlateCorner>{corner}
+            });
+            int edgeCount=corner.Kind==PlateCornerKind.RectangularRelief?3:2;
+            var cutter=new PlateContour();
+            cutter.Add(shape.Outer[vertex],"","");
+            for(int j=0;j<edgeCount;j++)
+            {
+                int index=vertex+j;
+                cutter.Add(profile.ControlPoints[index],"","",j==edgeCount-1?0:profile.Bulges[index]);
+            }
+            cutter.Finish();
+            return cutter;
+        }
+
         public static PlateContour Build(PolygonPlateShape shape)
         {
             var ring=shape.Outer;PolygonChecks.ValidateRing(ring);

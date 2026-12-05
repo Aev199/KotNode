@@ -249,6 +249,20 @@ namespace KotNode.AutoCAD
                 {
                     TrimPlateSide(solid,p.Outer[0],p.Outer[3],p.Thickness,p.SideBevel.LeftShift,true);
                     TrimPlateSide(solid,p.Outer[1],p.Outer[2],p.Thickness,p.SideBevel.RightShift,false);
+                    foreach(var corner in p.SideBevel.CornerCutters(p))
+                    {
+                        using(var region=MakeRegion(ContourRing(corner.Contour)))
+                        using(var cutter=new Solid3d())
+                        {
+                            var direction=new Vector3d(corner.Shift,0,p.Thickness);
+                            // Extend the cutter along its path through both broad faces.
+                            const double extension=.01;
+                            var unit=direction.GetNormal();
+                            region.TransformBy(Matrix3d.Displacement(-unit*extension));
+                            cutter.CreateExtrudedSolid(region,direction+unit*(2*extension),new SweepOptions());
+                            solid.BooleanOperation(BooleanOperationType.BoolSubtract,cutter);
+                        }
+                    }
                 }
                 return solid;
             }

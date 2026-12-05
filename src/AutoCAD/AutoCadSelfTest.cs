@@ -790,11 +790,26 @@ namespace KotNode.AutoCAD
                         var ribSolid=ribBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
                         Assert(Math.Abs(ribSolid.MassProperties.Volume-230400)<.03,
                             "Native ACIS slices produce the expected volume for both skewed sides",log);
-                        mark.AddPart(rib,new RigidPlacement());
                         AssemblyDrawing.Save(cutDb,tr,mark);
                         var restored=AssemblyDrawing.Load(cutDb,tr);
                         Assert(restored.Schema==3&&restored.Parts.All(p=>p.EndCuts.Start!=null&&p.EndCuts.End!=null),
                             "Cut definitions persist in DWG model data",log);
+                        var rightAngleRib=KotNode.Core.Json.Copy(rib);
+                        rightAngleRib.PolygonPlate.Outer[2].X=200;
+                        foreach(var kind in new[]{PlateCornerKind.Chamfer,PlateCornerKind.RectangularRelief,PlateCornerKind.Fillet})
+                        {
+                            rightAngleRib.PolygonPlate.Corners=new List<PlateCorner>{new PlateCorner{VertexIndex=1,Kind=kind,Size=10}};
+                            var machinedBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,rightAngleRib),OpenMode.ForRead);
+                            var machinedSolid=machinedBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                            double volume=rightAngleRib.PolygonPlate.NetAreaMm2()*rightAngleRib.PolygonPlate.Thickness;
+                            Assert(Math.Abs(machinedSolid.MassProperties.Volume-volume)<.03,
+                                "Native inclined corner cutter: "+kind,log);
+                        }
+                        mark.AddPart(rightAngleRib,new RigidPlacement());
+                        AssemblyDrawing.Save(cutDb,tr,mark);
+                        restored=AssemblyDrawing.Load(cutDb,tr);
+                        Assert(restored.Schema==38&&restored.Parts.Single(p=>p.HasPlateSideBevel).PolygonPlate.Corners.Single().Kind==PlateCornerKind.Fillet,
+                            "Corner machining on an inclined side persists in DWG model data",log);
                         tr.Commit();
                     }
                 });

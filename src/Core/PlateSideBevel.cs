@@ -24,24 +24,37 @@ namespace KotNode.Core
                 ring[1].X-ring[0].X+RightShift-LeftShift>PolygonChecks.Eps&&
                 ring[2].X-ring[3].X+RightShift-LeftShift>PolygonChecks.Eps,
                 "Опоры пересекаются в пределах толщины или высоты ребра.");
-            Guard.Require(!(plate.Corners??new List<PlateCorner>()).Any(c=>c!=null&&
-                ((c.VertexIndex==0||c.VertexIndex==3)?LeftShift!=0:RightShift!=0)),
-                "Обработка угла на скошенной стороне пока недоступна. Снимите её или перенесите на прямую сторону.");
+        }
+
+        internal double ShiftAt(int vertex) => vertex==0||vertex==3?LeftShift:RightShift;
+
+        public bool HasMovingCorners(PolygonPlateShape plate)
+            =>plate.Corners?.Any(c=>c!=null&&ShiftAt(c.VertexIndex)!=0)==true;
+
+        public IEnumerable<(PlateContour Contour,double Shift)> CornerCutters(PolygonPlateShape plate)
+        {
+            foreach(var corner in plate.Corners??Enumerable.Empty<PlateCorner>())
+            {
+                double shift=ShiftAt(corner.VertexIndex);
+                if(shift!=0)
+                    yield return (PlateCorners.RemovedCorner(plate,corner),shift);
+            }
         }
 
         internal List<Point2> ShiftedRing(PolygonPlateShape plate,double left,double right)
             =>plate.Outer.Select((p,i)=>new Point2(p.X+(i==0||i==3?left:right),p.Y)).ToList();
 
         public PolygonPlateShape Stock(PolygonPlateShape plate)
-            =>At(plate,Math.Min(0,LeftShift),Math.Max(0,RightShift));
+            =>At(plate,Math.Min(0,LeftShift),Math.Max(0,RightShift),
+                (plate.Corners??new List<PlateCorner>()).Where(c=>ShiftAt(c.VertexIndex)==0).ToList());
 
         internal PolygonPlateShape Upper(PolygonPlateShape plate)
-            =>At(plate,LeftShift,RightShift);
+            =>At(plate,LeftShift,RightShift,plate.Corners);
 
-        PolygonPlateShape At(PolygonPlateShape plate,double left,double right)
+        PolygonPlateShape At(PolygonPlateShape plate,double left,double right,List<PlateCorner> corners)
             =>new PolygonPlateShape
             {
-                Thickness=plate.Thickness,Outer=ShiftedRing(plate,left,right),Corners=plate.Corners,
+                Thickness=plate.Thickness,Outer=ShiftedRing(plate,left,right),Corners=corners,
                 Holes=plate.Holes,RoundHoles=plate.RoundHoles
             };
     }

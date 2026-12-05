@@ -64,10 +64,36 @@ static class PlateFitTests
         ParametricEngine.Solve(m);
         Check(Near(m.Parts[0].PolygonPlate.NetAreaMm2(),300*(490+shift/2)-50-100*Math.PI),
             "hole and treatment on the straight edge coexist with bevel");
-        m.Parts[0].PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=1,Kind=PlateCornerKind.Chamfer,Size=10});
-        snapshot=Json.Write(m);
-        Reject(()=>ParametricEngine.Solve(m),"treatment on bevelled side rejected");
-        Check(snapshot==Json.Write(m),"unsupported treatment leaves the model unchanged");
+        foreach(var kind in new[]{PlateCornerKind.Chamfer,PlateCornerKind.RectangularRelief,PlateCornerKind.Fillet})
+        {
+            var machined=Json.Copy(restored);
+            machined.Parts[0].PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=1,Kind=kind,Size=10});
+            ParametricEngine.Solve(machined);
+            var plate=machined.Parts[0].PolygonPlate;
+            double removed=kind==PlateCornerKind.Chamfer?50:
+                kind==PlateCornerKind.RectangularRelief?100:100-25*Math.PI;
+            var cutter=plate.SideBevel.CornerCutters(plate).Single();
+            Check(machined.Schema==38&&Near(cutter.Shift,shift)&&Near(cutter.Contour.AreaMm2,removed)&&
+                Near(plate.NetAreaMm2(),300*(490+shift/2)-removed),
+                kind+" follows an inclined edge and removes the expected volume");
+            var contour=plate.Contour();
+            var face=plate.UpperContour();
+            Check(contour.EdgeKeys.SequenceEqual(face.EdgeKeys)&&Near(face.ControlPoints[1].X-contour.ControlPoints[1].X,shift),
+                kind+" retains the edge keys and moves both ends of its profile");
+            var machinedScene=ViewComposition.Scene(machined,new[]{machined.Parts[0].Id});
+            var section=ParametricProjection.BuildStable(machinedScene,new RigidPlacement{
+                Origin=new Vector3(0,5,0),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)},true,true);
+            double expected=kind==PlateCornerKind.RectangularRelief?490:
+                kind==PlateCornerKind.Chamfer?495:490+Math.Sqrt(75);
+            Check(section.Sections.Any()&&section.Curves.Where(c=>c.Cut).Any(c=>
+                Math.Abs(Math.Min(c.X0,c.X1)-expected)<.06&&Math.Abs(Math.Max(c.X0,c.X1)-(expected+shift))<.06),
+                kind+" is cut at the actual inclined machining surface");
+            var roundTrip=Json.Read<AssemblyMark>(Json.Write(machined));
+            ParametricEngine.Solve(roundTrip);
+            Check(Json.Write(roundTrip)==Json.Write(machined),kind+" survives serialization and rebuild");
+            machined.Schema=37;
+            Reject(machined.Validate,"previous version would reject "+kind+" on a bevel");
+        }
         m=Example();
         m.Instances[2].Placement.Origin.X=10.1;
         m.Instances[2].Placement.AxisY=new Vector3(-.1,0,Math.Sqrt(.99));

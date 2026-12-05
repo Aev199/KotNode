@@ -598,6 +598,7 @@ namespace KotNode.Core
             if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
             if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
             if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
+            if(draft.Parts.Any(p=>p.HasMovingPlateCorners))draft.Schema=Math.Max(draft.Schema,38);
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
