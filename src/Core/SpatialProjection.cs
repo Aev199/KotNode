@@ -7,7 +7,7 @@ namespace KotNode.Core
 {
     // Shared spatial boundary pipeline for extruded profiles. No AutoCAD dependency.
     // Curved profiles are faceted with a bounded sagitta; planar profiles remain exact.
-    internal static class SpatialProjection
+    internal static partial class SpatialProjection
     {
         const double E = 1e-7, Join = 1e-5, Sagitta = .05;
         const double Tau = 2*Math.PI;
@@ -83,6 +83,18 @@ namespace KotNode.Core
         }
         static void BuildIBeamProfile(Profile q,IBeamShape b,double factor,List<BeamFlangeNotch> notches=null)
         {
+            if(b.FlangeSlope!=0)
+            {
+                var c=BeamSection.Contour(b,notches);q.Length=b.Length;
+                var roots=new Dictionary<int,int>{{3,0},{4,1},{9,2},{10,3}};
+                Func<string,string> key=s=>{
+                    if(s.StartsWith("outer-v:"))return "vertex:"+s.Substring(8);
+                    if(s.StartsWith("outer:"))return "edge:"+s.Substring(6);
+                    var tokens=s.Split(':');int i=int.Parse(tokens[1]);return "fillet:"+roots[i]+(s.EndsWith("-v")?":v":"");
+                };
+                q.Add(c.Points.Select(v=>P(v.X,v.Y)).ToList(),c.SharpVertices,c.EdgeKeys.Select(key).ToList(),c.EdgeFrom,c.EdgeTo,c.VertexKeys.Select(key).ToList());
+                return;
+            }
             double w=b.Width/2,h2=b.Height/2,t=b.WebThickness/2,f=b.FlangeThickness,r=b.RootRadius;
             q.Length=b.Length;
             var basePts=Points(-w,-h2,w,-h2,w,-h2+f,t,-h2+f,t,h2-f,w,h2-f,w,h2,-w,h2,-w,h2-f,-t,h2-f,-t,-h2+f,-w,-h2+f);
@@ -208,15 +220,15 @@ namespace KotNode.Core
             }
             foreach(var notch in part.FlangeNotches)
             {
-                var rectangle=BeamFlangeNotches.Rectangle(beam,notch);
+                var shoulder=BeamFlangeNotches.Shoulder(beam,notch);
                 foreach(bool start in new[]{true,false})
                 {
-                    double z=start?BeamFlangeNotches.Start(beam,notch):BeamFlangeNotches.End(beam,notch);
+                    double z=start?BeamFlangeNotches.Start(part,notch):BeamFlangeNotches.End(part,notch);
                     double boundary=zones.SelectMany(zone=>new[]{zone.Start,zone.End}).OrderBy(v=>Math.Abs(v-z)).First();
                     if(Math.Abs(boundary-z)<=E)z=boundary;
                     if(z==0||z==beam.Length)continue;
                     string role="notch:"+notch.Id.ToString("N")+":shoulder:"+(start?"start":"end");
-                    var points=rectangle.Select(p=>world(P(p.X,p.Y),z)).ToList();
+                    var points=shoulder.Select(p=>world(P(p.X,p.Y),z)).ToList();
                     own.Add(new Face(points){CutKey=Source(part,"cut:"+role)});
                     for(int j=0;j<points.Count;j++)AddEdge(candidates,points[j],points[(j+1)%points.Count],inst.Id,section,Source(part,role+":edge:"+j));
                 }
@@ -253,7 +265,9 @@ namespace KotNode.Core
                     foreach(var h in p.PolygonPlate.RoundHoles)q.Add(Arc(h.Radius,Tau,true,h.Center.X,h.Center.Y),new int[0]);
                     break;
                 case PartKind.IBeam:
-                    BuildIBeamProfile(q,p.IBeam,MemberEndCuts.TessellationFactor(p));break;
+                    BuildIBeamProfile(q,p.IBeam,MemberEndCuts.TessellationFactor(p));
+                    if(p.UpperHalfBeam)return UpperHalfProfile(q);
+                    break;
                 default:throw new InvalidDataException("Пространственная проекция пока не поддерживает деталь: "+p.Name);
             }
             return q;
@@ -631,6 +645,79 @@ namespace KotNode.Core
             if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
                 Sections(own.SelectMany(f=>CutFace(f,inst.Id)).ToList(),inst.Id,part,result,faces,candidates);
         }
+        static void CollectBody(PartInstance i,PartDefinition p,RigidPlacement frame,bool section,
+            List<Face> faces,List<Segment> candidates,ParametricProjection.Result result)
+        {
+            if(p.Kind==PartKind.Rebar)
+            {
+                AddRebar(i,p,frame,section,faces,candidates,result);
+                return;
+            }
+            if(BeamFlangeNotches.HasCuts(p))
+            {AddNotchedBeam(i,p,frame,section,faces,candidates,result);return;}
+            var profile=Shape(p);
+            Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
+            var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
+            var upperRings=profile.Rings;
+            var oblique=p.PolygonPlate?.PipeEdge?.Oblique!=null;
+            PlateContour upperContour=null;
+            if(oblique)
+            {
+                upperContour=p.PolygonPlate.UpperContour();
+                upperRings=new List<List<Vector3>>(profile.Rings);
+                upperRings[0]=upperContour.Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+            }
+            else if(p.HasPlateSideBevel)
+            {
+                upperRings=new List<List<Vector3>>(profile.Rings);
+                var bevel=p.PolygonPlate.SideBevel;
+                upperRings[0]=profile.Rings[0].Select((pt,j)=>{
+                    // Every tessellated point on a corner moves with its
+                    // original vertex, preserving the same arc subdivision.
+                    string key=profile.VertexKeys[0][j];
+                    var fields=key.Split(':');
+                    int vertex=int.Parse(fields[1],System.Globalization.CultureInfo.InvariantCulture);
+                    return P(pt.X+bevel.ShiftAt(vertex),pt.Y);
+                }).ToList();
+            }
+            var top=upperRings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
+            var own=new List<Face>{
+                new Face(bottom){CutKey=Source(p,"cut:bottom")},
+                new Face(top){CutKey=Source(p,"cut:top")}};
+            for(int k=0;k<bottom.Length;k++)
+            {
+                if(oblique&&k==0)
+                {
+                    AddObliquePlateSides(i,p,section,world,bottom[k],top[k],profile,upperContour,own,candidates);
+                    continue;
+                }
+                int n=bottom[k].Count;var side=new Face[n];
+                var bCenter=RingCenter(bottom[k]);var tCenter=RingCenter(top[k]);
+                for(int j=0;j<n;j++)
+                {
+                    int next=(j+1)%n;
+                    Rim(p,profile,k,j,out var rim,out var from,out var to);
+                    side[j]=new Face(new List<Vector3>{bottom[k][j],bottom[k][next],top[k][next],top[k][j]})
+                    {
+                        CutKey=Source(p,rim==null?null:"cut:side:"+rim),CutFrom=from,CutTo=to
+                    };
+                    own.Add(side[j]);
+                    AddEdge(candidates,bottom[k][j],bottom[k][next],i.Id,section,Source(p,rim==null?null:"bottom:"+rim),from,to);
+                    AddEdge(candidates,top[k][j],top[k][next],i.Id,section,Source(p,rim==null?null:"top:"+rim),from,to);
+                }
+                for(int j=0;j<n;j++)
+                {
+                    var a=side[(j+n-1)%n].Normal;var b=side[j].Normal;
+                    double az=a.Z/Math.Sqrt(a.Dot(a)),bz=b.Z/Math.Sqrt(b.Dot(b));
+                    if(profile.Sharp[k].Contains(j)||(az> E&&bz<=E)||(bz>E&&az<=E)||(az< -E&&bz>=-E)||(bz< -E&&az>=-E))
+                        AddEdge(candidates,bottom[k][j],top[k][j],i.Id,section,Source(p,AxialKey(p,profile,k,j,bottom[k][j],top[k][j],bCenter,tCenter)));
+                }
+            }
+            faces.AddRange(own);
+            var all=own.SelectMany(f=>f.Rings).SelectMany(r=>r).ToList();
+            if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
+                Sections(own.SelectMany(f=>CutFace(f,i.Id)).ToList(),i.Id,p,result,faces,candidates);
+        }
         internal static ParametricProjection.Result Build(AssemblyMark mark,RigidPlacement frame,bool section,bool showHidden)
         {
             mark.Validate();frame.Validate();
@@ -638,48 +725,7 @@ namespace KotNode.Core
             foreach(var i in mark.Instances.Where(i=>ArrayExclusions.IsActive(mark,i.Id)))
             {
                 var p=mark.Parts.Single(x=>x.Id==i.PartId);
-                if(p.Kind==PartKind.Rebar)
-                {
-                    AddRebar(i,p,frame,section,faces,candidates,result);
-                    continue;
-                }
-                if(BeamFlangeNotches.HasCuts(p))
-                {AddNotchedBeam(i,p,frame,section,faces,candidates,result);continue;}
-                var profile=Shape(p);
-                Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
-                var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
-                var top=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,false,v.X,v.Y):profile.Length)).ToList()).ToArray();
-                var own=new List<Face>{
-                    new Face(bottom){CutKey=Source(p,"cut:bottom")},
-                    new Face(top){CutKey=Source(p,"cut:top")}};
-                for(int k=0;k<bottom.Length;k++)
-                {
-                    int n=bottom[k].Count;var side=new Face[n];
-                    var bCenter=RingCenter(bottom[k]);var tCenter=RingCenter(top[k]);
-                    for(int j=0;j<n;j++)
-                    {
-                        int next=(j+1)%n;
-                        Rim(p,profile,k,j,out var rim,out var from,out var to);
-                        side[j]=new Face(new List<Vector3>{bottom[k][j],bottom[k][next],top[k][next],top[k][j]})
-                        {
-                            CutKey=Source(p,rim==null?null:"cut:side:"+rim),CutFrom=from,CutTo=to
-                        };
-                        own.Add(side[j]);
-                        AddEdge(candidates,bottom[k][j],bottom[k][next],i.Id,section,Source(p,rim==null?null:"bottom:"+rim),from,to);
-                        AddEdge(candidates,top[k][j],top[k][next],i.Id,section,Source(p,rim==null?null:"top:"+rim),from,to);
-                    }
-                    for(int j=0;j<n;j++)
-                    {
-                        var a=side[(j+n-1)%n].Normal;var b=side[j].Normal;
-                        double az=a.Z/Math.Sqrt(a.Dot(a)),bz=b.Z/Math.Sqrt(b.Dot(b));
-                        if(profile.Sharp[k].Contains(j)||(az> E&&bz<=E)||(bz>E&&az<=E)||(az< -E&&bz>=-E)||(bz< -E&&az>=-E))
-                            AddEdge(candidates,bottom[k][j],top[k][j],i.Id,section,Source(p,AxialKey(p,profile,k,j,bottom[k][j],top[k][j],bCenter,tCenter)));
-                    }
-                }
-                faces.AddRange(own);
-                var all=bottom.Concat(top).SelectMany(r=>r).ToList();
-                if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
-                    Sections(own.SelectMany(f=>CutFace(f,i.Id)).ToList(),i.Id,p,result,faces,candidates);
+                CollectBody(i,p,frame,section,faces,candidates,result);
             }
             var unique=new Dictionary<string,ParametricProjection.Curve2>();
             var depths=new Dictionary<string,double>();
@@ -701,9 +747,12 @@ namespace KotNode.Core
                     bool hidden=near.Any(f=>{var z=f.Depth(m);return z.HasValue&&(!section||z.Value<=E)&&z.Value>m.Z+E;});
                     if(hidden&&!showHidden)continue;
                     var piece=new Segment(s.At(a),s.At(b),s.Id,s.Cut){SourceKey=s.SourceKey,SourceFrom=s.SourceFrom+(s.SourceTo-s.SourceFrom)*a,SourceTo=s.SourceFrom+(s.SourceTo-s.SourceFrom)*b};var key=Key(piece);var c=Curve(piece,hidden);
-                    if(!unique.TryGetValue(key,out var old)||old.Hidden&&!hidden||old.Hidden==hidden&&c.Cut&&!old.Cut||
-                        old.Hidden==hidden&&old.Cut==c.Cut&&m.Z>depths[key]+E)
+                    if(!unique.TryGetValue(key,out var old))
                     {unique[key]=c;depths[key]=m.Z;}
+                    else if(old.Hidden&&!hidden||old.Hidden==hidden&&c.Cut&&!old.Cut||
+                        old.Hidden==hidden&&old.Cut==c.Cut&&m.Z>depths[key]+E)
+                    {result.CoincidentSources.Add(old);unique[key]=c;depths[key]=m.Z;}
+                    else result.CoincidentSources.Add(c);
                 }
             }
             result.Curves=unique.Values.ToList();return result;

@@ -20,6 +20,7 @@ namespace KotNode.AutoCAD
             internal ObjectEventHandler Modified;
         }
         readonly Dictionary<Document,State> documents=new Dictionary<Document,State>();
+        readonly CompactSave compactSave=new CompactSave();
         public void Initialize()
         {
             foreach(Document doc in AcApp.DocumentManager)Attach(doc);
@@ -42,7 +43,7 @@ namespace KotNode.AutoCAD
                 if(state.Tracking&&!e.DBObject.ObjectId.IsNull&&(e.DBObject is MLeader||e.DBObject is Polyline||e.DBObject is Line||e.DBObject is MText))
                     state.Changed.Add(e.DBObject.ObjectId);
             };
-            documents.Add(doc,state);
+            documents.Add(doc,state);compactSave.Attach(doc);
             doc.Database.ObjectModified+=state.Modified;
             doc.CommandWillStart+=Starting;doc.CommandEnded+=Ended;
             doc.CommandCancelled+=Cancelled;doc.CommandFailed+=Cancelled;
@@ -53,7 +54,7 @@ namespace KotNode.AutoCAD
             doc.Database.ObjectModified-=state.Modified;
             doc.CommandWillStart-=Starting;doc.CommandEnded-=Ended;
             doc.CommandCancelled-=Cancelled;doc.CommandFailed-=Cancelled;
-            documents.Remove(doc);
+            documents.Remove(doc);compactSave.Detach(doc);
         }
         static bool Grip(string name)
         {

@@ -68,12 +68,97 @@ namespace KotNode.AutoCAD
                 AssemblyViews.Save(view.Reference,tr,view.Data);
             }
         }
+        static void ValidateGraphicClearance(double value)
+        {
+            if(double.IsNaN(value)||double.IsInfinity(value)||value<0||value>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");
+        }
+        static void SetPresentationClearance(AssemblyViews.Entry owner,Guid ruleId,double gap)
+        {
+            ValidateGraphicClearance(gap);
+            foreach(var presentation in owner.Data.AnnotationRules.Where(r=>r.ConnectionRuleId==ruleId&&AnnotationRules.IsModelPresentation(r)))
+            {
+                presentation.Template.Weld.ObstacleClearanceMm=gap;
+                foreach(var member in AnnotationRules.Members(new[]{presentation}))
+                {
+                    member.Edits?.Fields?.RemoveAll(x=>x==nameof(ViewWeldOverlay.ObstacleClearanceMm));
+                    if(member.Content?.Weld!=null)member.Content.Weld.ObstacleClearanceMm=gap;
+                    if(member.Baseline?.Weld!=null)member.Baseline.Weld.ObstacleClearanceMm=gap;
+                }
+            }
+        }
+        static Dictionary<string,string> ModelVisibilityChoices()=>new Dictionary<string,string>{
+            {"Auto","Автоматически (видимый / невидимый)"},{"Visible","Видимый"},{"Hidden","Невидимый"},
+            {"Suppressed","Скрыть изображение"},{"VisibleOnly","Только видимые участки"}};
+
+        static void AddVisibilityScope(Fields form,AssemblyMark mark,ViewWeldOverlay weld)
+        {
+            var root=mark.WeldConnectionRules?.FirstOrDefault(r=>r.Id==weld.ConnectionRuleId);
+            var choices=new Dictionary<string,string>{{"single","Только выбранный шов"}};
+            string initial="single";
+            if(root!=null)
+            {
+                choices.Add("rule","Всё правило (включая будущие элементы)");initial="rule";
+                if(mark.WeldConnectionRules.Count(r=>r.DefinitionId==root.DefinitionId)>1)
+                {choices.Add("group","Вся группа на этом виде");initial="group";}
+            }
+            form.Choice("Применить видимость","visibilityScope",choices,initial);
+        }
+
+        static bool EditModelVisibilityFragment(Document doc,AssemblyMark mark,WeldContext.Source source)
+        {
+            var weld=source.Weld;
+            var raw=ParametricViewDrawing.ComputeRawCurves(mark,source.Owner.Data)
+                .Where(c=>c.InstanceId==weld.InstanceId&&c.SourceKey==weld.SourceKey).ToList();
+            if(raw.Count==0)throw new InvalidOperationException("На этом виде нет продольной проекции шва.");
+            string action,scope;ModelWeldVisibility mode;
+            using(var form=new Fields("Видимость участка шва"))
+            {
+                form.Height=300;
+                form.Choice("Действие","action",new Dictionary<string,string>{{"fragment","Указать две границы участка"},{"reset","Сбросить все ручные правки участков"}},"fragment");
+                form.Choice("Видимость участка","mode",ModelVisibilityChoices(),"Suppressed");
+                AddVisibilityScope(form,mark,weld);
+                if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return false;
+                action=form.Get("action");scope=form.Get("visibilityScope");mode=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("mode"));
+            }
+            var targets=scope=="single"?null:AnnotationRules.ModelVisibilityTargets(mark,source.Owner.Data.AnnotationRules,weld.ConnectionRuleId,scope=="group");
+            if(action=="reset")
+            {
+                if(targets==null){weld.ModelVisibilityFragments=null;WeldContext.Capture(source);}
+                else AnnotationRules.SetModelVisibilityRange(targets,0,1,mode,true);
+                return true;
+            }
+            var ed=doc.Editor;var inv=source.Owner.Reference.BlockTransform.Inverse();
+            bool Pick(string prompt,out double parameter)
+            {
+                parameter=0;
+                var point=ed.GetPoint(prompt);if(point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.OK)return false;
+                var p=point.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(inv);
+                double best=double.PositiveInfinity;
+                foreach(var c in raw)
+                {
+                    double distance=ViewLineOverrides.DistanceToCurve(c,p.X,p.Y,out var t,out _,out _);
+                    if(distance>=best)continue;
+                    best=distance;parameter=c.SourceFrom+(c.SourceTo-c.SourceFrom)*t;
+                }
+                if(best>Tolerance())throw new InvalidOperationException("Укажите границу на исходной линии выбранного шва, в том числе скрытой.");
+                return true;
+            }
+            if(!Pick("\nПервая граница участка на линии шва: ",out var a)||!Pick("\nВторая граница участка на линии шва: ",out var b))return false;
+            if(targets==null){ViewWelds.SetVisibilityFragment(weld,a,b,mode);ViewWelds.Validate(weld);WeldContext.Capture(source);}
+            else AnnotationRules.SetModelVisibilityRange(targets,a,b,mode);
+            return true;
+        }
         static ConnectionAction ManageConnection(Document doc,Transaction tr,AssemblyMark mark,WeldContext.Hit hit)
         {
             var source=hit.Source;var weld=source.Weld;
             var options=new Dictionary<string,string>{{"properties","Изменить свойства шва / изображения"}};
             if(weld.ConnectionRuleId==Guid.Empty){options.Add("repeat","Создать правило повторяемого соединения");if((mark.WeldConnectionRules?.Count??0)>0)options.Add("attach","Связать это изображение с существующим соединением");}
             else {options.Add("scope","Изменить область действия соединения");options.Add("reset","Сбросить правки и удаления изображений этого правила");}
+            if(ModelWelds.IsModelSource(weld.SourceKey)&&weld.ConnectionRuleId!=Guid.Empty)
+            {
+                options.Add("clearance","Графический отступ от препятствий (всё правило на этом виде)");
+                options.Add("visibilityFragment","Видимость отдельного участка шва");
+            }
             string action;
             using(var form=new Fields("Сварной шов"))
             {
@@ -81,6 +166,28 @@ namespace KotNode.AutoCAD
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;action=form.Get("action");
             }
             if(action=="properties")return ConnectionAction.Properties;
+            if(action=="visibilityFragment")
+            {
+                if(!EditModelVisibilityFragment(doc,mark,source))return ConnectionAction.Cancelled;
+                AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
+                return ConnectionAction.Completed;
+            }
+            if(action=="clearance")
+            {
+                var presentations=source.Owner.Data.AnnotationRules.Where(r=>r.ConnectionRuleId==weld.ConnectionRuleId&&ModelWelds.IsModelSource(r.Template?.Weld?.SourceKey)).ToList();
+                if(presentations.Count==0)throw new InvalidOperationException("Не найден шаблон изображения шва.");
+                double gap;
+                using(var form=new Fields("Графический отступ шва"))
+                {
+                    form.Number("Отступ внутрь шва от препятствия, мм","gap",weld.ObstacleClearanceMm??0);
+                    form.ReadOnlyText("Область","info","Все элементы этого правила на выбранном виде. Физическая длина и сечения не меняются.");
+                    form.ValidateFields=()=>{double v=form.Value("gap");if(double.IsNaN(v)||double.IsInfinity(v)||v<0||v>10000)throw new InvalidOperationException("Отступ должен быть от 0 до 10000 мм.");};
+                    if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return ConnectionAction.Cancelled;gap=form.Value("gap");
+                }
+                SetPresentationClearance(source.Owner,weld.ConnectionRuleId,gap);
+                AssemblyViews.Save(source.Owner.Reference,tr,source.Owner.Data);
+                return ConnectionAction.Completed;
+            }
             if(action=="scope")
             {
                 var rule=mark.WeldConnectionRules.Single(r=>r.Id==weld.ConnectionRuleId);

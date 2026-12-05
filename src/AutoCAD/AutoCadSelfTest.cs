@@ -32,6 +32,139 @@ namespace KotNode.AutoCAD
             finally{HostApplicationServices.WorkingDatabase=prev;}
         }
 
+        static void CheckFamilyPresentation(List<string> log)
+        {
+            var source=NodeFamilyLibrary.BuiltIn()[0];
+            source.Schema=7;
+            NodePlacement.PlaceFamily(source,new Vector3(4000,3000,0));
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var bt=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                    var arrow=new BlockTableRecord{Name="KnotTestArrow"};
+                    bt.Add(arrow);tr.AddNewlyCreatedDBObject(arrow,true);
+                    var line=new Line(Point3d.Origin,new Point3d(1,1,0));
+                    arrow.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+                    source.Views[0].Leaders.Add(new ViewLeader{HasArrowOverride=true,ArrowBlockHandle=arrow.Handle.ToString(),
+                        Target=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=source.Mark.Instances[0].Id,Axis=0,Sign=1}});
+                    source.ArrowSymbols=FamilyManualGraphics.ExportArrows(db,tr,source);
+                    tr.Commit();
+                }
+            });
+            var variant=NodeFamilyLibrary.Instantiate(KotNode.Core.Json.Copy(source),"TEST-VARIANT",null,new Dictionary<string,double>{{"D",900}});
+            NodePlacement.PlaceFamily(variant,new Vector3(18000,12000,0));
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    FamilyManualGraphics.ImportArrows(db,variant);
+                    var handle=variant.Views[0].Leaders.Single().ArrowBlockHandle;
+                    var id=db.GetObjectId(false,new Handle(Convert.ToInt64(handle,16)),0);
+                    var block=(BlockTableRecord)tr.GetObject(id,OpenMode.ForRead);
+                    Assert(block.Cast<ObjectId>().Any(e=>tr.GetObject(e,OpenMode.ForRead) is Line),
+                        "Native custom arrow symbol transferred into a different DWG",log);
+                    tr.Commit();
+                }
+            });
+        }
+
+        static void CheckSheetDetailTable(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var node=new AssemblyMark{Code="TEST-DETAIL",Name="Проверка ведомости"};
+                    node.AddPart(new PartDefinition{Name="Пластина",Position="1",IncludeInSpec=true,Kind=PartKind.PolygonPlate,
+                        PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<Point2>{
+                            new Point2(0,0),new Point2(180,0),new Point2(180,100),new Point2(140,100),
+                            new Point2(140,75),new Point2(120,75),new Point2(120,100),new Point2(0,100)}}},
+                        new RigidPlacement());
+                    var nodes=new DrawingNodes();nodes.Put(node);nodes.Schema=2;
+                    var sheet=new DrawingSheet{Name="Лист 1",NodeIds=new List<Guid>{node.Id}};
+                    nodes.Sheets.Add(sheet);
+                    var table=AssemblyTableDrawing.RenderTable(db,tr,AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite),null,
+                        Point3d.Origin,20,SheetNumbering.Details(nodes,sheet));
+                    AssemblyTableDrawing.WriteTag(table,tr,new AssemblyTableDrawing.TableTag{SheetId=sheet.Id,Kind=AssemblyTableDrawing.SheetDetailsKind});
+#pragma warning disable CS0618
+                    var old=table.GetBlockTableRecordId(2,1,0);
+                    bool HasOrdinate(ObjectId id,string label)=>((BlockTableRecord)tr.GetObject(id,OpenMode.ForRead))
+                        .Cast<ObjectId>().Any(item=>tr.GetObject(item,OpenMode.ForRead) is MText text&&text.Contents==label);
+                    Assert(!old.IsNull&&table.Cells[2,3].TextString=="180 × 100 × 12"&&HasOrdinate(old,"120")&&HasOrdinate(old,"75"),
+                        "Detail table sketch contains the coordinates of the shaped cut",log);
+                    AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
+                    Assert(table.GetBlockTableRecordId(2,1,0)==old,"Refreshing unchanged detail geometry reuses the sketch block",log);
+                    var contour=nodes.Nodes.Single().Parts.Single().PolygonPlate.Outer;
+                    contour[1].X=contour[2].X=200;
+                    contour[5].X=contour[6].X=110;
+                    AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
+                    var updated=table.GetBlockTableRecordId(2,1,0);
+                    Assert(updated!=old&&table.Cells[2,3].TextString=="200 × 100 × 12"&&HasOrdinate(updated,"110")&&!HasOrdinate(updated,"120"),
+                        "Refreshing the table replaces the sketch and recalculates cut coordinates in place",log);
+#pragma warning restore CS0618
+                    tr.Commit();
+                }
+            });
+        }
+
+        static void CheckContourLayout(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var mark=new AssemblyMark{Schema=34,AnnotationScale=20};
+                    var seed=mark.AddPart(new PartDefinition{Name="Лист",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=600,Width=400,Thickness=12}},new RigidPlacement());
+                    var refs=AssemblyDrawing.Synchronize(db,tr,mark,true);AssemblyDrawing.Save(db,tr,mark);
+                    var reference=AssemblyViews.Create(db,tr,mark,refs,new AssemblyViews.ViewData{Name="Layout",Frame=new RigidPlacement(),AnnotationScale=20,ParametricPrototype=true},Point3d.Origin);
+                    var entry=AssemblyViews.Find(db,tr,mark).Single(e=>e.Reference.ObjectId==reference.ObjectId);
+                    var dim=new ViewDimension{Kind=ViewDimensionKind.Horizontal,
+                        AnchorA=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=-1},
+                        AnchorB=new ViewAnchor{Kind=ViewAnchorKind.PartExtremum,InstanceId=seed.Id,Axis=0,Sign=1},OffsetY=400};
+                    entry.Data.Dimensions.Add(dim);AssemblyViews.Rebuild(db,tr,mark,refs,entry,false);
+                    // Emulate a pre-upgrade drawing with only old offset fields.
+                    dim.Layout=null;AssemblyViews.Save(entry.Reference,tr,entry.Data);AssemblyDrawing.Save(db,tr,mark);
+                    mark.Parts.Single().Plate.Width=800;AssemblyViews.Update(db,tr,mark,refs);
+                    var native=AssemblyDrawing.ModelSpace(db,tr).Cast<ObjectId>().Where(id=>!id.IsErased)
+                        .Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<RotatedDimension>().Single();
+                    Assert(Math.Abs(native.DimLinePoint.Y-1000)<1e-6,"Legacy dimension adopts the saved pre-edit contour on its first resize",log);
+                    native.UpgradeOpen();native.DimLinePoint=new Point3d(native.DimLinePoint.X,1100,0);
+                    mark.Parts.Single().Plate.Width=1000;AssemblyViews.Update(db,tr,mark,refs);
+                    Assert(Math.Abs(native.DimLinePoint.Y-1300)<1e-6,"Native grip rebase preserves the new contour gap through the next resize",log);
+                    AssemblyViews.Update(db,tr,mark,refs);
+                    Assert(Math.Abs(native.DimLinePoint.Y-1300)<1e-6,"Repeated native view updates have no layout drift",log);
+                    tr.Commit();
+                }
+            });
+        }
+
+        static void CheckGeneratedBlockCleanup(List<string> log)
+        {
+            using(var db=new Database(true,true))WithDatabase(db,_=>{
+                using(var tr=db.TransactionManager.StartTransaction())
+                {
+                    var part=new PartDefinition{Name="Cleanup",Kind=PartKind.RectangularPlate,Plate=new RectangularPlateShape{Length=600,Width=400,Thickness=12}};
+                    var active=AssemblyDrawing.Geometry(db,tr,part);
+                    var reference=new BlockReference(Point3d.Origin,active);
+                    AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite).AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
+                    var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                    var shell=new BlockTableRecord{Name="NA_VIEW_SHELL_"+Guid.NewGuid().ToString("N")};
+                    table.Add(shell);tr.AddNewlyCreatedDBObject(shell,true);
+                    var orphan=AssemblyDrawing.Geometry(db,tr,part);
+                    GeneratedBlockCleanup.Run(db,tr);
+                    Assert(orphan.IsErased&&!active.IsErased&&!shell.IsErased,"Cleanup removes orphan geometry and preserves live definitions and manual shells",log);
+                    for(int i=0;i<8;i++)
+                    {
+                        part.Plate.Length+=20;
+                        var previous=reference.BlockTableRecord;
+                        AssemblyDrawing.Replace(reference,AssemblyDrawing.Geometry(db,tr,part));
+                        GeneratedBlockCleanup.Run(db,tr);
+                        Assert(previous.IsErased&&!reference.BlockTableRecord.IsErased,"Rebuild does not accumulate old geometry definition "+i,log);
+                    }
+                    Assert(table.Cast<ObjectId>().Where(id=>!id.IsErased).Select(id=>(BlockTableRecord)tr.GetObject(id,OpenMode.ForRead))
+                        .Count(b=>GeneratedDefinitionNames.IsDisposable(b.Name))==1,"Generated definition count stays bounded after repeated replacement",log);
+                    tr.Commit();
+                }
+            });
+        }
+
         static void CheckArrayAnnotations(List<string> log)
         {
             using(var db=new Database(true,true))WithDatabase(db,_=>{
@@ -325,6 +458,10 @@ namespace KotNode.AutoCAD
                     }
                 });
 
+                CheckContourLayout(log);
+                CheckFamilyPresentation(log);
+                CheckSheetDetailTable(log);
+                CheckGeneratedBlockCleanup(log);
                 CheckArrayAnnotations(log);
                 CheckRuleRecovery(log);
 
@@ -385,7 +522,7 @@ namespace KotNode.AutoCAD
                             {
                                 var b=def.IBeam;
                                 double geometric=2*b.Width*b.FlangeThickness+(b.Height-2*b.FlangeThickness)*b.WebThickness+(4-Math.PI)*b.RootRadius*b.RootRadius;
-                                double expected=geometric*b.Length-def.FlangeNotches.Sum(c=>c.Width*b.FlangeThickness*(BeamFlangeNotches.End(b,c)-BeamFlangeNotches.Start(b,c)));
+                                double expected=geometric*b.Length-def.FlangeNotches.Sum(c=>c.Width*b.FlangeThickness*(BeamFlangeNotches.End(def,c)-BeamFlangeNotches.Start(def,c)));
                                 double native=btr.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead) as Solid3d).Where(s=>s!=null).Sum(s=>s.MassProperties.Volume);
                                 Assert(Math.Abs(native-expected)<Math.Max(1e-4,expected*1e-8),"ACIS flange-notch volume matches nominal geometry minus local box",log);
                             }
@@ -719,10 +856,85 @@ namespace KotNode.AutoCAD
                             Assert(part.UnitMassKg()==mass,part.Kind+" takeoff retains original stock mass after ACIS slicing",log);
                             mark.AddPart(part,new RigidPlacement());
                         }
+                        var openBeam=new PartDefinition{Name="Двутавр с открытым вырезом",Kind=PartKind.IBeam,
+                            IBeam=new IBeamShape{Length=1000,Height=200,Width=120,WebThickness=8,FlangeThickness=10},
+                            EndCuts=new MemberEndTreatment{Start=new PlanarEndCut{AngleXDeg=Math.Atan(.5)*180/Math.PI}}};
+                        var bevelBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,openBeam),OpenMode.ForRead);
+                        var bevelBody=bevelBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        openBeam.FlangeNotches.Add(new BeamFlangeNotch{Wing=BeamWing.UpperNegative,OpenAtEnd=true,Length=40,Width=20});
+                        var openBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,openBeam),OpenMode.ForRead);
+                        var openBody=openBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        // The shoulder lies at Z=100 and the trimmed strip starts at Z=5 on average.
+                        Assert(Math.Abs(bevelBody.MassProperties.Volume-openBody.MassProperties.Volume-19000)<.01,
+                            "Native ACIS flange relief opens onto the inclined end",log);
+                        double ellipseX=1.25*Math.Sqrt(150*150-80*80);
+                        var elliptical=new PartDefinition{Name="Лист по косой трубе",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<KotNode.Core.Point2>{
+                                new KotNode.Core.Point2(ellipseX,-80),new KotNode.Core.Point2(400,-80),
+                                new KotNode.Core.Point2(400,80),new KotNode.Core.Point2(ellipseX,80)},
+                                PipeEdge=new PlatePipeEdge{EdgeIndex=3,Bulge=-Math.Tan(Math.Asin(80.0/150)/2),StretchX=1.25},
+                                SideBevel=new PlateSideBevel{LeftShift=9}}};
+                        var ellipseBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,elliptical),OpenMode.ForRead);
+                        var ellipseBody=ellipseBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        Assert(Math.Abs(ellipseBody.MassProperties.Volume-elliptical.PolygonPlate.NetAreaMm2()*12)<.05,
+                            "Native loft of oblique pipe fit agrees with the contour volume",log);
+                        var twoAxis=KotNode.Core.Json.Copy(elliptical);
+                        var cutShape=twoAxis.PolygonPlate;
+                        var cylinder=new PlateObliquePipeCut{Radius=150,SlopeX=.45,SlopeY=.6};
+                        cutShape.Thickness=75;
+                        cutShape.SideBevel=new PlateSideBevel{RightShift=-12};
+                        cutShape.PipeEdge=new PlatePipeEdge{EdgeIndex=3,Oblique=cylinder};
+                        double Root(double y)=>.45*.6/1.36*y+Math.Sqrt(1+.45*.45/1.36)*Math.Sqrt(22500-y*y/1.36);
+                        cutShape.Outer[0].X=Root(-80);
+                        cutShape.Outer[3].X=Root(80);
+                        cutShape.RoundHoles.Add(new RoundHole{Center=new KotNode.Core.Point2(300,0),Radius=12});
+                        var twoAxisBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,twoAxis),OpenMode.ForRead);
+                        var twoAxisBody=twoAxisBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        double twoAxisVolume=cutShape.NetAreaMm2()*cutShape.Thickness;
+                        Assert(Math.Abs(twoAxisBody.MassProperties.Volume-twoAxisVolume)<Math.Max(.05,twoAxisVolume*1e-7),
+                            "Native cylinder cut and hole agree with the two-axis fitted plate mass",log);
+                        var rib=new PartDefinition{Name="Ребро со скосами",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,
+                                Outer=new List<KotNode.Core.Point2>{new KotNode.Core.Point2(0,0),new KotNode.Core.Point2(200,0),
+                                    new KotNode.Core.Point2(180,100),new KotNode.Core.Point2(0,100)},
+                                SideBevel=new PlateSideBevel{LeftShift=5,RightShift=9}}};
+                        var ribBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,rib),OpenMode.ForRead);
+                        var ribSolid=ribBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        Assert(Math.Abs(ribSolid.MassProperties.Volume-230400)<.03,
+                            "Native ACIS slices produce the expected volume for both skewed sides",log);
                         AssemblyDrawing.Save(cutDb,tr,mark);
                         var restored=AssemblyDrawing.Load(cutDb,tr);
                         Assert(restored.Schema==3&&restored.Parts.All(p=>p.EndCuts.Start!=null&&p.EndCuts.End!=null),
                             "Cut definitions persist in DWG model data",log);
+                        var rightAngleRib=KotNode.Core.Json.Copy(rib);
+                        rightAngleRib.PolygonPlate.Outer[2].X=200;
+                        foreach(var kind in new[]{PlateCornerKind.Chamfer,PlateCornerKind.RectangularRelief,PlateCornerKind.Fillet})
+                        {
+                            rightAngleRib.PolygonPlate.Corners=new List<PlateCorner>{new PlateCorner{VertexIndex=1,Kind=kind,Size=10}};
+                            var machinedBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,rightAngleRib),OpenMode.ForRead);
+                            var machinedSolid=machinedBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                            double volume=rightAngleRib.PolygonPlate.NetAreaMm2()*rightAngleRib.PolygonPlate.Thickness;
+                            Assert(Math.Abs(machinedSolid.MassProperties.Volume-volume)<.03,
+                                "Native inclined corner cutter: "+kind,log);
+                        }
+                        mark.AddPart(rightAngleRib,new RigidPlacement());
+                        AssemblyDrawing.Save(cutDb,tr,mark);
+                        restored=AssemblyDrawing.Load(cutDb,tr);
+                        Assert(restored.Schema==38&&restored.Parts.Single(p=>p.HasPlateSideBevel).PolygonPlate.Corners.Single().Kind==PlateCornerKind.Fillet,
+                            "Corner machining on an inclined side persists in DWG model data",log);
+                        const double radius=150, halfWidth=80;
+                        double chordX=Math.Sqrt(radius*radius-halfWidth*halfWidth);
+                        var curvedRib=new PartDefinition{Name="Опорный лист по трубе",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,
+                                Outer=new List<KotNode.Core.Point2>{
+                                    new KotNode.Core.Point2(chordX,-halfWidth),new KotNode.Core.Point2(400,-halfWidth),
+                                    new KotNode.Core.Point2(400,halfWidth),new KotNode.Core.Point2(chordX,halfWidth)},
+                                PipeEdge=new PlatePipeEdge{EdgeIndex=3,Bulge=-Math.Tan(Math.Asin(halfWidth/radius)/2)}}};
+                        var curvedBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,curvedRib),OpenMode.ForRead);
+                        var curvedSolid=curvedBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        double curvedVolume=12*(400*2*halfWidth-halfWidth*chordX-radius*radius*Math.Asin(halfWidth/radius));
+                        Assert(Math.Abs(curvedSolid.MassProperties.Volume-curvedVolume)<.03,
+                            "Native extrusion preserves the exact curved support notch",log);
                         tr.Commit();
                     }
                 });

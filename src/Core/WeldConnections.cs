@@ -17,6 +17,9 @@ namespace KotNode.Core
         public WeldPartnerKind PartnerKind { get; set; }
         public Guid FixedSecondaryId { get; set; }
         public Guid SecondaryArrayId { get; set; }
+        public int? SecondaryColumnOffset { get; set; }
+        public int? SecondaryRowOffset { get; set; }
+        public ModelWeldPath ModelPath { get; set; }
         public List<string> SuppressedSlots { get; set; }=new List<string>();
     }
     public sealed class WeldConnection
@@ -27,6 +30,7 @@ namespace KotNode.Core
         public Guid PrimaryId { get; internal set; }
         public Guid SecondaryId { get; internal set; }
         public AnnotationReferenceState State { get; internal set; }
+        public List<ModelWeldSegment> Path { get; internal set; }
     }
     public static class WeldConnections
     {
@@ -41,8 +45,20 @@ namespace KotNode.Core
                 Guard.Require(rule!=null&&rule.Schema==1&&rule.Id!=Guid.Empty&&ids.Add(rule.Id)&&rule.SourcePrimaryId!=Guid.Empty&&rule.SourceSecondaryId!=Guid.Empty&&rule.SourcePrimaryId!=rule.SourceSecondaryId&&
                     rule.DefinitionId!=Guid.Empty&&(mark.WeldDefinitions??new List<WeldDefinition>()).Any(d=>d.Id==rule.DefinitionId),"Повреждено правило сварного соединения или общее определение шва.");
                 AnnotationRules.ValidateScope(rule.PrimaryScope);
+                if(rule.ModelPath!=null)
+                {
+                    Guard.Require(mark.Schema>=32 && !string.IsNullOrWhiteSpace(rule.ModelPath.FaceKey),
+                        "Траектория 3D-шва требует версии модели 32 и выбранной грани.");
+                    Guard.Require(rule.ModelPath.FaceKey!=ModelWelds.PipeFitFaceKey||mark.Schema>=40,
+                        "Шов по дуге контакта с трубой требует модели версии 40.");
+                    Guard.Require(!ModelWelds.IsPipeEndFace(rule.ModelPath.FaceKey)||mark.Schema>=49,
+                        "Шов по контуру торца трубы требует модели версии 49.");
+                    Guard.Require(!ModelWelds.IsPipeFlank(rule.ModelPath.FaceKey)||mark.Schema>=50,
+                        "Двусторонний продольный шов по трубе требует модели версии 50.");
+                }
                 Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
                     (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
+                Guard.Require(Math.Abs((long)(rule.SecondaryColumnOffset??0))<200&&Math.Abs((long)(rule.SecondaryRowOffset??0))<200,"Смещение ячейки сварного соединения вне диапазона.");
                 var suppressed=rule.SuppressedSlots??new List<string>();
                 Guard.Require(suppressed.Count<=40000&&suppressed.All(ValidKey)&&suppressed.Distinct().Count()==suppressed.Count,"Повреждены исключения сварных соединений.");
             }
@@ -106,20 +122,66 @@ namespace KotNode.Core
         }
         public static Guid ConnectionId(AssemblyMark mark,Guid ruleId,string slot)
             =>AnnotationRules.MemberId(mark.Id,ruleId,slot);
+        // Read-only scope for a solved model during one drawing operation.
+        // Never keep geometry caches across parameter edits or transactions.
+        [ThreadStatic] static ReadBatch current;
+        public sealed class ReadBatch : IDisposable
+        {
+            internal AssemblyMark Mark;
+            internal ReadBatch Previous,Shared;
+            internal Dictionary<Guid,List<WeldConnection>> Results=new Dictionary<Guid,List<WeldConnection>>();
+            internal Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> Trimmer;
+            internal int Hits;
+            public int ResolvedRules=>Shared.Results.Count;
+            public int CacheHits=>Shared.Hits;
+            internal ReadBatch(AssemblyMark mark)
+            {
+                Mark=mark;Previous=current;Shared=Previous!=null&&ReferenceEquals(Previous.Mark,mark)?Previous.Shared:this;
+                if(Shared==this)Validate(mark);
+                current=this;
+            }
+            public void Dispose(){if(ReferenceEquals(current,this))current=Previous;}
+        }
+        public static ReadBatch BeginReadBatch(AssemblyMark mark)=>new ReadBatch(mark);
         public static List<WeldConnection> Resolve(AssemblyMark mark,WeldConnectionRule rule)
         {
-            Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
+            var batch=current!=null&&ReferenceEquals(current.Mark,mark)?current.Shared:null;
+            if(batch==null)return ResolveCore(mark,rule,null);
+            if(batch.Results.TryGetValue(rule.Id,out var cached)){batch.Hits++;return cached;}
+            var result=ResolveCore(mark,rule,batch);batch.Results.Add(rule.Id,result);return result;
+        }
+        static List<WeldConnection> ResolveCore(AssemblyMark mark,WeldConnectionRule rule,ReadBatch batch)
+        {
+            if(batch==null)Validate(mark);Guard.Require((mark.WeldConnectionRules??new List<WeldConnectionRule>()).Any(r=>r.Id==rule.Id),"Соединение не относится к этому узлу.");
             var lifecycle=new AnnotationLifecycle(mark);var result=new List<WeldConnection>();
             var partner=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell?Array(mark,rule.SecondaryArrayId):null;
+            Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> trim=null;
+            if(rule.ModelPath!=null&&rule.ModelPath.TrimObstacles!=false)
+                trim=batch==null?ModelWelds.CreateTrimmer(mark):batch.Trimmer??(batch.Trimmer=ModelWelds.CreateTrimmer(mark));
             foreach(var slot in Slots(mark,rule.PrimaryScope))
             {
-                Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X,slot.Y);
+                Guid second=rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId:partner==null?Guid.Empty:At(partner,slot.X+(rule.SecondaryColumnOffset??0),slot.Y+(rule.SecondaryRowOffset??0));
                 var a=slot.Lost?AnnotationReferenceState.Lost:slot.Id==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(slot.Id);
                 var b=rule.PartnerKind==WeldPartnerKind.CorrespondingArrayCell&&partner==null?AnnotationReferenceState.Lost:second==Guid.Empty?AnnotationReferenceState.Dormant:lifecycle.Instance(second);
                 var state=AnnotationLifecycle.Combine(new[]{a,b});
                 if(slot.Id!=Guid.Empty&&slot.Id==second)state=AnnotationReferenceState.Lost;
-                if(state!=AnnotationReferenceState.Lost&&rule.SuppressedSlots?.Contains(slot.Key)==true)state=AnnotationReferenceState.Dormant;
-                result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state});
+                if(state!=AnnotationReferenceState.Lost&&(rule.SuppressedSlots?.Contains(slot.Key)==true||rule.SuppressedSlots?.Contains("instance:"+slot.Id.ToString("N"))==true))state=AnnotationReferenceState.Dormant;
+                List<ModelWeldSegment> path=null;
+                if(state==AnnotationReferenceState.Active&&rule.ModelPath!=null)
+                {
+                    path=ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey);
+                    if(path.Count==0)
+                        state=(rule.ModelPath.FaceKey==ModelWelds.PipeFitFaceKey&&ModelWelds.IsPipeFitPair(mark,slot.Id,second)||
+                            (ModelWelds.IsPipeEndFace(rule.ModelPath.FaceKey)||ModelWelds.IsPipeFlank(rule.ModelPath.FaceKey))&&
+                            ModelWelds.CanUsePipeEnd(mark,slot.Id,second))
+                            ?AnnotationReferenceState.Dormant:AnnotationReferenceState.Lost;
+                    else if(trim!=null)
+                    {
+                        path=trim(slot.Id,second,path);
+                        if(path.Count==0)state=AnnotationReferenceState.Dormant;
+                    }
+                }
+                result.Add(new WeldConnection{Id=ConnectionId(mark,rule.Id,slot.Key),RuleId=rule.Id,SlotKey=slot.Key,PrimaryId=slot.Id,SecondaryId=second,State=state,Path=path});
             }
             return result;
         }

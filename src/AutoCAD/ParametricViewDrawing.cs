@@ -9,6 +9,39 @@ namespace KotNode.AutoCAD
 {
     internal static class ParametricViewDrawing
     {
+        [ThreadStatic] static ProjectionBatch current;
+        internal sealed class ProjectionBatch : IDisposable
+        {
+            internal AssemblyMark Mark;
+            internal ProjectionBatch Previous,Shared;
+            internal readonly Dictionary<string,ParametricProjection.Result> Results=new Dictionary<string,ParametricProjection.Result>();
+            internal readonly Dictionary<string,Func<Vector3,Vector3,List<Tuple<double,double,bool>>>> Visibility=new Dictionary<string,Func<Vector3,Vector3,List<Tuple<double,double,bool>>>>();
+            internal int Hits;
+            internal int Projections=>Shared.Results.Count;
+            internal int CacheHits=>Shared.Hits;
+            internal ProjectionBatch(AssemblyMark mark)
+            {
+                Mark=mark;Previous=current;Shared=Previous!=null&&ReferenceEquals(Previous.Mark,mark)?Previous.Shared:this;current=this;
+            }
+            public void Dispose(){if(ReferenceEquals(current,this))current=Previous;}
+        }
+        internal static ProjectionBatch BeginBatch(AssemblyMark mark)=>new ProjectionBatch(mark);
+        static ProjectionBatch Batch(AssemblyMark mark)=>current!=null&&ReferenceEquals(current.Mark,mark)?current.Shared:null;
+        static string GeometryKey(AssemblyViews.ViewData data,RigidPlacement frame)
+            =>data.Id.ToString("N")+":"+data.IsSection+":"+data.FullCut+":"+data.SinglePartDetail+":"+KotNode.Core.Json.Write(frame)+":"+
+                (data.IncludedPartIds==null?"all":string.Join(",",data.IncludedPartIds.OrderBy(x=>x)));
+        internal static Func<Vector3,Vector3,List<Tuple<double,double,bool>>> VisibilityFor(AssemblyMark mark,AssemblyViews.ViewData data,RigidPlacement frame)
+        {
+            var batch=Batch(mark);
+            if(batch==null)return ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail),frame,data.IsSection);
+            var key=GeometryKey(data,frame);
+            if(!batch.Visibility.TryGetValue(key,out var visibility))
+            {
+                visibility=ModelWelds.CreateVisibility(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail),frame,data.IsSection);
+                batch.Visibility.Add(key,visibility);
+            }
+            return visibility;
+        }
         internal const string LineSourceTag="KOTNODE_LINE_SOURCE_1";
         internal static ParametricProjection.Curve2 Source(Transaction tr,Entity entity)
         {
@@ -47,7 +80,7 @@ namespace KotNode.AutoCAD
         }
         internal static List<CurveChain> ComputeChains(AssemblyMark mark,AssemblyViews.ViewData data)
         {
-            var raw=ComputeRawCurves(mark,data);
+            var raw=ComputeResult(mark,data).Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             return ViewLineOverrides.Chain(ViewLineOverrides.Apply(raw,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted));
@@ -65,20 +98,65 @@ namespace KotNode.AutoCAD
             result.AddRange(result.Where(a=>a?.Secondary!=null).Select(a=>a.Secondary).ToList());
             return result;
         }
-        internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data)
-            =>ComputeResult(mark,data).Curves;
+        internal static List<ParametricProjection.Curve2> ComputeRawCurves(AssemblyMark mark,AssemblyViews.ViewData data,bool includeModelWelds=true)
+        {
+            var curves=ComputeResult(mark,data).Curves;
+            if(includeModelWelds)curves.AddRange(ModelCurves(mark,data));
+            return curves;
+        }
+
+        static IEnumerable<ParametricProjection.Curve2> ModelCurves(AssemblyMark mark,AssemblyViews.ViewData data)
+        {
+            var presentations=new HashSet<Guid>((data.AnnotationRules??new List<AnnotationRule>())
+                .Where(r=>AnnotationRules.IsModelPresentation(r)&&r.ModelPresentationDisabled!=true).Select(r=>r.ConnectionRuleId));
+            if(presentations.Count==0)yield break;
+            var frame=AssemblyViews.ResolveFrame(mark,data);
+            var visibility=VisibilityFor(mark,data,frame);
+            var omitted=new HashSet<Guid>(AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds));
+            foreach(var rule in mark.WeldConnectionRules.Where(r=>r.ModelPath!=null&&presentations.Contains(r.Id)))
+            {
+            bool traced=false;
+            foreach(var pair in WeldConnections.Resolve(mark,rule))
+            {
+                if(pair.State!=AnnotationReferenceState.Active||omitted.Contains(pair.PrimaryId)||omitted.Contains(pair.SecondaryId))continue;
+                var path=pair.Path;
+                var instance=mark.Instances.Single(i=>i.Id==pair.PrimaryId);
+                var part=mark.Parts.Single(x=>x.Id==instance.PartId);
+                double barRadius=part.Kind==PartKind.Rebar?part.Rebar.Diameter/2:0;
+                var projected=ModelWelds.Project(path,frame,data.IsSection,pair.PrimaryId,rule.Id,visibility,barRadius,data.FullCut).ToList();
+                if(!traced)
+                {
+                    traced=true;
+                    Diagnostics.Step("3D-шов "+data.Name+"; "+part.Kind+"; "+rule.ModelPath.FaceKey+
+                        "; участков="+path.Count+"; контуров стержня="+path.Count(s=>s.BarOutlineA!=null)+
+                        "; проекций="+projected.Count+"; разрез="+data.IsSection+"; полный="+data.FullCut+"; dot="+(path.Count==0?0:Math.Abs((new Vector3d(path[0].PlateNormal.X,path[0].PlateNormal.Y,path[0].PlateNormal.Z)).DotProduct((new Vector3d(frame.AxisX.X,frame.AxisX.Y,frame.AxisX.Z)).CrossProduct(new Vector3d(frame.AxisY.X,frame.AxisY.Y,frame.AxisY.Z))))));
+                }
+                foreach(var c in projected)yield return c;
+            }
+            }
+        }
         static ParametricProjection.Result ComputeResult(AssemblyMark mark,AssemblyViews.ViewData data)
         {
             var frame=AssemblyViews.ResolveFrame(mark,data);
-            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
-            var result=ParametricProjection.BuildStable(scene,frame,data.IsSection,true);
+            var batch=Batch(mark);
+            string key=batch==null?null:GeometryKey(data,frame);
+            ParametricProjection.Result geometry;
+            if(batch!=null&&batch.Results.TryGetValue(key,out geometry))batch.Hits++;
+            else
+            {
+                geometry=ParametricProjection.BuildStable(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail),frame,data.IsSection,true);
+                if(batch!=null)batch.Results.Add(key,geometry);
+            }
+            // Never append weld curves to the cached projection or replace its
+            // collections with user-edited geometry.
+            var result=new ParametricProjection.Result{Curves=new List<ParametricProjection.Curve2>(geometry.Curves),Sections=new List<ParametricProjection.SectionArea>(geometry.Sections),CoincidentSources=geometry.CoincidentSources};
             var stable=result.Curves;
             var anchors=Anchors(data);
             if(ViewReferenceMigration.Needed(data.LineOverrides,data.Welds,anchors))
             {
                 // Reconstruct legacy reference geometry without unrelated new shape
                 // types that used to switch the whole scene to a different engine.
-                var legacy=KotNode.Core.Json.Copy(scene);
+                var legacy=KotNode.Core.Json.Copy(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail));
                 legacy.Instances.RemoveAll(i=>{var p=legacy.Parts.Single(x=>x.Id==i.PartId);return p.Kind!=PartKind.Pipe&&p.Kind!=PartKind.RectangularPlate;});
                 var old=ParametricProjection.Build(legacy,frame,data.IsSection,true).Curves;
                 var lines=ViewReferenceMigration.Lines(data.LineOverrides,old,stable);
@@ -95,6 +173,7 @@ namespace KotNode.AutoCAD
         internal static ObjectId Build(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.ViewData data,Func<Guid,string> viewNameLookup=null,List<ParametricProjection.Curve2> rawOut=null)
         {
             // Compute and validate everything before adding drawing objects.
+            if(data.Dimensions?.Any(d=>d.AngularByLines)==true||data.AnnotationRules?.Any(r=>r.Template?.Dimension?.AngularByLines==true)==true)mark.Schema=Math.Max(mark.Schema,33);
             if((data.AnnotationRules?.Count??0)>0)mark.Schema=Math.Max(mark.Schema,data.AnnotationRules.Any(r=>r.Schema==2)?31:30);
             var rules=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
             if(Anchors(data).Any(a=>a?.Kind==ViewAnchorKind.EdgeMidline))mark.Schema=Math.Max(mark.Schema,29);
@@ -104,19 +183,49 @@ namespace KotNode.AutoCAD
             var result=ComputeResult(mark,data);
             var rawCurves=result.Curves;
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
-            if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
-            result.Curves=ViewLineOverrides.Apply(rawCurves,rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out var unmatched,mark,omitted);
+
+            var lineRules=rules.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()).ToList();
+            var lineMatches=new List<bool>();
+            data.LineOverridesWithoutProjection=0;data.InactiveLineSegments=0;
+            var coincidentLines=new HashSet<ViewLineOverride>();
+            result.Curves=ViewLineOverrides.Apply(rawCurves,lineRules,data.Hidden,out var unmatched,mark,omitted,lineMatches,
+                result.CoincidentSources,r=>{data.LineOverridesWithoutProjection++;coincidentLines.Add(r);},
+                r=>{data.InactiveLineSegments++;coincidentLines.Add(r);});
             data.UnmatchedLineOverrides=unmatched;
             if(rawCurves.Count==0)throw new InvalidOperationException("Параметрическое представление пустое: проверьте направление и секущую плоскость.");
-            var chains=ViewLineOverrides.Chain(result.Curves);
+            var chains=ProjectionDisplay.Chains(result.Curves,c=>CadPalette.CurveLayer(mark,c.InstanceId,c.Hidden,c.Cut));
+            rawCurves.AddRange(ModelCurves(mark,data));
+            if(rawOut!=null){rawOut.Clear();rawOut.AddRange(rawCurves);}
             double scale=data.AnnotationScale>0?data.AnnotationScale:20;
             var localWelds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
-            var weldStrokes=ViewWelds.Build(rawCurves,localWelds,scale,out var unmatchedWelds,mark,omitted);
-            data.UnmatchedWelds=unmatchedWelds;
             var allWelds=WeldContext.Effective(mark,WeldContext.Sources(db,tr,mark,new AssemblyViews.Entry{Data=data}));
             var sectionWelds=WeldContext.Patches(mark,data,rawCurves,allWelds);
+            var cutIds=new HashSet<Guid>(sectionWelds.Select(p=>p.WeldId));
+            var longitudinal=localWelds.Where(w=>!cutIds.Contains(w.Id)||w.SourceKey!=ModelWelds.Source(w.ConnectionRuleId));
+            data.RebuildIssues=new List<string>(rules.LostDetails);
+            var lineLifecycle=new AnnotationLifecycle(mark,null,omitted);
+            foreach(var line in lineRules.Where((r,i)=>!lineMatches[i]&&lineLifecycle.Instance(r.InstanceId)==AnnotationReferenceState.Active))
+            {
+                if(data.RebuildIssues.Count>=200)break;
+                if(coincidentLines.Contains(line))continue;
+                var instance=mark.Instances.FirstOrDefault(i=>i.Id==line.InstanceId);
+                var part=instance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
+                data.RebuildIssues.Add("Линия "+(part?.Name??"Деталь")+"; "+line.InstanceId.ToString("N").Substring(0,8)+
+                    "; "+line.Mode+" / "+line.Scope+"; "+line.SourceKey+": не найден исходный участок с выбранным состоянием.");
+            }
+            data.WeldsWithoutProjection=0;
+            Action<ViewWeldOverlay,string> report=(w,reason)=>{
+                if(data.RebuildIssues.Count>=200)return;
+                var part=mark.Instances.FirstOrDefault(i=>i.Id==w.InstanceId);
+                var name=part==null?"Деталь":mark.Parts.FirstOrDefault(p=>p.Id==part.PartId)?.Name??"Деталь";
+                data.RebuildIssues.Add("Шов "+name+"; "+(w.ConnectionSlotKey??"2D")+"; "+w.Id.ToString("N").Substring(0,8)+": "+reason);
+            };
+            var weldStrokes=ViewWelds.Build(rawCurves,longitudinal,scale,out var unmatchedWelds,mark,omitted,reportFailure:report,
+                reportNoProjection:w=>data.WeldsWithoutProjection++);
+            data.UnmatchedWelds=unmatchedWelds;
             WeldSections.BuildLocal(rawCurves,localWelds,out var unmatchedLocalWelds,mark,omitted);
             data.UnmatchedWelds+=unmatchedLocalWelds;
+            if(unmatchedLocalWelds>0&&data.RebuildIssues.Count<200)data.RebuildIssues.Add("Не разрешены привязки локальных швов сечения: "+unmatchedLocalWelds);
             var axisStrokes=ViewAnnotations.BuildAxes((data.Axes??new List<ViewAxisMark>()).Concat(rules.Axes),rawCurves,scale,out var unmatchedAxes,mark,omitted);
             data.UnmatchedAnnotations=unmatchedAxes+rules.LostRules;
             var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);

@@ -94,9 +94,36 @@ namespace KotNode.Core
         public static bool HasCuts(PartDefinition part)=>part.Kind==PartKind.PolygonPlate&&part.PolygonPlate?.Corners!=null&&part.PolygonPlate.Corners.Count>0;
         public static bool HasFillets(PartDefinition part)=>HasCuts(part)&&part.PolygonPlate.Corners.Any(c=>c!=null&&c.Kind==PlateCornerKind.Fillet);
         public static string BindingProperty(int vertex)=>"PolygonPlate.CornerSize."+vertex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Positive volume cutter at a convex corner. Its machined edge is
+        // shared with the production contour, including the exact arc bulge.
+        internal static PlateContour RemovedCorner(PolygonPlateShape shape,PlateCorner corner)
+        {
+            int vertex=corner.VertexIndex;
+            var profile=Build(new PolygonPlateShape
+            {
+                Outer=shape.Outer,Corners=new List<PlateCorner>{corner}
+            });
+            int edgeCount=corner.Kind==PlateCornerKind.RectangularRelief?3:2;
+            var cutter=new PlateContour();
+            cutter.Add(shape.Outer[vertex],"","");
+            for(int j=0;j<edgeCount;j++)
+            {
+                int index=vertex+j;
+                cutter.Add(profile.ControlPoints[index],"","",j==edgeCount-1?0:profile.Bulges[index]);
+            }
+            cutter.Finish();
+            return cutter;
+        }
+
         public static PlateContour Build(PolygonPlateShape shape)
         {
             var ring=shape.Outer;PolygonChecks.ValidateRing(ring);
+            if(shape.PipeEdge?.Oblique!=null)
+            {
+                shape.PipeEdge.Validate(shape);
+                return shape.PipeEdge.Oblique.Contour(shape,0);
+            }
+            shape.PipeEdge?.Validate(shape);
             var corners=new Dictionary<int,PlateCorner>();
             double signed=0;for(int i=0;i<ring.Count;i++)signed+=(ring[i].X-ring[0].X)*(ring[(i+1)%ring.Count].Y-ring[0].Y)-(ring[(i+1)%ring.Count].X-ring[0].X)*(ring[i].Y-ring[0].Y);
             foreach(var corner in shape.Corners??new List<PlateCorner>())
@@ -120,10 +147,32 @@ namespace KotNode.Core
             }
             var result=new PlateContour();
             Action<Point2,string,string> push=(p,edge,vertex)=>result.Add(p,edge,vertex);
+            void OuterVertex(int i)
+            {
+                double bulge=shape.PipeEdge?.EdgeIndex==i?shape.PipeEdge.Bulge:0;
+                if(bulge!=0&&shape.PipeEdge.StretchX>1)
+                {
+                    double stretch=shape.PipeEdge.StretchX;
+                    var a=new Point2(ring[i].X/stretch,ring[i].Y);
+                    var b=new Point2(ring[(i+1)%ring.Count].X/stretch,ring[(i+1)%ring.Count].Y);
+                    var arc=ContourEdge.Create(a,b,bulge);
+                    double step=2*Math.Acos(Math.Max(-1,1-PlateContour.SagittaMm/(arc.Radius*stretch)));
+                    double required=Math.Ceiling(Math.Abs(arc.Sweep)/Math.Max(step,1e-12));
+                    Guard.Require(required<=2048,"Наклон трубы слишком велик для точности контура.");
+                    int count=Math.Max(2,(int)required);
+                    for(int j=0;j<count;j++)
+                    {
+                        var p=arc.PointAt((double)j/count);
+                        result.Add(new Point2(p.X*stretch,p.Y),"outer:"+i,"outer-v:"+i);
+                    }
+                    return;
+                }
+                result.Add(new Point2(ring[i].X,ring[i].Y),"outer:"+i,"outer-v:"+i,bulge);
+            }
             if(corners.Count==0)
             {
-                for(int i=0;i<ring.Count;i++)push(new Point2(ring[i].X,ring[i].Y),"outer:"+i,"outer-v:"+i);
-                result.Finish(false);return result;
+                for(int i=0;i<ring.Count;i++)OuterVertex(i);
+                result.Finish(shape.PipeEdge!=null);return result;
             }
             for(int i=0;i<ring.Count;i++)
             {
@@ -132,7 +181,7 @@ namespace KotNode.Core
                 double used=(trims.TryGetValue(i,out var before)?before:0)+(trims.TryGetValue((i+1)%ring.Count,out var after)?after:0);
                 Guard.Require(used<length-PolygonChecks.Eps,"Обработки соседних углов перекрываются или удаляют ребро целиком.");
                 corners.TryGetValue(i,out var here);
-                if(here==null){push(new Point2(b.X,b.Y),"outer:"+i,"outer-v:"+i);continue;}
+                if(here==null){OuterVertex(i);continue;}
                 double prev=PolygonChecks.Distance(a,b);
                 double ux=(a.X-b.X)/prev,uy=(a.Y-b.Y)/prev,vx=(c.X-b.X)/length,vy=(c.Y-b.Y)/length;
                 if(here.Kind==PlateCornerKind.RectangularRelief)

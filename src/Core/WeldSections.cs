@@ -242,6 +242,188 @@ namespace KotNode.Core
             }
             return inside||nearest<=1e-9?0:nearest;
         }
+        static List<Point2> SlicePrism(List<Vector3> points)
+        {
+            var hits=new List<Point2>();
+            Action<Vector3> add=p=>{
+                var q=new Point2(p.X,p.Y);
+                if(!hits.Any(h=>(h.X-q.X)*(h.X-q.X)+(h.Y-q.Y)*(h.Y-q.Y)<1e-12))hits.Add(q);
+            };
+            var edges=new[]{new[]{0,1},new[]{1,2},new[]{2,0},new[]{3,4},new[]{4,5},new[]{5,3},new[]{0,3},new[]{1,4},new[]{2,5}};
+            foreach(var e in edges)
+            {
+                var a=points[e[0]];var b=points[e[1]];
+                if(Math.Abs(a.Z)<1e-7)add(a);
+                if(a.Z*b.Z<0)
+                {
+                    double t=a.Z/(a.Z-b.Z);
+                    add(new Vector3(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,0));
+                }
+            }
+            if(hits.Count<3)return hits;
+            double cx=hits.Average(p=>p.X),cy=hits.Average(p=>p.Y);
+            hits=hits.OrderBy(p=>Math.Atan2(p.Y-cy,p.X-cx)).ToList();
+            return hits;
+        }
+
+        // A longitudinal seam viewed along its axis has no projected root
+        // line. Show its visible end profile, not a zero-length weld symbol.
+        public static IEnumerable<WeldCutPatch> ModelEndView(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld,
+            Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null,bool section=false)
+        {
+            var mode=ViewWelds.Visibility(weld);
+            if(mode==ModelWeldVisibility.Suppressed||mode==ModelWeldVisibility.Hidden)yield break;
+            var normal=frame.AxisX.Cross(frame.AxisY);
+            var candidates=new List<Tuple<double,WeldCutPatch>>();
+            foreach(var s in path)
+            {
+                // A chord seen edge-on is not the end profile of a curved seam.
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey||ModelWelds.IsPipeEndFace(s.FaceKey))continue;
+                var d=new Vector3(s.B.X-s.A.X,s.B.Y-s.A.Y,s.B.Z-s.A.Z);
+                double length=Math.Sqrt(d.Dot(d));if(length<1e-7)continue;
+                if(Math.Abs(d.Dot(frame.AxisX))>1e-7*length||Math.Abs(d.Dot(frame.AxisY))>1e-7*length)continue;
+                double Depth(Vector3 p)=>new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z).Dot(normal);
+                bool atA=Depth(s.A)>Depth(s.B);
+                var end=atA?s.A:s.B;
+                if(section&&Depth(end)>1e-7)continue;
+                Vector3 Toe(Vector3 u)=>new Vector3(end.X+weld.LegMm*u.X,end.Y+weld.LegMm*u.Y,end.Z+weld.LegMm*u.Z);
+                var a=Toe((atA?s.AlongPlateA:s.AlongPlateB)??s.AlongPlate);var b=Toe(s.AlongPart);
+                var center=new Vector3((end.X+a.X+b.X)/3,(end.Y+a.Y+b.Y)/3,(end.Z+a.Z+b.Z)/3);
+                var probe=new Vector3(center.X+.01*frame.AxisX.X,center.Y+.01*frame.AxisX.Y,center.Z+.01*frame.AxisX.Z);
+                if(mode!=ModelWeldVisibility.Visible&&visibility!=null&&!visibility(center,probe).Any(r=>!r.Item3))continue;
+                Point2 InView(Vector3 p)
+                {
+                    var v=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);
+                    return new Point2(v.Dot(frame.AxisX),v.Dot(frame.AxisY));
+                }
+                var root=InView(end);var u2=InView(a);var v2=InView(b);
+                if(Math.Abs((u2.X-root.X)*(v2.Y-root.Y)-(u2.Y-root.Y)*(v2.X-root.X))<1e-8)continue;
+                candidates.Add(Tuple.Create(Depth(end),new WeldCutPatch{WeldId=weld.Id,Root=root,Points=new List<Point2>{root,u2,v2}}));
+            }
+            var seen=new HashSet<string>();
+            foreach(var c in candidates.OrderByDescending(x=>x.Item1))
+            {
+                var key=string.Join(";",c.Item2.Points.Select(p=>Math.Round(p.X,5).ToString("R",System.Globalization.CultureInfo.InvariantCulture)+":"+Math.Round(p.Y,5).ToString("R",System.Globalization.CultureInfo.InvariantCulture)).OrderBy(x=>x));
+                if(seen.Add(key))yield return c.Item2;
+            }
+        }
+
+        // With a curved inclined seam, a section may cross its root and
+        // toes in different facets. Follow the contiguous path on each
+        // side of the root so the drawn profile does not depend on facet size.
+        static Point2 InclinedToeAtSection(List<ModelWeldSegment> path,int index,double rootFraction,
+            bool onPipe,double leg,Func<Vector3,Vector3> inView)
+        {
+            const double tolerance=1e-7;
+            double AtStation(ModelWeldSegment s,double t)=>s.SourceFrom.Value+
+                (s.SourceTo.Value-s.SourceFrom.Value)*t;
+            Vector3 Toe(Vector3 root,Vector3 dir)=>inView(new Vector3(
+                root.X+dir.X*leg,root.Y+dir.Y*leg,root.Z+dir.Z*leg));
+            bool Connected(ModelWeldSegment first,ModelWeldSegment next)
+            {
+                var a=first.B;var b=next.A;
+                return Math.Abs(a.X-b.X)<=tolerance&&Math.Abs(a.Y-b.Y)<=tolerance&&
+                    Math.Abs(a.Z-b.Z)<=tolerance&&!first.ObstacleEnd&&!next.ObstacleStart;
+            }
+
+            double target=AtStation(path[index],rootFraction),best=double.PositiveInfinity;
+            Point2 result=null;
+            void Check(int i,double shift=0)
+            {
+                var s=path[i];
+                var a=Toe(s.A,onPipe?s.AlongPartA:s.AlongPlateA);
+                var b=Toe(s.B,onPipe?s.AlongPartB:s.AlongPlateB);
+                if(Math.Abs(a.Z-b.Z)<=tolerance||Math.Min(a.Z,b.Z)>tolerance||Math.Max(a.Z,b.Z)<-tolerance)return;
+                double t=Math.Max(0,Math.Min(1,a.Z/(a.Z-b.Z)));
+                double error=Math.Abs(AtStation(s,t)+shift-target);
+                if(error<best)
+                {
+                    best=error;
+                    result=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y));
+                }
+            }
+            Check(index);
+            for(int i=index-1;i>=0&&Connected(path[i],path[i+1])&&target-path[i].SourceTo.Value<=best;i--)
+                Check(i);
+            for(int i=index+1;i<path.Count&&Connected(path[i-1],path[i])&&path[i].SourceFrom.Value-target<=best;i++)
+                Check(i);
+            if(ModelWelds.IsPipeEndFace(path[index].FaceKey))
+            {
+                int first=index,last=index;
+                while(first>0&&path[first-1].FaceKey==path[index].FaceKey)first--;
+                while(last+1<path.Count&&path[last+1].FaceKey==path[index].FaceKey)last++;
+                if(first<last&&Connected(path[last],path[first]))
+                {
+                    double period=path[last].SourceTo.Value-path[first].SourceFrom.Value;
+                    // A toe can cross the angular origin of an unbroken rim.
+                    for(int i=last;i>index&&target-(path[i].SourceTo.Value-period)<=best;i--)
+                    {
+                        if(i<last&&!Connected(path[i],path[i+1]))break;
+                        Check(i,-period);
+                    }
+                    for(int i=first;i<index&&path[i].SourceFrom.Value+period-target<=best;i++)
+                    {
+                        if(i>first&&!Connected(path[i-1],path[i]))break;
+                        Check(i,period);
+                    }
+                }
+            }
+            return result;
+        }
+
+        public static IEnumerable<WeldCutPatch> ModelSection(List<ModelWeldSegment> path,RigidPlacement frame,ViewWeldOverlay weld)
+        {
+            var normal=frame.AxisX.Cross(frame.AxisY);
+            Vector3 InView(Vector3 p)
+            {
+                var d=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);
+                return new Vector3(d.Dot(frame.AxisX),d.Dot(frame.AxisY),d.Dot(normal));
+            }
+            var fittedProfiles=new List<WeldCutPatch>();
+            for(int index=0;index<path.Count;index++)
+            {
+                var s=path[index];
+                var a=InView(s.A);var b=InView(s.B);
+                if(Math.Abs(a.Z-b.Z)<1e-7||Math.Min(a.Z,b.Z)>1e-7||Math.Max(a.Z,b.Z)<-1e-7)continue;
+                double t=Math.Max(0,Math.Min(1,a.Z/(a.Z-b.Z)));
+                var root=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y));
+                List<Point2> hits=null;
+                if(s.AlongPartA!=null)
+                {
+                    var plateToe=InclinedToeAtSection(path,index,t,false,weld.LegMm,InView);
+                    var pipeToe=InclinedToeAtSection(path,index,t,true,weld.LegMm,InView);
+                    if(plateToe!=null&&pipeToe!=null&&Math.Abs((plateToe.X-root.X)*(pipeToe.Y-root.Y)-
+                        (plateToe.Y-root.Y)*(pipeToe.X-root.X))>1e-8)
+                        hits=new List<Point2>{root,plateToe,pipeToe};
+                }
+                if(hits==null)
+                {
+                    var points=new List<Vector3>();
+                    for(int i=0;i<2;i++)
+                    {
+                        var end=i==0?s.A:s.B;
+                        var across=(i==0?s.AlongPlateA:s.AlongPlateB)??s.AlongPlate;
+                        var along=(i==0?s.AlongPartA:s.AlongPartB)??s.AlongPart;
+                        points.Add(InView(end));
+                        foreach(var dir in new[]{across,along})points.Add(InView(new Vector3(
+                            end.X+weld.LegMm*dir.X,end.Y+weld.LegMm*dir.Y,end.Z+weld.LegMm*dir.Z)));
+                    }
+                    hits=SlicePrism(points);
+                    if(hits.Count<3)continue;
+                }
+                // Adjacent segments can be cut at their common radial station.
+                var patch=new WeldCutPatch{WeldId=weld.Id,Root=root,Points=hits};
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey||ModelWelds.IsPipeEndFace(s.FaceKey))
+                {
+                    if(fittedProfiles.Any(p=>PolygonChecks.Distance(p.Root,root)<1e-6&&
+                        p.Points.Count==hits.Count&&hits.All(h=>p.Points.Any(q=>PolygonChecks.Distance(q,h)<1e-6))))
+                        continue;
+                    fittedProfiles.Add(patch);
+                }
+                yield return patch;
+            }
+        }
+
         public static List<WeldCutPatch> Build(AssemblyMark mark,RigidPlacement frame,IEnumerable<ViewWeldOverlay> welds)
         {
             var result=new List<WeldCutPatch>();frame.Validate();
@@ -273,25 +455,8 @@ namespace KotNode.Core
                 double axial=(w.From+(w.To-w.From)*fraction)*shape.Length;
                 var root=inst.Placement.ToWorld(new Vector3(r*ux,r*uy,axial));
                 if(!PipeContact(mark,root))continue;
-                var hits=new List<Point2>();
-                Action<Vector3> add=p=>{
-                    var q=new Point2(p.X,p.Y);
-                    if(!hits.Any(h=>(h.X-q.X)*(h.X-q.X)+(h.Y-q.Y)*(h.Y-q.Y)<1e-12))hits.Add(q);
-                };
-                var edges=new[]{new[]{0,1},new[]{1,2},new[]{2,0},new[]{3,4},new[]{4,5},new[]{5,3},new[]{0,3},new[]{1,4},new[]{2,5}};
-                foreach(var e in edges)
-                {
-                    var a=points[e[0]];var b=points[e[1]];
-                    if(Math.Abs(a.Z)<1e-7)add(a);
-                    if(a.Z*b.Z<0)
-                    {
-                        double t=a.Z/(a.Z-b.Z);
-                        add(new Vector3(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,0));
-                    }
-                }
+                var hits=SlicePrism(points);
                 if(hits.Count<3)continue;
-                double cx=hits.Average(p=>p.X),cy=hits.Average(p=>p.Y);
-                hits=hits.OrderBy(p=>Math.Atan2(p.Y-cy,p.X-cx)).ToList();
                 var rd=new Vector3(root.X-frame.Origin.X,root.Y-frame.Origin.Y,root.Z-frame.Origin.Z);
                 result.Add(new WeldCutPatch{WeldId=w.Id,Root=new Point2(rd.Dot(frame.AxisX),rd.Dot(frame.AxisY)),Points=hits});
             }

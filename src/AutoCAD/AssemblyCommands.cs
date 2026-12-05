@@ -94,7 +94,7 @@ namespace KotNode.AutoCAD
             foreach(var pair in refs)if(pair.Value.ObjectId==p.ObjectId)return pair.Key;
             throw new InvalidOperationException("Выбран неуправляемый объект. Для копирования детали используйте NACOPY.");
         }
-        static bool EditForm(PartDefinition part)
+        static bool EditForm(PartDefinition part,bool spliceMember=false,bool cornerMember=false)
         {
             Diagnostics.Step("Создание формы свойств детали");
             using(var f=new Fields("Свойства детали"))
@@ -103,6 +103,7 @@ namespace KotNode.AutoCAD
                 f.TextField("Позиция","position",part.Position);
                 f.TextField("Материал","material",part.Material);
                 f.Check("Включить в спецификацию","spec",part.IncludeInSpec);
+                f.TextField("Раздел спецификации листа","specSection",part.SpecificationSection??"");
                 if(part.Kind==PartKind.Pipe)
                 {
                     f.Number("Наружный диаметр, мм","d",part.Pipe.OuterDiameter);
@@ -114,6 +115,10 @@ namespace KotNode.AutoCAD
                     f.Number("Длина, мм","l",part.Plate.Length);
                     f.Number("Ширина, мм","w",part.Plate.Width);
                     f.Number("Толщина, мм","t",part.Plate.Thickness);
+                    if(spliceMember||cornerMember)
+                    {
+                        f.EnabledField("l",false);f.EnabledField("w",false);f.EnabledField("t",false);
+                    }
                 }
                 else if(part.Kind==PartKind.PolygonPlate)
                 {
@@ -121,7 +126,7 @@ namespace KotNode.AutoCAD
                     var plate=part.PolygonPlate;
                     f.Choice("Масса листа","massBasis",new Dictionary<string,string>{
                         {"0","По готовому контуру"},{"1","По габариту контура (заготовка)"},{"2","По заданной заготовке"}},((int)plate.MassBasis).ToString());
-                    f.Number("Заготовка вдоль X, мм","blankL",plate.BlankLength>0?plate.BlankLength:plate.Outer.Max(p=>p.X)-plate.Outer.Min(p=>p.X));
+                    f.Number("Заготовка вдоль X, мм","blankL",plate.BlankLength>0?plate.BlankLength:plate.StockLengthMm());
                     f.Number("Заготовка вдоль Y, мм","blankW",plate.BlankWidth>0?plate.BlankWidth:plate.Outer.Max(p=>p.Y)-plate.Outer.Min(p=>p.Y));
                     Action updateBlank=()=>{bool enabled=f.Get("massBasis")=="2";f.EnabledField("blankL",enabled);f.EnabledField("blankW",enabled);};
                     f.Changed("massBasis",updateBlank);updateBlank();
@@ -144,8 +149,10 @@ namespace KotNode.AutoCAD
                         choices.Add("","Выберите профиль (старые размеры не являются сортаментом)");
                         selected="";
                     }
-                    f.Choice("Профиль (выборка ГОСТ)","profile",choices,selected);
-                    f.Number("Длина, мм","l",b.Length);
+                    f.Choice(spliceMember?"Профиль обеих половин ряда":"Профиль (ГОСТ 35087-2024)","profile",choices,selected);
+                    bool drivenLength=spliceMember||cornerMember;
+                    f.Number(drivenLength?"Длина по параметрам стыка, мм":"Длина, мм","l",b.Length);
+                    if(drivenLength)f.EnabledField("l",false);
                 }
                 else if(part.Kind==PartKind.Rebar)
                 {
@@ -157,6 +164,7 @@ namespace KotNode.AutoCAD
                 f.ValidateFields=()=>{
                     part.Name=f.Get("name").Trim();part.Position=f.Get("position").Trim();
                     part.Material=f.Get("material").Trim();part.IncludeInSpec=f.Checked("spec");
+                    part.SpecificationSection=f.Get("specSection").Trim();
                     if(part.Kind==PartKind.Pipe){part.Pipe.OuterDiameter=f.Value("d");part.Pipe.Thickness=f.Value("t");part.Pipe.Length=f.Value("l");}
                     else if(part.Kind==PartKind.RectangularPlate) {part.Plate.Length=f.Value("l");part.Plate.Width=f.Value("w");part.Plate.Thickness=f.Value("t");}
                     else if(part.Kind==PartKind.PolygonPlate)
@@ -490,6 +498,23 @@ namespace KotNode.AutoCAD
             Diagnostics.Step(parametric?"Проекция из параметров деталей":section?"Построение точного сечения":"Проекция тел AutoCAD");
             data.Name=name;data.Frame=frame;data.IsSection=section;data.FullCut=fullCut;
             data.Hidden=hidden;data.NoHatch=noHatch;data.AnnotationScale=annotationScale;data.ParametricPrototype=parametric;
+            var modelRules=(m.WeldConnectionRules??new List<WeldConnectionRule>()).Where(r=>r.ModelPath!=null).ToList();
+            if(parametric&&modelRules.Count>0)
+            {
+                var option=new PromptKeywordOptions("\nПоказать существующие 3D-швы на новом представлении? [Yes/No] <Yes>: "){AllowNone=true};
+                option.Keywords.Add("Yes");option.Keywords.Add("No");option.Keywords.Default="Yes";
+                var answer=doc.Editor.GetKeywords(option);
+                if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
+                if(answer.StringResult!="No")
+                    foreach(var rule in modelRules)
+                    {
+                        var definition=m.WeldDefinitions.Single(x=>x.Id==rule.DefinitionId);
+                        var scope=KotNode.Core.Json.Copy(rule.PrimaryScope);scope.SliceKind=ArraySliceKind.All;
+                        data.AnnotationRules.Add(new AnnotationRule{Schema=2,OwnerViewId=data.Id,SourceInstanceId=rule.SourcePrimaryId,
+                            ConnectionRuleId=rule.Id,Scope=scope,Template=new AnnotationTemplate{Weld=new ViewWeldOverlay{
+                                InstanceId=rule.SourcePrimaryId,DefinitionId=definition.Id,SourceKey=ModelWelds.Source(rule.Id),Style=definition.Style,LegMm=definition.LegMm}}});
+                    }
+            }
             AssemblyViews.Create(doc.Database,tr,m,refs,data,location);
             AssemblyDrawing.Save(doc.Database,tr,m);
             doc.Editor.WriteMessage("\nПредставление создано. Геометрия 1:1; масштаб печати задаётся на листе.");
@@ -593,6 +618,7 @@ namespace KotNode.AutoCAD
                 if(data.IsSection)form.Check("Штриховать сечение","hatch",!data.NoHatch);
                 if(!data.IsSection||data.FullCut)form.Check("Невидимые линии","hidden",data.Hidden);
                 form.Check("Изменить состав деталей","parts",false);
+                if(data.SinglePartDetail)form.Check("Сделать обычным видом (разрешить смену плоскости)","ordinary",false);
                 form.Check("Задать плоскость заново","plane",false);
                 form.Check("Привязать плоскость к выбранной детали (заново)","anchor",false);
                 form.Check("Снять привязку к детали","detach",false);
@@ -608,6 +634,8 @@ namespace KotNode.AutoCAD
                 if(!data.IsSection||data.FullCut)data.Hidden=form.Checked("hidden");
                 if(form.Checked("plane")&&((data.LineOverrides?.Count??0)>0||(data.Welds?.Count??0)>0))
                     throw new InvalidOperationException("Сначала снимите корректировки линий (NALINERESET) и швов (NAWELDRESET), затем изменяйте плоскость.");
+                if(data.SinglePartDetail&&form.Checked("ordinary"))data.SinglePartDetail=false;
+                if(data.SinglePartDetail&&(form.Checked("plane")||form.Checked("anchor")||form.Checked("detach")||form.Checked("parts")))throw new InvalidOperationException("Эскиз показывает одну позицию в её плоскости. Сначала сделайте его обычным видом.");
                 if(form.Checked("parts")&&!ChooseViewParts(m,data))return;
                 if(form.Checked("plane")||form.Checked("anchor")||form.Checked("detach"))
                 {
@@ -640,7 +668,8 @@ namespace KotNode.AutoCAD
             public Guid Id;
             public string Name;
             public bool ModelStale;
-            public AssemblyMark Mark;
+            public readonly AssemblyMark Mark;
+            public EditableViewCache(AssemblyMark mark){Mark=mark??throw new ArgumentNullException(nameof(mark));}
             public string Signature;
             public double AnnotationScale;
             public Matrix3d ToWorld;
@@ -769,9 +798,9 @@ namespace KotNode.AutoCAD
                         }
                         var world=entry.Reference.BlockTransform;
                         var chains=modelStale?new List<CurveChain>():ParametricViewDrawing.ComputeChains(m,entry.Data);
-                        cache.Add(new EditableViewCache
+                        cache.Add(new EditableViewCache(m)
                         {
-                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,Mark=m,Signature=signature,
+                            Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,Signature=signature,
                             ToWorld=world,ToLocal=world.Inverse(),Chains=chains
                         });
                     }
@@ -1013,7 +1042,7 @@ namespace KotNode.AutoCAD
             ed.WriteMessage("\nОсталось корректировок: "+journal.Count);
         });
         [CommandMethod("NAWELD",CommandFlags.Modal)]
-        public void EditWelds()
+        public void CreateWelds()
         {
             Diagnostics.Begin("NAWELD");
             var doc=AcApp.DocumentManager.MdiActiveDocument;
@@ -1025,6 +1054,12 @@ namespace KotNode.AutoCAD
             {
                 if(!doc.Database.TileMode||doc.Database.Insunits!=UnitsValue.Millimeters)
                     throw new InvalidOperationException("Откройте пространство модели (TILEMODE=1), единицы DWG — миллиметры (INSUNITS=4).");
+
+                var mode=new PromptKeywordOptions("\nГде задать шов [View/Model] <View>: "){AllowNone=true};
+                mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
+                var modeAnswer=ed.GetKeywords(mode);
+                if(modeAnswer.Status!=PromptStatus.OK&&modeAnswer.Status!=PromptStatus.None)return;
+                if(modeAnswer.StringResult=="Model"){WeldCommands.CreateModelWeld(doc);return;}
 
                 AssemblyMark editingMark=null;
                 var cache=new List<EditableViewCache>();
@@ -1055,7 +1090,7 @@ namespace KotNode.AutoCAD
                         var world=entry.Reference.BlockTransform;
                         var raw=modelStale?new List<ParametricProjection.Curve2>():ParametricViewDrawing.ComputeRawCurves(m,entry.Data);
                         var chains=modelStale?new List<CurveChain>():ParametricViewDrawing.ComputeChains(m,entry.Data);
-                        cache.Add(new EditableViewCache
+                        cache.Add(new EditableViewCache(m)
                         {
                             Id=entry.Data.Id,Name=entry.Data.Name,ModelStale=modelStale,
                             AnnotationScale=entry.Data.AnnotationScale>0?entry.Data.AnnotationScale:20,
@@ -1171,9 +1206,15 @@ namespace KotNode.AutoCAD
                     double rangeA=0,rangeB=1;bool longer=false;
                     if(partial)
                     {
-                        var first=ed.GetPoint("\nПервая граница шва на линии: ");
+                        var firstOptions=new PromptPointOptions("\nПервая граница шва на линии [Back/Undo]: ");
+                        firstOptions.Keywords.Add("Back");firstOptions.Keywords.Add("Undo");
+                        var first=ed.GetPoint(firstOptions);
+                        if(first.Status==PromptStatus.Keyword){ClearTransients(activeTemp);continue;}
                         if(first.Status!=PromptStatus.OK){ClearTransients(activeTemp);return;}
-                        var second=ed.GetPoint(new PromptPointOptions("\nВторая граница шва на линии: "){UseBasePoint=true,BasePoint=first.Value});
+                        var secondOptions=new PromptPointOptions("\nВторая граница шва на линии [Back/Undo]: "){UseBasePoint=true,BasePoint=first.Value};
+                        secondOptions.Keywords.Add("Back");secondOptions.Keywords.Add("Undo");
+                        var second=ed.GetPoint(secondOptions);
+                        if(second.Status==PromptStatus.Keyword){ClearTransients(activeTemp);continue;}
                         if(second.Status!=PromptStatus.OK){ClearTransients(activeTemp);return;}
                         var u=first.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
                         var v=second.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
@@ -1193,19 +1234,43 @@ namespace KotNode.AutoCAD
                         catch(System.IO.InvalidDataException ex){ClearTransients(activeTemp);ed.WriteMessage("\n"+ex.Message);continue;}
                     }
 
-                    var sideOpt=new PromptPointOptions("\nУкажите сторону шва на чертеже (Enter — по обе стороны) [Both]: "){AllowNone=true};
-                    sideOpt.Keywords.Add("Both");
-                    var sideAns=ed.GetPoint(sideOpt);
-                    ClearTransients(activeTemp);
-                    ViewWeldSide side;
-                    if(sideAns.Status==PromptStatus.None||(sideAns.Status==PromptStatus.Keyword&&sideAns.StringResult=="Both"))
-                        side=ViewWeldSide.Both;
-                    else if(sideAns.Status==PromptStatus.OK)
+                    var candidates=bestHit.Coincident??new List<CurveChain>{bestHit.Chain};
+                    int candidateIndex=candidates.IndexOf(bestHit.Chain);if(candidateIndex<0){candidates.Insert(0,bestHit.Chain);candidateIndex=0;}
+                    bool reselect=false;ViewWeldSide side=ViewWeldSide.Both;
+                    while(true)
                     {
-                        var sp=sideAns.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
-                        side=ViewWelds.SideFromPoint(bestHit.Chain,sp.X,sp.Y);
+                        string cycle=partial?"":"/Next/Previous";
+                        var sideOpt=new PromptPointOptions("\nУчасток "+(candidateIndex+1)+"/"+candidates.Count+
+                            ". Укажите сторону шва (Enter — по обе стороны) [Both/Back/Undo"+cycle+"]: "){AllowNone=true};
+                        foreach(var keyword in new[]{"Both","Back","Undo"})sideOpt.Keywords.Add(keyword);
+                        if(!partial){sideOpt.Keywords.Add("Next");sideOpt.Keywords.Add("Previous");}
+                        var sideAns=ed.GetPoint(sideOpt);
+                        if(sideAns.Status==PromptStatus.Keyword&&(sideAns.StringResult=="Back"||sideAns.StringResult=="Undo"))
+                        {
+                            reselect=true;ed.WriteMessage("\nТекущее выделение снято. Ранее подготовленные швы сохранены.");break;
+                        }
+                        if(sideAns.Status==PromptStatus.Keyword&&(sideAns.StringResult=="Next"||sideAns.StringResult=="Previous"))
+                        {
+                            candidateIndex=(candidateIndex+(sideAns.StringResult=="Next"?1:candidates.Count-1))%candidates.Count;
+                            bestHit.Chain=candidates[candidateIndex];ClearTransients(activeTemp);
+                            activeTemp.AddRange(AddPreviewTransients(bestHit.Chain.Segments,hitView.ToWorld,ViewLineMode.Auto));
+                            var instance=hitView.Mark.Instances.FirstOrDefault(i=>i.Id==bestHit.Chain.InstanceId);
+                            var part=instance==null?null:hitView.Mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId);
+                            ed.WriteMessage("\nУчасток "+(candidateIndex+1)+"/"+candidates.Count+": "+(part?.Name??"Деталь")+
+                                " ["+bestHit.Chain.InstanceId.ToString("N").Substring(0,6)+"]; "+bestHit.Chain.SourceKey);
+                            continue;
+                        }
+                        if(sideAns.Status==PromptStatus.None||(sideAns.Status==PromptStatus.Keyword&&sideAns.StringResult=="Both"))side=ViewWeldSide.Both;
+                        else if(sideAns.Status==PromptStatus.OK)
+                        {
+                            var sp=sideAns.Value.TransformBy(ed.CurrentUserCoordinateSystem).TransformBy(hitView.ToLocal);
+                            side=ViewWelds.SideFromPoint(bestHit.Chain,sp.X,sp.Y);
+                        }
+                        else{ClearTransients(activeTemp);return;}
+                        break;
                     }
-                    else return;
+                    ClearTransients(activeTemp);
+                    if(reselect)continue;
 
                     var step=new WeldEditStep();
                     try
@@ -1246,10 +1311,10 @@ namespace KotNode.AutoCAD
                     if(entry.Data.Welds==null)entry.Data.Welds=new List<ViewWeldOverlay>();
                     foreach(var w in allWelds)WeldCatalog.Register(m,w);
                     entry.Data.Welds.AddRange(allWelds);
-                    AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry);
+                    AssemblyViews.Save(entry.Reference,tr,entry.Data);
                     AssemblyViews.Update(doc.Database,tr,m,refs);
                     AssemblyDrawing.Save(doc.Database,tr,m);
-                    unmatched=entry.Data.UnmatchedWelds;
+                    unmatched=AssemblyViews.Find(doc.Database,tr,m).Single(e=>e.Data.Id==entry.Data.Id).Data.UnmatchedWelds;
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
@@ -1493,9 +1558,12 @@ namespace KotNode.AutoCAD
             foreach(var link in m.EndPlaneLinks??new List<EndPlaneLink>())
                 if(link.MemberInstanceId==instance.Id&&part.EndCuts!=null)
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
-            if(!EditForm(part))return;
+            bool cornerMember=m.WalerCorner?.ControlsPlacement(instance.Id)==true;
+            if(cornerMember&&part.EndCuts!=null)part.EndCuts.Start=null;
+            bool pairsProfile=m.WalerSplice?.PairsProfile(instance.Id)==true||m.WalerCorner?.PairsProfile(instance.Id)==true;
+            if(!EditForm(part,pairsProfile,m.ControlsWalerPlacement(instance.Id)))return;
             m.ReplaceDefinition(part.Id,part);
-            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||BeamFlangeNotches.HasCuts(part))
+            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||m.WalerSplice!=null||m.WalerCorner!=null||BeamFlangeNotches.HasCuts(part))
             {
                 var report=ParametricEngine.Solve(m);
                 ParametricCommands.ApplySolvedMark(doc.Database,tr,m,refs,report);

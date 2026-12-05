@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -18,12 +19,15 @@ namespace KotNode.AutoCAD
     public sealed class AssemblyTableDrawing
     {
         internal const string TableKey="KOTNODE_ASSEMBLY_TABLE_1";
+        internal const string SheetSpecKind="sheet_spec";
+        internal const string SheetVrsKind="sheet_vrs";
+        internal const string SheetDetailsKind="sheet_details";
         public sealed class TableTag
         {
             public Guid MarkId { get; set; }
             public Guid SheetId { get; set; }
             public Guid ProjectId { get; set; }
-            public string Kind { get; set; } // "spec" | "vrs" | "project_vrs"
+            public string Kind { get; set; }
             public string Scope { get; set; }
             public double AnnotationScale { get; set; }=20;
             public string SelfHandle { get; set; }
@@ -58,6 +62,70 @@ namespace KotNode.AutoCAD
                     }
                 }
         }
+        static ObjectId SketchBlock(Database db,Transaction tr,PartDefinition part)
+        {
+            // Use a new cache key so refreshing an existing sheet replaces
+            // outline-only polygon sketch blocks too.
+            string geometry=part.Kind==PartKind.RectangularPlate?KotNode.Core.Json.Write(part.Plate):
+                "ordinates-v1:"+KotNode.Core.Json.Write(part.PolygonPlate);
+            string name;
+            using(var sha=SHA256.Create())
+            {
+                var hash=sha.ComputeHash(Encoding.UTF8.GetBytes(geometry));
+                name=GeneratedDefinitionNames.DetailSketchPrefix+new Guid(hash.Take(16).ToArray()).ToString("N");
+            }
+            var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+            if(table.Has(name)&&!table[name].IsErased)return table[name];
+            var curves=PartDetailLayout.Sketch(part);
+            if(!table.IsWriteEnabled)table.UpgradeOpen();
+            var block=new BlockTableRecord{Name=name,Units=UnitsValue.Millimeters};
+            var id=table.Add(block);tr.AddNewlyCreatedDBObject(block,true);
+            foreach(var chain in ViewLineOverrides.Chain(curves))
+            {
+                using(var curve=ParametricViewDrawing.CreateEntity(chain))
+                {
+                    curve.SetDatabaseDefaults(db);
+                    curve.Layer="0";curve.ColorIndex=0;
+                    block.AppendEntity(curve);tr.AddNewlyCreatedDBObject(curve,true);
+                }
+            }
+            var ordinates=PartDetailLayout.SketchOrdinates(part);
+            if(ordinates.Count>0)AppendOrdinates(db,tr,block,ordinates);
+            return id;
+        }
+
+        static void AppendOrdinates(Database db,Transaction tr,BlockTableRecord block,List<PartDetailOrdinate> ordinates)
+        {
+            var style=ViewAnnotationDrawing.TextStyleId(db,tr);
+            Point3d At(Point2 p)=>new Point3d(p.X,p.Y,0);
+            void LeaderSegment(Point2 a,Point2 b)
+            {
+                using(var line=new Line(At(a),At(b)))
+                {
+                    line.SetDatabaseDefaults(db);
+                    line.Layer="0";line.ColorIndex=0;line.LineWeight=LineWeight.LineWeight013;
+                    block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+                }
+            }
+            foreach(var ordinate in ordinates)
+            {
+                LeaderSegment(ordinate.Feature,ordinate.Bend);
+                LeaderSegment(ordinate.Bend,ordinate.End);
+                using(var label=new MText())
+                {
+                    label.SetDatabaseDefaults(db);
+                    label.Layer="0";label.ColorIndex=0;label.TextStyleId=style;
+                    label.Attachment=AttachmentPoint.MiddleRight;
+                    label.TextHeight=ordinate.TextHeight;label.Contents=ordinate.Label;
+                    label.Rotation=ordinate.AlongX?Math.PI/2:0;
+                    double gap=.2*ordinate.TextHeight;
+                    label.Location=new Point3d(ordinate.End.X-(ordinate.AlongX?0:gap),
+                        ordinate.End.Y-(ordinate.AlongX?gap:0),0);
+                    block.AppendEntity(label);tr.AddNewlyCreatedDBObject(label,true);
+                }
+            }
+        }
+
         internal static Table RenderTable(Database db,Transaction tr,BlockTableRecord space,Table old,Point3d at,double scale,TablePlan plan)
         {
             ViewAnnotationDrawing.EnsureStylesAndLayers(db,tr);
@@ -94,8 +162,18 @@ namespace KotNode.AutoCAD
                 for(int c=0;c<cols;c++)
                 {
                     if(mergedSet.Contains(r)&&c>0)continue;
-                    t.Cells[r,c].TextString=c<plan.Rows[r].Length?(plan.Rows[r][c]??""):"";
-                    if(fresh){t.Cells[r,c].TextHeight=h;t.Cells[r,c].TextStyleId=textStyle;}
+                    if(c==1&&plan.DetailSketches?.TryGetValue(r,out var part)==true)
+                    {
+                        int lines=1+plan.Rows[r][3].Count(ch=>ch=='\n');
+                        t.Rows[r].Height=Math.Max(t.Rows[r].Height,Math.Max(12,2+1.5*lines)*h);
+#pragma warning disable CS0618
+                        t.SetBlockTableRecordId(r,c,SketchBlock(db,tr,part),true);
+#pragma warning restore CS0618
+                        continue;
+                    }
+                    string value=c<plan.Rows[r].Length?(plan.Rows[r][c]??""):"";
+                    t.Cells[r,c].TextString=c==3&&plan.DetailSketches!=null?value.Replace("\n","\\P"):value;
+                    if(fresh||plan.DetailSketches!=null){t.Cells[r,c].TextHeight=r==0?h*1.2:h;t.Cells[r,c].TextStyleId=textStyle;}
                 }
             if(fresh)
             {
@@ -130,16 +208,29 @@ namespace KotNode.AutoCAD
             var sheet=SheetNumbering.ForNode(nodes,mark.Id);
             return sheet==null?AssemblyReporting.BuildMarkSpec(mark):SheetNumbering.Specification(nodes,sheet,mark.Id);
         }
-        internal static void UpdateSheetTables(Database db,Transaction tr,DrawingNodes nodes)
+        internal static int UpdateSheetTables(Database db,Transaction tr,DrawingNodes nodes)
         {
+            var sheets=nodes.Sheets??new List<DrawingSheet>();
+            if(sheets.Count==0)return 0;
+            int updated=0;
             var space=AssemblyDrawing.ModelSpace(db,tr,OpenMode.ForWrite);
             foreach(ObjectId id in space)
             {
                 if(id.IsErased)continue;var table=tr.GetObject(id,OpenMode.ForRead) as Table;var tag=ReadTag(table,tr);
-                if(tag?.Kind!="sheet_spec")continue;
-                var sheet=(nodes.Sheets??new List<DrawingSheet>()).SingleOrDefault(s=>s.Id==tag.SheetId);
-                if(sheet!=null)RenderTable(db,tr,space,table,table.Position,tag.AnnotationScale,SheetNumbering.Specification(nodes,sheet));
+                if(tag==null||(tag.Kind!=SheetSpecKind&&tag.Kind!=SheetVrsKind&&tag.Kind!=SheetDetailsKind))continue;
+                var sheet=sheets.SingleOrDefault(s=>s.Id==tag.SheetId);
+                if(sheet==null)continue;
+                var plan=SheetPlan(nodes,sheet,tag.Kind);
+                RenderTable(db,tr,space,table,table.Position,tag.AnnotationScale,plan);
+                updated++;
             }
+            return updated;
+        }
+        internal static TablePlan SheetPlan(DrawingNodes nodes,DrawingSheet sheet,string kind)
+        {
+            if(kind==SheetSpecKind)return SheetNumbering.Specification(nodes,sheet);
+            if(kind==SheetDetailsKind)return SheetNumbering.Details(nodes,sheet);
+            return SheetNumbering.SteelConsumption(nodes,sheet);
         }
         internal static int UpdateMarkTables(Database db,Transaction tr,AssemblyMark mark)
         {
@@ -187,45 +278,6 @@ namespace KotNode.AutoCAD
             }
             return updated;
         }
-        static void PlaceMarkTable(string cmd,string kind)
-        {
-            Diagnostics.Begin(cmd);
-            var doc=AcApp.DocumentManager.MdiActiveDocument;
-            if(doc==null)return;
-            try
-            {
-                if(!doc.Database.TileMode||doc.Database.Insunits!=UnitsValue.Millimeters)
-                    throw new InvalidOperationException("Откройте пространство модели (TILEMODE=1), единицы DWG — миллиметры (INSUNITS=4).");
-                var ed=doc.Editor;
-                var pt=ed.GetPoint("\nТочка вставки таблицы: ");
-                if(pt.Status!=PromptStatus.OK)return;
-                var at=pt.Value.TransformBy(ed.CurrentUserCoordinateSystem);
-                using(var tr=doc.Database.TransactionManager.StartTransaction())
-                {
-                    var m=AssemblyDrawing.Load(doc.Database,tr);
-                    if(m==null)throw new InvalidOperationException("Создайте марку командой NANEW.");
-                    double scale=m.AnnotationScale??20;
-                    AssemblyDrawing.Synchronize(doc.Database,tr,m);
-                    var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
-                    var plan=kind=="spec"?MarkSpecification(doc.Database,tr,m):AssemblyReporting.BuildMarkVrs(m);
-                    var t=RenderTable(doc.Database,tr,space,null,new Point3d(at.X,at.Y,0),scale,plan);
-                    WriteTag(t,tr,new TableTag{MarkId=m.Id,Kind=kind,AnnotationScale=scale});
-                    tr.Commit();
-                }
-                doc.TransactionManager.QueueForGraphicsFlush();
-                ed.Regen();
-                ed.WriteMessage("\nТаблица "+(kind=="spec"?"спецификации":"ВРС")+" вставлена.");
-            }
-            catch(System.Exception ex)
-            {
-                var log=Diagnostics.Write(ex);
-                doc.Editor.WriteMessage("\nТаблица: "+ex.Message+"\nЖурнал: "+log);
-            }
-        }
-        [CommandMethod("NASPEC",CommandFlags.Modal)]
-        public void InsertSpec()=>PlaceMarkTable("NASPEC","spec");
-        [CommandMethod("NAVRS",CommandFlags.Modal)]
-        public void InsertVrs()=>PlaceMarkTable("NAVRS","vrs");
         [CommandMethod("NAUPDATETABLES",CommandFlags.Modal)]
         public void UpdateTables()
         {
@@ -237,15 +289,17 @@ namespace KotNode.AutoCAD
                 int count;
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
-                    var m=AssemblyDrawing.Load(doc.Database,tr);
-                    if(m==null)throw new InvalidOperationException("В текущем DWG нет марки.");
-                    AssemblyDrawing.Synchronize(doc.Database,tr,m);
-                    count=UpdateMarkTables(doc.Database,tr,m);
+                    var nodes=AssemblyDrawing.LoadNodes(doc.Database,tr);
+                    var active=nodes.Active();
+                    if(active==null)throw new InvalidOperationException("В текущем DWG нет узлов.");
+                    foreach(var node in nodes.Nodes)AssemblyDrawing.Synchronize(doc.Database,tr,node);
+                    count=UpdateSheetTables(doc.Database,tr,nodes)+UpdateMarkTables(doc.Database,tr,active);
+                    GeneratedBlockCleanup.Run(doc.Database,tr);
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
                 doc.Editor.Regen();
-                doc.Editor.WriteMessage("\nОбновлено таблиц марки: "+count);
+                doc.Editor.WriteMessage("\nОбновлено таблиц: "+count);
             }
             catch(System.Exception ex)
             {

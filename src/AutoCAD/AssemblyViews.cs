@@ -16,7 +16,7 @@ namespace KotNode.AutoCAD
     public static class AssemblyViews
     {
         internal const string Key="KOTNODE_VIEW_1";
-        internal const int Revision=44;
+        internal const int Revision=50;
         internal const string VisibleLayer="NA_VISIBLE",HiddenLayer="NA_HIDDEN",CutLayer="NA_CUT",HatchLayer="NA_HATCH",WeldLayer="NA_WELD";
         static double PaperScale(ViewData d)=>d.AnnotationScale>0?d.AnnotationScale:20;
         static void Layers(Database db,Transaction tr)
@@ -69,6 +69,7 @@ namespace KotNode.AutoCAD
             public int GeneratorRevision { get; set; }
             public RigidPlacement Frame { get; set; }
             public List<Guid> IncludedPartIds { get; set; }
+            public bool SinglePartDetail { get; set; }
             public Guid? FrameAnchorId { get; set; }
             public RigidPlacement RelativeFrame { get; set; }
             public string SourceHash { get; set; }
@@ -78,6 +79,8 @@ namespace KotNode.AutoCAD
             public string GeneratedStamp { get; set; }
             public List<ViewLineOverride> LineOverrides { get; set; }=new List<ViewLineOverride>();
             public int UnmatchedLineOverrides { get; set; }
+            public int LineOverridesWithoutProjection { get; set; }
+            public int InactiveLineSegments { get; set; }
             public List<ViewWeldOverlay> Welds { get; set; }=new List<ViewWeldOverlay>();
             public int UnmatchedWelds { get; set; }
             public List<ViewBreak> Breaks { get; set; }=new List<ViewBreak>();
@@ -87,6 +90,8 @@ namespace KotNode.AutoCAD
             public List<ViewAxisMark> Axes { get; set; }=new List<ViewAxisMark>();
             public List<ViewSectionCallout> SectionCallouts { get; set; }=new List<ViewSectionCallout>();
             public int UnmatchedAnnotations { get; set; }
+            public int WeldsWithoutProjection { get; set; }
+            public List<string> RebuildIssues { get; set; }
             public bool ShowTitle { get; set; }
             public string TitleOverride { get; set; }
             public double? TitleOffsetX { get; set; }
@@ -368,6 +373,7 @@ namespace KotNode.AutoCAD
         }
         internal static RigidPlacement ResolveFrame(AssemblyMark mark,ViewData data)
         {
+            if(data.SinglePartDetail)return ViewComposition.Scene(mark,data.IncludedPartIds,true).Instances.FirstOrDefault()?.Placement??data.Frame??new RigidPlacement();
             if(!data.FrameAnchorId.HasValue)return data.Frame;
             var anchor=mark.Instances.SingleOrDefault(i=>i.Id==data.FrameAnchorId.Value);
             if(anchor==null)throw new InvalidOperationException("Деталь привязки плоскости удалена. Задайте новую плоскость в NAEDITVIEW или снимите привязку.");
@@ -379,9 +385,20 @@ namespace KotNode.AutoCAD
             data.Frame=ResolveFrame(mark,data);
             Layers(db,tr);
             ViewAnnotationDrawing.EnsureStylesAndLayers(db,tr);
+            if(data.SinglePartDetail&&ViewComposition.Scene(mark,data.IncludedPartIds,true).Instances.Count==0)
+            {
+                rawOut?.Clear();
+                var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+                var empty=new BlockTableRecord{Name="NA_PARAM_VIEW_"+Guid.NewGuid().ToString("N"),Units=UnitsValue.Millimeters};
+                var emptyId=table.Add(empty);tr.AddNewlyCreatedDBObject(empty,true);
+                var note=new DBText();note.SetDatabaseDefaults(db);note.TextString="Позиция отсутствует в текущем варианте";
+                note.Height=3.5*(data.AnnotationScale>0?data.AnnotationScale:20);note.Position=Point3d.Origin;
+                note.TextStyleId=ViewAnnotationDrawing.TextStyleId(db,tr);note.Layer=ViewAnnotationDrawing.AnnoLayer;
+                empty.AppendEntity(note);tr.AddNewlyCreatedDBObject(note,true);return emptyId;
+            }
             if(data.ParametricPrototype)return ParametricViewDrawing.Build(db,tr,mark,data,viewNameLookup,rawOut);
             if(refs.Count==0)throw new InvalidOperationException("В марке нет деталей для представления.");
-            var scene=ViewComposition.Scene(mark,data.IncludedPartIds);
+            var scene=ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail);
             var selected=new HashSet<Guid>(scene.Instances.Select(i=>i.Id));
             var bodies=Bodies(tr,refs.Where(pair=>selected.Contains(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value),ToLocal(data.Frame));
             try
@@ -508,6 +525,10 @@ namespace KotNode.AutoCAD
         }
         internal static void Rebuild(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,bool captureAnnotationOffsets=true)
         {
+            using(var batch=WeldConnections.BeginReadBatch(mark))
+            using(var projection=ParametricViewDrawing.BeginBatch(mark))
+            {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
             if(mark.AnnotationScale.HasValue)entry.Data.AnnotationScale=mark.AnnotationScale.Value;
             if(entry.Data.ManualSnapshot)throw new InvalidOperationException("Старый снимок не связан с параметрами. Создайте новый вид командой NAVIEW или NASECTION.");
             if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle))
@@ -520,6 +541,7 @@ namespace KotNode.AutoCAD
             Func<Guid,string> lookup=id=>allViews.TryGetValue(id,out var n)?n:null;
             var rawCurves=new List<ParametricProjection.Curve2>();
             var geometry=Build(db,tr,mark,refs,entry.Data,lookup,rawCurves);
+            long geometryMs=timer.ElapsedMilliseconds;
             AssemblyDrawing.Replace(child,geometry);
             child.RecordGraphicsModified(true);
             if(!entry.Reference.IsWriteEnabled)entry.Reference.UpgradeOpen();
@@ -531,6 +553,8 @@ namespace KotNode.AutoCAD
             // Stamp the resulting model, not its pre-capture version.
             entry.Data.SourceHash=Signature(mark);
             Save(entry.Reference,tr,entry.Data);
+            Diagnostics.Step("Вид «"+entry.Data.Name+"»: геометрия "+geometryMs+" мс, всего "+timer.ElapsedMilliseconds+" мс");
+            }
         }
         internal static void Migrate(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Entry entry,Point3d backupAt)
         {
@@ -559,6 +583,7 @@ namespace KotNode.AutoCAD
         {
             foreach(var d in entry.Data.Dimensions??new List<ViewDimension>())
             {
+                if(d.AngularByLines)continue;
                 d.AnchorA=ViewIntersections.Upgrade(d.AnchorA,raw,mark);d.AnchorB=ViewIntersections.Upgrade(d.AnchorB,raw,mark);
                 d.Vertex=ViewIntersections.Upgrade(d.Vertex,raw,mark);
             }
@@ -578,6 +603,10 @@ namespace KotNode.AutoCAD
         }
         internal static int Update(Database db,Transaction tr,AssemblyMark mark,Dictionary<Guid,BlockReference> refs,Guid? only=null)
         {
+            using(var batch=WeldConnections.BeginReadBatch(mark))
+            using(var projection=ParametricViewDrawing.BeginBatch(mark))
+            {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
             var entries=Find(db,tr,mark).Where(e=>!only.HasValue||e.Data.Id==only.Value).ToList();
             if(only.HasValue&&entries.Count==0)throw new InvalidOperationException("Представление не найдено.");
             int count=0;
@@ -591,7 +620,10 @@ namespace KotNode.AutoCAD
                 if(string.IsNullOrEmpty(entry.Data.GeneratedChildHandle)&&!only.HasValue)continue;
                 Rebuild(db,tr,mark,refs,entry);count++;
             }
+            Diagnostics.Step("Обновление видов: "+count+", "+timer.ElapsedMilliseconds+" мс; расчётов правил сварки "+batch.ResolvedRules+", повторных обращений "+batch.CacheHits+"; проекций "+projection.Projections+", повторных обращений "+projection.CacheHits);
+            if(timer.ElapsedMilliseconds>=2000)Diagnostics.WritePerformance();
             return count;
+            }
         }
     }
 }

@@ -56,7 +56,10 @@ class Program
   StabilizationTests.Run();
   WeldEditingTests.Run();
   DraftingToolsTests.Run();
+  AngularLineDimensionTests.Run();
+  ContourPlacementTests.Run();
   LineScopeTests.Run();
+  ProjectionDisplayTests.Run();
   ArrayExclusionTests.Run();
   IntersectionAnchorTests.Run();
   MemberEndCutTests.Run();
@@ -65,6 +68,14 @@ class Program
   RebarPathTests.Run();
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
+  PlateFitTests.Run();
+  PlatePipeFitTests.Run();
+        PipeEndWeldTests.Run();
+        PipeFlankWeldTests.Run();
+        ReferenceBraceTests.Run();
+        ReferenceWalerTests.Run();
+  WalerSpliceTests.Run();
+  BeamCatalogAndDetailTests.Run();
   SupportFacePlacementTests.Run();
   PlateCornerTests.Run();
   PlateFilletTests.Run();
@@ -80,6 +91,7 @@ class Program
   AnnotationViewAndEditorTests.Run();
   AnnotationReviewTests.Run();
   WeldConnectionRuleTests.Run();
+  ModelWeldTests.Run();
   ViewCompositionTests.Run();
   AnnotationRegressionTests.Run();
   LeaderAndSnapTests.Run();

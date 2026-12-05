@@ -37,6 +37,17 @@ namespace KotNode.AutoCAD
         }
         internal static void EndLiveTrace()
         {Step("Команда завершена");liveTrace=null;}
+        internal static void WritePerformance()
+        {
+            try
+            {
+                var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KotNode","Logs");
+                Directory.CreateDirectory(directory);
+                var path=Path.Combine(directory,"performance-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".log");
+                File.WriteAllText(path,"Knot "+Version+Environment.NewLine+string.Join(Environment.NewLine,steps),new UTF8Encoding(false));
+            }
+            catch{}
+        }
         internal static string Write(Exception exception,string directory=null)
         {
             try

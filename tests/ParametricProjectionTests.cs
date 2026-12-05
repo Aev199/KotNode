@@ -364,7 +364,8 @@ static class ParametricProjectionTests
         Rejected(()=>ParametricEngine.Solve(cyclic),"cyclic parameter dependency rejected");
         // --- Stage 9: Built-in Parametric Families, Live Re-Solve & Roundtrip Persistence ---
         var families=NodeFamilyLibrary.BuiltIn();
-        Check(families.Count==4,"four starter parametric families built in (including 3D angled pipe-to-waler)");
+        Check(families.Count(f=>f.Mark.WalerSplice!=null)==7&&families.Count(f=>f.Mark.WalerCorner!=null&&!f.CornerReference.HasValue)==4,
+            "built-in families include seven longitudinal and four corner waler variants");
         // Test 3D multi-plane junction angles (Alpha in plan + Beta in elevation) driving plate length, gusset polygon contour, and stiffener count
         var waler90=NodeFamilyLibrary.Instantiate(families[3],"У-04-90","Узел 90°",new Dictionary<string,double>{{"Alpha",90},{"Beta",0}});
         var waler45=NodeFamilyLibrary.Instantiate(families[3],"У-04-45","Узел 45°/20°",new Dictionary<string,double>{{"Alpha",45},{"Beta",20}});
@@ -408,7 +409,9 @@ static class ParametricProjectionTests
                 var proj=ParametricProjection.BuildStable(instFam.Mark,vt.Frame,vt.IsSection,true);
                 Check(proj.Curves.Count>0&&proj.Curves.All(ViewLineOverrides.HasSource),"family '"+fam.Name+"' view '"+vt.Name+"' builds with 100% semantic keys");
             }
-            Check(AssemblyReporting.BuildMarkSpec(instFam.Mark).TotalMassKg>0,"family '"+fam.Name+"' produces positive spec mass");
+            var expectedTakeoff=instFam.Mark.Parts.Any(p=>p.IncludeInSpec);
+            Check((AssemblyReporting.BuildMarkSpec(instFam.Mark).TotalMassKg>0)==expectedTakeoff,
+                "family '"+fam.Name+"' reports mass according to its specification flags");
         }
         // Save & Load .knfamily.json roundtrip
         var famDir=Path.Combine(Path.GetTempPath(),"kotnode-fam-"+Guid.NewGuid());Directory.CreateDirectory(famDir);

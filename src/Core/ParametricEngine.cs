@@ -14,6 +14,9 @@ namespace KotNode.Core
         public double Value { get; set; }
         public string Formula { get; set; }="";
         public string Unit { get; set; }="мм";
+        public Guid? BeamPartId { get; set; }
+        public string BeamDimension { get; set; }
+        public bool IsComputed=>BeamPartId.HasValue||!string.IsNullOrWhiteSpace(Formula);
     }
     public sealed class PartBinding
     {
@@ -240,6 +243,26 @@ namespace KotNode.Core
 
     public static class ParametricEngine
     {
+        internal static double BeamParameterValue(AssemblyMark mark,MarkParameter parameter)
+        {
+            var beam=mark.Parts.FirstOrDefault(p=>p.Id==parameter.BeamPartId&&p.Kind==PartKind.IBeam)?.IBeam;
+            Guard.Require(beam!=null&&string.IsNullOrWhiteSpace(parameter.Formula),"Параметр сечения требует двутавра и не допускает формулу.");
+            switch(parameter.BeamDimension)
+            {
+                case "Height": return beam.Height;
+                case "Width": return beam.Width;
+                case "WebThickness": return beam.WebThickness;
+                default: throw new InvalidDataException("Неизвестный размер сечения двутавра.");
+            }
+        }
+
+        public static Dictionary<string,double> EvaluateParameters(AssemblyMark mark)
+        {
+            foreach(var p in mark.Parameters??Enumerable.Empty<MarkParameter>())
+                if(p?.BeamPartId!=null)p.Value=BeamParameterValue(mark,p);
+            return EvaluateParameters(mark.Parameters);
+        }
+
         public static Dictionary<string,double> EvaluateParameters(IList<MarkParameter> parameters)
         {
             var values=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
@@ -306,6 +329,13 @@ namespace KotNode.Core
                 Guard.Require(cut!=null,"Вырез для формулы не найден.");
                 if(bits[3]=="Length")cut.Length=val;else if(bits[3]=="Width")cut.Width=val;else if(bits[3]=="Offset")cut.Offset=val;
                 else throw new InvalidDataException("Неизвестный размер местного выреза.");return;
+            }
+            if(prop=="PolygonPlate.SideBevel.LeftShift")
+            {
+                Guard.Require(part.Kind==PartKind.PolygonPlate,"Скос применим только к контурному листу.");
+                if(part.PolygonPlate.SideBevel==null)part.PolygonPlate.SideBevel=new PlateSideBevel();
+                part.PolygonPlate.SideBevel.LeftShift=val;
+                return;
             }
             if(prop!=null&&prop.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
             {
@@ -430,7 +460,7 @@ namespace KotNode.Core
             foreach(var inst in draft.Instances)
                 inst.Placement.Origin=new Vector3(inst.Placement.Origin.X-origin.X,inst.Placement.Origin.Y-origin.Y,inst.Placement.Origin.Z);
             var report=new SolveReport();
-            report.Values=EvaluateParameters(draft.Parameters);
+            report.Values=EvaluateParameters(draft);
 
             if(draft.Bindings!=null)
             {
@@ -475,10 +505,22 @@ namespace KotNode.Core
                 }
             }
 
+            if(draft.WalerSplice!=null)
+            {
+                draft.Schema=Math.Max(draft.Schema,draft.WalerSplice.MinimumSchema);
+                draft.WalerSplice.Apply(draft,report.Values,report);
+            }
             report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);
             EndPlaneLinks.ClearDerivedCuts(draft);
+            if(draft.WalerCorner!=null)
+            {
+                draft.Schema=Math.Max(draft.Schema,draft.WalerCorner.Covers!=null?44:42);
+                draft.WalerCorner.Apply(draft,report.Values,report);
+            }
             // Validate final dimensions together, never transient combinations.
-            foreach(var part in draft.Parts)part.Validate();
+            var fitTargets=new HashSet<Guid>((draft.PlateFits??new List<PlateFitRule>()).Where(r=>r!=null).Select(r=>r.TargetInstanceId));
+            var fittedParts=new HashSet<Guid>(draft.Instances.Where(i=>fitTargets.Contains(i.Id)).Select(i=>i.PartId));
+            foreach(var part in draft.Parts.Where(p=>!fittedParts.Contains(p.Id)))part.Validate();
 
             if(draft.PlacementRules!=null)
             {
@@ -586,16 +628,22 @@ namespace KotNode.Core
                 }
             }
 
+            if((draft.PlateFits?.Count??0)>0)draft.Schema=Math.Max(draft.Schema,35);
+            if(draft.PlateFits?.Any(PlateFits.UsesPipe)==true)draft.Schema=Math.Max(draft.Schema,39);
+            report.UpdatedParts+=PlateFits.Apply(draft,report.Values);
             report.UpdatedParts+=EndPlaneLinks.Apply(draft,report.Values);
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);
+            if(draft.Parts.Any(p=>p.Kind==PartKind.IBeam&&p.IBeam.FlangeSlope!=0))draft.Schema=Math.Max(draft.Schema,36);
             if(draft.Parts.Any(MemberEndCuts.HasCuts))draft.Schema=Math.Max(draft.Schema,3);
             if(draft.Parts.Any(p=>p.UsesPlateBlank))draft.Schema=Math.Max(draft.Schema,6);
             if(draft.EndPlaneLinks!=null&&draft.EndPlaneLinks.Count>0)draft.Schema=Math.Max(draft.Schema,7);
             if(EndPlaneLinks.HasBeamSupport(draft))draft.Schema=Math.Max(draft.Schema,8);
             if(SupportFacePlacement.HasRules(draft))draft.Schema=Math.Max(draft.Schema,9);
+            if(draft.Parts.Any(p=>p.HasMovingPlateCorners))draft.Schema=Math.Max(draft.Schema,38);
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
+            if(draft.Parts.Any(BeamFlangeNotches.HasOpenEnd))draft.Schema=Math.Max(draft.Schema,43);
             if(RebarPathFormulas.HasBindings(draft))draft.Schema=Math.Max(draft.Schema,13);
             if(draft.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))draft.Schema=Math.Max(draft.Schema,14);
             if(draft.PlacementRules.Any(r=>(r.ExcludedCells?.Count??0)>0))draft.Schema=Math.Max(draft.Schema,21);
@@ -610,6 +658,7 @@ namespace KotNode.Core
             mark.RebarBindings=draft.RebarBindings;
             mark.PlacementRules=draft.PlacementRules;
             mark.EndPlaneLinks=draft.EndPlaneLinks;
+            mark.PlateFits=draft.PlateFits;
             return report;
         }
     }

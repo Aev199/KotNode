@@ -28,6 +28,8 @@ namespace KotNode.AutoCAD
             public string LastArrowHandle { get; set; }
             public double LastOffsetX { get; set; }
             public double LastOffsetY { get; set; }
+            public double? LastTextOffsetX { get; set; }
+            public double? LastTextOffsetY { get; set; }
             public int[] LeaderLines { get; set; }
             public double CombTipShiftX { get; set; }
             public double CombTipShiftY { get; set; }
@@ -238,7 +240,10 @@ namespace KotNode.AutoCAD
                 case ViewDimensionKind.Vertical: return new RotatedDimension(Math.PI/2,a,b,line,text,style);
                 case ViewDimensionKind.Aligned: return new AlignedDimension(a,b,line,text,style);
                 case ViewDimensionKind.Diameter: return new DiametricDimension(a,b,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
-                case ViewDimensionKind.Angular: return new Point3AngularDimension(ToWorld(xform,rd.Center),a,b,line,text,style);
+                case ViewDimensionKind.Angular:
+                    if(rd.Source.AngularByLines)return new LineAngularDimension2{XLine1Start=ToWorld(xform,rd.LineAStart),XLine1End=ToWorld(xform,rd.LineAEnd),
+                        XLine2Start=ToWorld(xform,rd.LineBStart),XLine2End=ToWorld(xform,rd.LineBEnd),ArcPoint=line,DimensionText=text,DimensionStyle=style};
+                    return new Point3AngularDimension(ToWorld(xform,rd.Center),a,b,line,text,style);
                 case ViewDimensionKind.Radius: return new RadialDimension(ToWorld(xform,rd.Center),a,Math.Max(10,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius),text,style);
                 default: throw new InvalidOperationException("Неизвестный тип размера.");
             }
@@ -249,6 +254,8 @@ namespace KotNode.AutoCAD
             if(d is RotatedDimension rot){rot.Rotation=rd.Source.Kind==ViewDimensionKind.Vertical?Math.PI/2:0;rot.XLine1Point=a;rot.XLine2Point=b;rot.DimLinePoint=line;}
             else if(d is AlignedDimension al){al.XLine1Point=a;al.XLine2Point=b;al.DimLinePoint=line;}
             else if(d is DiametricDimension dia){dia.ChordPoint=a;dia.FarChordPoint=b;dia.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
+            else if(d is LineAngularDimension2 twoLines){twoLines.XLine1Start=ToWorld(xform,rd.LineAStart);twoLines.XLine1End=ToWorld(xform,rd.LineAEnd);
+                twoLines.XLine2Start=ToWorld(xform,rd.LineBStart);twoLines.XLine2End=ToWorld(xform,rd.LineBEnd);twoLines.ArcPoint=line;}
             else if(d is Point3AngularDimension angular){angular.CenterPoint=ToWorld(xform,rd.Center);angular.XLine1Point=a;angular.XLine2Point=b;angular.ArcPoint=line;}
             else if(d is RadialDimension rad){rad.Center=ToWorld(xform,rd.Center);rad.ChordPoint=a;rad.LeaderLength=Math.Max(5,Math.Sqrt(rd.Source.OffsetX*rd.Source.OffsetX+rd.Source.OffsetY*rd.Source.OffsetY)-rd.Radius);}
         }
@@ -295,29 +302,45 @@ namespace KotNode.AutoCAD
                     Point3d actualPt,reference;
                     if(dim is RotatedDimension rd){actualPt=rd.DimLinePoint;reference=rd.XLine1Point+(rd.XLine2Point-rd.XLine1Point)*0.5;}
                     else if(dim is AlignedDimension ad){actualPt=ad.DimLinePoint;reference=ad.XLine1Point+(ad.XLine2Point-ad.XLine1Point)*0.5;}
+                    else if(dim is LineAngularDimension2 twoLines)
+                    {
+                        var u=twoLines.XLine1End-twoLines.XLine1Start;var v=twoLines.XLine2End-twoLines.XLine2Start;
+                        var q=twoLines.XLine2Start-twoLines.XLine1Start;double det=u.X*v.Y-u.Y*v.X;
+                        if(Math.Abs(det)<1e-9*u.Length*v.Length)continue;
+                        reference=twoLines.XLine1Start+u*((q.X*v.Y-q.Y*v.X)/det);actualPt=twoLines.ArcPoint;
+                    }
                     else if(dim is Point3AngularDimension angular){reference=angular.CenterPoint;actualPt=angular.ArcPoint;}
                     else if(dim is RadialDimension radial){reference=radial.Center;actualPt=dim.TextPosition;}
                     else if(dim is DiametricDimension diameter){reference=diameter.ChordPoint+(diameter.FarChordPoint-diameter.ChordPoint)*0.5;actualPt=dim.TextPosition;}
                     else continue;
                     var local=actualPt.TransformBy(toLocal);var localRef=reference.TransformBy(toLocal);
-                    if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||!dim.UsingDefaultTextPosition)
+                    var lineOffset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
+                    if(dim is RotatedDimension||dim is AlignedDimension||dim is Point3AngularDimension||dim is LineAngularDimension2||!dim.UsingDefaultTextPosition)
                     {
-                        var offset=AnnotationPlacement.Capture(new Point2(local.X,local.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
+                        var offset=lineOffset;
                         if(chainOwner==modelDim||!capturedChains.Contains(chainOwner.Id))
                         {
-                            bool moved=chainOwner.Chain==null?Math.Abs(offset.X-modelDim.OffsetX)>1e-6||Math.Abs(offset.Y-modelDim.OffsetY)>1e-6:
-                                chainOwner.Kind==ViewDimensionKind.Horizontal?Math.Abs(offset.Y-modelDim.OffsetY)>1e-6:Math.Abs(offset.X-modelDim.OffsetX)>1e-6;
-                            ArrayAnnotations.CaptureChainOffset(chainOwner,modelDim,offset.X,offset.Y);
-                            if(moved)capturedChains.Add(chainOwner.Id);
+                            bool moved=chainOwner.Chain==null?!Near(offset.X,tag.LastOffsetX)||!Near(offset.Y,tag.LastOffsetY):
+                                chainOwner.Kind==ViewDimensionKind.Horizontal?!Near(offset.Y,tag.LastOffsetY):!Near(offset.X,tag.LastOffsetX);
+                            if(moved)
+                            {
+                                ArrayAnnotations.CaptureChainOffset(chainOwner,modelDim,offset.X,offset.Y);
+                                chainOwner.Layout=chainOwner.Layout?.Rebase(new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y));capturedChains.Add(chainOwner.Id);
+                            }
                         }
                     }
                     if(!dim.UsingDefaultTextPosition)
                     {
                         var text=dim.TextPosition.TransformBy(toLocal);
                         var offset=AnnotationPlacement.Capture(new Point2(text.X,text.Y),new Point2(localRef.X,localRef.Y),lastRef,delta);
-                        modelDim.TextOffsetX=offset.X;modelDim.TextOffsetY=offset.Y;
+                        if(!tag.LastTextOffsetX.HasValue||!Near(offset.X,tag.LastTextOffsetX.Value)||!Near(offset.Y,tag.LastTextOffsetY.Value))
+                        {
+                            modelDim.TextOffsetX=offset.X;modelDim.TextOffsetY=offset.Y;
+                            double oldScale=chainOwner.Layout?.LastScale??(dim.Dimscale>0?dim.Dimscale:20);
+                            modelDim.TextPlacement=new Point2((offset.X-lineOffset.X)/oldScale,(offset.Y-lineOffset.Y)/oldScale);
+                        }
                     }
-                    else {modelDim.TextOffsetX=null;modelDim.TextOffsetY=null;}
+                    else {modelDim.TextOffsetX=null;modelDim.TextOffsetY=null;modelDim.TextPlacement=null;}
                 }
                 else if(tag.Kind=="leader"&&e is MLeader ml)
                 {
@@ -327,8 +350,12 @@ namespace KotNode.AutoCAD
                     if(lines.Count==0)continue;
                     var local=ml.GetLastVertex(lines[0]).TransformBy(toLocal);var localRef=ml.GetFirstVertex(lines[0]).TransformBy(toLocal);
                     var offset=AnnotationPlacement.Capture(new Point2(local.X-tag.CombTipShiftX,local.Y),new Point2(localRef.X-tag.CombTipShiftX,localRef.Y-tag.CombTipShiftY),lastRef,delta);
-                    leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
-                    if(leader.CombLanding!=null)leader.CombLanding=new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y);
+                    if(!Near(offset.X,tag.LastOffsetX)||!Near(offset.Y,tag.LastOffsetY))
+                    {
+                        leader.LandingOffsetX=offset.X;leader.LandingOffsetY=offset.Y;
+                        leader.Layout=leader.Layout?.Rebase(new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y));
+                        if(leader.CombLanding!=null)leader.CombLanding=new Point2(lastRef.X+offset.X,lastRef.Y+offset.Y);
+                    }
                     var arrow=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString();
                     if(tag.LastArrowHandle==null||arrow!=tag.LastArrowHandle){leader.HasArrowOverride=true;leader.ArrowBlockHandle=arrow;}
                 }
@@ -387,6 +414,30 @@ namespace KotNode.AutoCAD
             if(Math.Abs(d0x)+Math.Abs(d0y)>1e-6)return new Point2(d0x,d0y);
             return new Point2(p1.X-old1.X,p1.Y-old1.Y);
         }
+        static void PrimeLegacyLayout(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry)
+        {
+            var data=entry.Data;
+            if(!RuleViewAnnotations.CachedDimensions(data).Any(d=>!d.FixedPlacement&&d.Layout==null)&&
+               !RuleViewAnnotations.CachedLeaders(data).Any(l=>!l.FixedPlacement&&l.Layout==null))return;
+            var original=AssemblyDrawing.LoadNodes(db,tr).Nodes.FirstOrDefault(n=>n.Id==mark.Id);
+            // The saved model is the reliable pre-edit geometry on the first update
+            // after upgrading. Do not infer old contours from the resized drawing.
+            if(original==null||data.SourceHash!=AssemblyViews.Signature(original)||data.SourceHash==AssemblyViews.Signature(mark))return;
+            using(var batch=WeldConnections.BeginReadBatch(original))
+            using(var projection=ParametricViewDrawing.BeginBatch(original))
+            {
+                var raw=ParametricViewDrawing.ComputeRawCurves(original,data);
+                var rules=AnnotationRules.Expand(original,data.Id,data.AnnotationRules);
+                var dims=(data.Dimensions??new List<ViewDimension>()).Concat(rules.Dimensions).ToList();
+                var leaders=(data.Leaders??new List<ViewLeader>()).Concat(rules.Leaders).ToList();
+                double scale=original.AnnotationScale??data.AnnotationScale;
+                var welds=(data.Welds??new List<ViewWeldOverlay>()).Concat(rules.Welds).Select(w=>WeldCatalog.Effective(original,w)).ToList();
+                var rd=ViewAnnotations.ResolveDimensions(dims,raw,welds,scale,out _,null,original);
+                var rl=ViewAnnotations.ResolveLeaders(leaders,original,raw,welds,scale,out _);
+                ContourPlacement.ApplyDimensions(rd,dims,raw,original,welds,scale);
+                ContourPlacement.ApplyLeaders(rl,raw,original,welds,scale);
+            }
+        }
         internal static void Sync(Database db,Transaction tr,AssemblyMark mark,AssemblyViews.Entry entry,IList<ParametricProjection.Curve2> rawCurves,bool captureOffsets=true)
         {
             EnsureStylesAndLayers(db,tr);
@@ -406,6 +457,7 @@ namespace KotNode.AutoCAD
             }
 
             if(captureOffsets)CaptureOffsets(entry,existing);
+            PrimeLegacyLayout(db,tr,mark,entry);
             if(data.Leaders?.Any(l=>l.TargetConnectionRuleId!=Guid.Empty)==true)mark.Schema=Math.Max(mark.Schema,31);
             if((data.Leaders?.Any(l=>l.HasArrowOverride)??false)||(data.Breaks?.Count??0)>0||
                (data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))mark.Schema=Math.Max(mark.Schema,19);
@@ -418,7 +470,10 @@ namespace KotNode.AutoCAD
             var ruleAnnotations=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules);
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var resolvedDims=ViewAnnotations.ResolveDimensions((data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,welds,scale,out var unmatchedDims,patches,mark,omitted);
-            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted);
+            var resolvedLeaders=ViewAnnotations.ResolveLeaders((data.Leaders??new List<ViewLeader>()).Concat(ruleAnnotations.Leaders),mark,rawCurves,welds,scale,out var unmatchedLeaders,patches,omitted,AnnotationRules.DisabledModelConnections(data.AnnotationRules));
+            ContourPlacement.ApplyDimensions(resolvedDims,(data.Dimensions??new List<ViewDimension>()).Concat(ruleAnnotations.Dimensions),rawCurves,mark,welds,scale);
+            ContourPlacement.ApplyLeaders(resolvedLeaders,rawCurves,mark,welds,scale);
+            if(resolvedDims.Any(d=>!d.Source.FixedPlacement)||resolvedLeaders.Any(l=>!l.Source.FixedPlacement))mark.Schema=Math.Max(mark.Schema,34);
             var allViews=AssemblyViews.Find(db,tr,mark).ToDictionary(e=>e.Data.Id,e=>e.Data.Name);
             Func<Guid,string> viewLookup=id=>allViews.TryGetValue(id,out var n)?n:null;
             var resolvedCallouts=ViewAnnotations.ResolveSectionCallouts((data.SectionCallouts??new List<ViewSectionCallout>()).Concat(ruleAnnotations.Callouts),rawCurves,viewLookup,scale,out var unmatchedCallouts,mark,omitted);
@@ -460,7 +515,7 @@ namespace KotNode.AutoCAD
                 if(rd.Source.TextOffsetX.HasValue&&rd.Source.TextOffsetY.HasValue)
                 {
                     var origin=rd.Center??new Point2((rd.A.X+rd.B.X)/2,(rd.A.Y+rd.B.Y)/2);
-                    dim.TextPosition=ToWorld(xform,new Point2(origin.X+rd.Source.TextOffsetX.Value,origin.Y+rd.Source.TextOffsetY.Value));
+                    dim.TextPosition=ToWorld(xform,rd.TextPoint??new Point2(origin.X+rd.Source.TextOffsetX.Value,origin.Y+rd.Source.TextOffsetY.Value));
                     dim.UsingDefaultTextPosition=false;
                 }
                 else if(rd.Center!=null&&rd.Source.Kind!=ViewDimensionKind.Angular)
@@ -482,7 +537,8 @@ namespace KotNode.AutoCAD
                     ViewId=data.Id,AnnotationId=rd.Source.Id,Kind="dim",
                     LastViewX=viewPos.X,LastViewY=viewPos.Y,
                     LastRefX=refX,LastRefY=refY,
-                    LastOffsetX=rd.Source.OffsetX,LastOffsetY=rd.Source.OffsetY
+                    LastOffsetX=rd.LinePoint.X-refX,LastOffsetY=rd.LinePoint.Y-refY,
+                    LastTextOffsetX=dim.TextPosition.TransformBy(toLocal).X-refX,LastTextOffsetY=dim.TextPosition.TransformBy(toLocal).Y-refY
                 });
                 keep.Add(dim.ObjectId);
             }
@@ -571,7 +627,7 @@ namespace KotNode.AutoCAD
                     ViewId=data.Id,AnnotationId=rl.Source.Id,Kind="leader",
                     LastViewX=viewPos.X,LastViewY=viewPos.Y,
                     LastRefX=rl.Tip.X,LastRefY=rl.Tip.Y,
-                    LastOffsetX=rl.Source.LandingOffsetX,LastOffsetY=rl.Source.LandingOffsetY,
+                    LastOffsetX=rl.Landing.X-rl.Tip.X,LastOffsetY=rl.Landing.Y-rl.Tip.Y,
                     LastArrowHandle=ml.ArrowSymbolId.IsNull?"":ml.ArrowSymbolId.Handle.ToString(),
                     LeaderLines=lineIndexes,CombTipShiftX=tipShiftX,CombTipShiftY=tipShiftY
                 });
@@ -682,6 +738,7 @@ namespace KotNode.AutoCAD
             if(data.ShowTitle)
             {
                 string title=string.IsNullOrWhiteSpace(data.TitleOverride)?data.Name:data.TitleOverride;
+                if(data.SinglePartDetail&&string.IsNullOrWhiteSpace(data.TitleOverride)&&data.IncludedPartIds?.Count==1&&positions.TryGetValue(data.IncludedPartIds[0],out var detailPosition))title="Деталь поз. "+detailPosition;
                 var rulesExp=AnnotationRules.Expand(mark,data.Id,data.AnnotationRules,false);
                 var visible=ViewLineOverrides.Apply(rawCurves,rulesExp.Lines.Concat(data.LineOverrides??new List<ViewLineOverride>()),data.Hidden,out _,mark,omitted);
                 var chains=ViewLineOverrides.Chain(visible);

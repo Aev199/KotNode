@@ -32,12 +32,17 @@ namespace KotNode.AutoCAD
             Diagnostics.Begin("NAWELDEDIT");
             try
             {
+                var mode=new PromptKeywordOptions("\nГде редактировать шов [View/Model] <View>: "){AllowNone=true};
+                mode.Keywords.Add("View");mode.Keywords.Add("Model");mode.Keywords.Default="View";
+                var modeAnswer=doc.Editor.GetKeywords(mode);
+                if(modeAnswer.Status!=PromptStatus.OK&&modeAnswer.Status!=PromptStatus.None)return;
+                if(modeAnswer.StringResult=="Model"){EditExistingModelWeld(doc);return;}
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=Load(doc,tr,out var refs);
                     var pick=doc.Editor.GetPoint("\nУкажите ряд шва на виде или заполненный треугольник на сечении: ");
                     if(pick.Status!=PromptStatus.OK)return;
-                    var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance());
+                    var hit=WeldContext.Pick(doc.Database,tr,mark,pick.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem),Tolerance(),true);
                     if(hit==null)throw new InvalidOperationException("Шов не найден. Укажите его графику, при необходимости обновите виды.");
                     var captured=AssemblyViews.Find(doc.Database,tr,mark);captured.RemoveAll(v=>v.Data.Id==hit.Source.Owner.Data.Id);captured.Add(hit.Source.Owner);
                     foreach(var view in captured){ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,view);AssemblyViews.Save(view.Reference,tr,view.Data);}
@@ -48,6 +53,7 @@ namespace KotNode.AutoCAD
                         foreach(var view in AssemblyViews.Find(doc.Database,tr,mark).Where(v=>!v.Data.ManualSnapshot&&!string.IsNullOrEmpty(v.Data.GeneratedChildHandle)))AssemblyViews.Rebuild(doc.Database,tr,mark,refs,view,false);AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();Finish(doc);return;
                     }
                     var weld=hit.Source.Weld;var effective=WeldCatalog.Effective(mark,weld);
+                    string visibilityScope=null;
                     if(weld.TeeAutomaticT1)
                     {
                         var raw=ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data);
@@ -90,8 +96,16 @@ namespace KotNode.AutoCAD
                         if(!string.IsNullOrWhiteSpace(definition.Name))form.ReadOnlyText("Группа","group",definition.Name+"\r\nТип, катет и размер треугольника изменяются для всей группы; видимость — только для выбранного изображения.");
                         form.Number("Общий катет k, мм","leg",effective.LegMm);
                         form.Choice("Общий тип шва","style",new Dictionary<string,string>{{"Site","Монтажный"},{"Factory","Заводской"}},effective.Style.ToString());
-                        form.Choice("Сторона графики этого изображения","side",new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}},weld.Side.ToString());
-                        form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
+                        bool model=ModelWelds.IsModelSource(weld.SourceKey);
+                        var sides=new Dictionary<string,string>{{"Left","Слева по ходу кромки"},{"Right","Справа по ходу кромки"},{"Both","Обе стороны"}};
+                        if(model)sides.Add("Auto","По пространственной геометрии");
+                        form.Choice("Сторона графики этого изображения","side",sides,model&&weld.ModelAutoSide!=false?"Auto":weld.Side.ToString());
+                        if(model)
+                        {
+                            form.Choice("Видимость на этом виде","modelHidden",ModelVisibilityChoices(),ViewWelds.Visibility(weld).ToString());
+                            AddVisibilityScope(form,mark,weld);
+                        }
+                        else form.Check("Невидимый шов — только это изображение","hidden",effective.IsHidden);
                         form.Number("Отступ графики исходного изображения, мм (+/−)","offset",weld.OffsetMm);
                         form.Check("Автоматические срезы продольного шва накладки","section",weld.ShowInSections!=false);
                         form.EnabledField("section",!weld.SectionOnly&&WeldSections.TryEdge(weld.SourceKey,out _));
@@ -105,18 +119,32 @@ namespace KotNode.AutoCAD
                         if(!ReadPresentation(doc,form,mark,weld,ParametricViewDrawing.ComputeRawCurves(mark,hit.Source.Owner.Data),hit.Source.Owner.Reference.BlockTransform.Inverse()))return;
                         WeldCatalog.SetSectionDisplay(mark,weld.DefinitionId,weld.MinimumSectionSizePaperMm);
                         var style=(ViewWeldStyle)Enum.Parse(typeof(ViewWeldStyle),form.Get("style"));
+                        if(model)visibilityScope=form.Get("visibilityScope");
                         WeldCatalog.Set(mark,weld.DefinitionId,form.Value("leg"),style);
                         Guid group=weld.GroupId==Guid.Empty?weld.Id:weld.GroupId;
                         foreach(var w in hit.Source.Owner.Data.Welds.Concat(new[]{weld}).Where(w=>w.Id==group||w.GroupId==group).Distinct())
                         {
-                            w.LegMm=form.Value("leg");w.Style=style;w.IsHidden=form.Checked("hidden");
-                            if(w.SecondSectionAnchor==null){w.OffsetMm=form.Value("offset");w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));}
+                            w.LegMm=form.Value("leg");w.Style=style;
+                            if(model)
+                            {
+                                w.ModelAutoSide=form.Get("side")=="Auto";
+                                w.ModelVisibility=(ModelWeldVisibility)Enum.Parse(typeof(ModelWeldVisibility),form.Get("modelHidden"));
+                                w.ModelHiddenOverride=null;
+                                w.IsHidden=false;
+                            }
+                            else w.IsHidden=form.Checked("hidden");
+                            if(w.SecondSectionAnchor==null)
+                            {
+                                w.OffsetMm=form.Value("offset");
+                                if(form.Get("side")!="Auto")w.Side=(ViewWeldSide)Enum.Parse(typeof(ViewWeldSide),form.Get("side"));
+                            }
                             w.ShowInSections=form.Checked("section");
                         }
                     }
                     WeldContext.Capture(hit.Source);
+                    if(visibilityScope!=null&&visibilityScope!="single")
+                        AnnotationRules.SetModelVisibility(AnnotationRules.ModelVisibilityTargets(mark,hit.Source.Owner.Data.AnnotationRules,weld.ConnectionRuleId,visibilityScope=="group"),ViewWelds.Visibility(weld));
                     AssemblyViews.Save(hit.Source.Owner.Reference,tr,hit.Source.Owner.Data);
-                    AssemblyViews.Rebuild(doc.Database,tr,mark,refs,hit.Source.Owner);
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
                     if(weld.IsHidden)mark.Schema=Math.Max(mark.Schema,19);
                     AssemblyDrawing.Save(doc.Database,tr,mark);tr.Commit();

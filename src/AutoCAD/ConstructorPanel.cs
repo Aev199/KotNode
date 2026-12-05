@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -348,18 +349,21 @@ namespace KotNode.AutoCAD
                     var root=tree.Nodes.Add(m.Code+" — "+m.Name);
                     root.Tag=new NodeTag{Kind=NodeKind.Root};
                     TreeNode selected=null;
+                    var excluded=ArrayExclusions.ExcludedIds(m);
                     foreach(var part in m.Parts)
                     {
                         var instances=m.Instances.Where(i=>i.PartId==part.Id).ToList();
                         var key=part.Id.ToString("D");
-                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count(i=>ArrayExclusions.IsActive(m,i.Id)));
+                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count(i=>!excluded.Contains(i.Id)));
                         node.Tag=new NodeTag{Kind=NodeKind.Part,Key=key};
-                        node.ToolTipText=part.Material+" | "+part.UnitMassKg().ToString("0.###")+" кг/шт.";
+                        node.ToolTipText=instances.Count>0&&instances.All(i=>i.Inactive)?"Прокладка не требуется для текущих профилей.":
+                            part.Material+" | "+part.UnitMassKg().ToString("0.###")+" кг/шт.";
                         if(key==previous)selected=node;
                         for(int i=0;i<instances.Count;i++)
                         {
                             var instKey=instances[i].Id.ToString("D");
-                            var child=node.Nodes.Add("Экземпляр "+(i+1)+(ArrayExclusions.IsActive(m,instances[i].Id)?"":" [исключён из массива]"));
+                            var child=node.Nodes.Add("Экземпляр "+(i+1)+(instances[i].Inactive?" [не требуется]":
+                                excluded.Contains(instances[i].Id)?" [исключён из массива]":""));
                             child.Tag=new NodeTag{Kind=NodeKind.Instance,Key=instKey};
                             if(instKey==previous)selected=child;
                         }
@@ -390,6 +394,22 @@ namespace KotNode.AutoCAD
                             var node=branch.Nodes.Add(label);
                             node.Tag=new NodeTag{Kind=view.Data.ManualSnapshot?NodeKind.ManualView:legacy?NodeKind.LegacyView:NodeKind.View,Key=key};
                             node.ToolTipText=(stale?"Требуется перестроение. ":"Актуально. ")+"Масштаб 1:"+(view.Data.AnnotationScale>0?view.Data.AnnotationScale:20);
+                            int errors=view.Data.UnmatchedLineOverrides+view.Data.UnmatchedWelds+view.Data.UnmatchedAnnotations;
+                            if(errors>0||view.Data.WeldsWithoutProjection>0||view.Data.LineOverridesWithoutProjection>0||view.Data.InactiveLineSegments>0)
+                            {
+                                var diagnostic=node.Nodes.Add("Диагностика");
+                                diagnostic.Tag=new NodeTag{Kind=NodeKind.None};
+                                Action<string> detail=message=>{
+                                    var item=diagnostic.Nodes.Add(message);item.ToolTipText=message;item.Tag=new NodeTag{Kind=NodeKind.None};
+                                };
+                                detail("Правки линий: "+view.Data.UnmatchedLineOverrides);
+                                if(view.Data.LineOverridesWithoutProjection>0)detail("Правки совпадающих проекций (не ошибка): "+view.Data.LineOverridesWithoutProjection);
+                                if(view.Data.InactiveLineSegments>0)detail("Правки сегментов, ожидающие исходного состояния (не ошибка): "+view.Data.InactiveLineSegments);
+                                detail("Изображения швов: "+view.Data.UnmatchedWelds);
+                                detail("Привязки и правила оформления: "+view.Data.UnmatchedAnnotations);
+                                if(view.Data.WeldsWithoutProjection>0)detail("Швы без продольной проекции (не ошибка): "+view.Data.WeldsWithoutProjection);
+                                foreach(var message in view.Data.RebuildIssues??new List<string>())detail(message);
+                            }
                             if(stale||view.Data.UnmatchedLineOverrides>0||view.Data.UnmatchedWelds>0||view.Data.UnmatchedAnnotations>0)node.ForeColor=Color.DarkRed;
                             if(key==previous)selected=node;
                         }

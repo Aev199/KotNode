@@ -20,8 +20,13 @@ namespace KotNode.AutoCAD
                 case PlateFace.BeamLowerOuter:return "Нижняя полка: снаружи (-Y)";
                 case PlateFace.BeamUpperInner:return "Верхняя полка: изнутри (-Y)";
                 case PlateFace.BeamLowerInner:return "Нижняя полка: изнутри (+Y)";
+                case PlateFace.BeamUpperInnerPositive:return "Верхняя полка: внутри, крыло +X (уклон)";
+                case PlateFace.BeamUpperInnerNegative:return "Верхняя полка: внутри, крыло -X (уклон)";
+                case PlateFace.BeamLowerInnerPositive:return "Нижняя полка: внутри, крыло +X (уклон)";
+                case PlateFace.BeamLowerInnerNegative:return "Нижняя полка: внутри, крыло -X (уклон)";
                 case PlateFace.BeamWebPositive:return "Стенка: сторона +X";
                 case PlateFace.BeamWebNegative:return "Стенка: сторона -X";
+                case PlateFace.PipeOutside:return "Труба: наружная поверхность";
                 default:return face.ToString();
             }
         }

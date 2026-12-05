@@ -12,6 +12,7 @@ namespace KotNode.Core
         public List<string[]> Rows { get; set; }=new List<string[]>();
         public double[] ColumnWidths { get; set; }
         public int[] MergedRows { get; set; }=new int[0];
+        public Dictionary<int,PartDefinition> DetailSketches { get; set; }
         public double TotalMassKg { get; set; }
     }
     public sealed class VrsSummaryRow
@@ -137,12 +138,15 @@ namespace KotNode.Core
             return groups.Values.OrderBy(x=>x.Profile,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Material,StringComparer.OrdinalIgnoreCase).ToList();
         }
         public static TablePlan BuildMarkVrs(AssemblyMark mark,long nodeCount=1)
+            =>BuildVrs("Ведомость расхода стали — "+mark.Code+(nodeCount>1?" (×"+nodeCount+")":""),SummarizeMarkVrs(mark,nodeCount));
+
+        internal static TablePlan BuildVrs(string title,IEnumerable<VrsSummaryRow> source)
         {
-            var summary=SummarizeMarkVrs(mark,nodeCount);
+            var summary=source.OrderBy(s=>s.Profile,StringComparer.OrdinalIgnoreCase).ThenBy(s=>s.Material,StringComparer.OrdinalIgnoreCase).ToList();
             double total=summary.Sum(s=>s.MassKg);
             var rows=new List<string[]>
             {
-                new[]{"Ведомость расхода стали — "+mark.Code+(nodeCount>1?" (×"+nodeCount+")":"")},
+                new[]{title},
                 new[]{"Профиль / толщина","Сталь","Кол. деталей","Масса, кг","Масса, т"}
             };
             foreach(var s in summary)

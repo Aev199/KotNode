@@ -22,6 +22,11 @@ namespace KotNode.Core
             public double Start { get; set; }
             public double Sweep { get; set; }
             public bool Hidden { get; set; }
+            // World-side projection for model weld glyphs; independent of curve direction.
+            public double WeldSideX { get; set; }
+            public double WeldSideY { get; set; }
+            public bool WeldObstacleStart { get; set; }
+            public bool WeldObstacleEnd { get; set; }
             public bool Cut { get; set; }
             public Guid InstanceId { get; set; }
             public string SourceKey { get; set; }
@@ -33,6 +38,8 @@ namespace KotNode.Core
             internal Curve2 Piece(double a,double b)
             {
                 var c=(Curve2)MemberwiseClone();
+                c.WeldObstacleStart=WeldObstacleStart&&a<=1e-7;
+                c.WeldObstacleEnd=WeldObstacleEnd&&b>=1-1e-7;
                 c.SourceFrom=SourceFrom+(SourceTo-SourceFrom)*a;
                 c.SourceTo=SourceFrom+(SourceTo-SourceFrom)*b;
                 if(Circular) { c.Start=Start+Sweep*a; c.Sweep=Sweep*(b-a); }
@@ -50,6 +57,8 @@ namespace KotNode.Core
         {
             public List<Curve2> Curves { get; set; } = new List<Curve2>();
             public List<SectionArea> Sections { get; set; } = new List<SectionArea>();
+            // Source spans removed only by geometric coincidence, for edit diagnostics.
+            public List<Curve2> CoincidentSources { get; set; } = new List<Curve2>();
         }
         sealed class Body
         {

@@ -84,19 +84,34 @@ namespace KotNode.AutoCAD
                 form.ReadOnlyText("Было → станет","preview",string.Join(Environment.NewLine,changes.Select(p=>p.Key+" → "+p.Value)));
                 if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
             }
-            Refresh(doc,tr,draft);doc.Editor.WriteMessage("\nПозиции листа перенумерованы; выноски и спецификации обновлены.");
+            Refresh(doc,tr,draft);doc.Editor.WriteMessage("\nПозиции листа перенумерованы; выноски и таблицы обновлены.");
         });
         [CommandMethod("NASHEETSPEC",CommandFlags.Modal)]
-        public void Specification()=>Run("NASHEETSPEC",(doc,tr,nodes)=>{
+        public void Specification()=>PlaceTable("NASHEETSPEC",AssemblyTableDrawing.SheetSpecKind,"общей спецификации листа");
+        [CommandMethod("NASHEETVRS",CommandFlags.Modal)]
+        public void SteelConsumption()=>PlaceTable("NASHEETVRS",AssemblyTableDrawing.SheetVrsKind,"ведомости расхода стали листа");
+        [CommandMethod("NASHEETDETAILS",CommandFlags.Modal)]
+        public void Details()=>PlaceTable("NASHEETDETAILS",AssemblyTableDrawing.SheetDetailsKind,"ведомости деталей");
+        [CommandMethod("NASPEC",CommandFlags.Modal)]
+        public void SpecificationAlias()=>PlaceTable("NASPEC",AssemblyTableDrawing.SheetSpecKind,"общей спецификации листа");
+        [CommandMethod("NAVRS",CommandFlags.Modal)]
+        public void SteelConsumptionAlias()=>PlaceTable("NAVRS",AssemblyTableDrawing.SheetVrsKind,"ведомости расхода стали листа");
+
+        static void PlaceTable(string command,string kind,string label)=>Run(command,(doc,tr,nodes)=>{
+            if(doc.Database.Insunits!=UnitsValue.Millimeters)
+                throw new InvalidOperationException("Единицы DWG должны быть миллиметрами (INSUNITS=4).");
             var sheet=Pick(nodes,false);if(sheet==null)return;
-            var point=doc.Editor.GetPoint("\nТочка размещения общей спецификации листа: ");if(point.Status!=PromptStatus.OK)return;
+            var point=doc.Editor.GetPoint("\nТочка размещения "+label+": ");
+            if(point.Status!=PromptStatus.OK)return;
             var scale=doc.Editor.GetDouble(new PromptDoubleOptions("\nМасштаб оформления 1 <20>: "){AllowNone=true,AllowNegative=false,AllowZero=false,DefaultValue=20,UseDefaultValue=true});
             if(scale.Status!=PromptStatus.OK&&scale.Status!=PromptStatus.None)return;
             Refresh(doc,tr,nodes);var at=point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
             double factor=scale.Status==PromptStatus.None?20:scale.Value;
             if(double.IsNaN(factor)||double.IsInfinity(factor)||factor<=0||factor>1000)throw new InvalidOperationException("Масштаб должен быть больше 0 и не более 1000.");
-            var table=AssemblyTableDrawing.RenderTable(doc.Database,tr,AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite),null,new Point3d(at.X,at.Y,0),factor,SheetNumbering.Specification(nodes,sheet));
-            AssemblyTableDrawing.WriteTag(table,tr,new AssemblyTableDrawing.TableTag{SheetId=sheet.Id,Kind="sheet_spec",AnnotationScale=factor});
+            var plan=AssemblyTableDrawing.SheetPlan(nodes,sheet,kind);
+            var table=AssemblyTableDrawing.RenderTable(doc.Database,tr,AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite),null,new Point3d(at.X,at.Y,0),factor,plan);
+            AssemblyTableDrawing.WriteTag(table,tr,new AssemblyTableDrawing.TableTag{SheetId=sheet.Id,
+                Kind=kind,AnnotationScale=factor});
         });
     }
 }

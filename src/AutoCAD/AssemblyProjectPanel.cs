@@ -66,8 +66,8 @@ namespace KotNode.AutoCAD
                 Btn(bar,"Удалить марку",RemoveMark);
             });
             Tab(tabs,"Состав марки",partsGrid,bar=>{
-                Btn(bar,"Спецификация DWG (NASPEC)",()=>Queue("NASPEC"));
-                Btn(bar,"ВРС марки DWG (NAVRS)",()=>Queue("NAVRS"));
+                Btn(bar,"Спецификация листа",()=>Queue("NASHEETSPEC"));
+                Btn(bar,"ВРС листа",()=>Queue("NASHEETVRS"));
             });
             marksGrid.SelectionChanged+=(s,e)=>RefreshParts();
             Tab(tabs,"Применения",usesGrid,bar=>{

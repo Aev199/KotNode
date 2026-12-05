@@ -24,6 +24,7 @@ namespace KotNode.Core
         public static HashSet<Guid> ExcludedIds(AssemblyMark mark)
         {
             var result=new HashSet<Guid>();if(mark==null)return result;
+            if(mark.Schema>=53)result.UnionWith(mark.Instances.Where(i=>i.Inactive).Select(i=>i.Id));
             foreach(var rule in mark.PlacementRules??new List<PlacementRule>())
             {
                 if(!PlacementArrays.IsArray(rule.Kind))continue;

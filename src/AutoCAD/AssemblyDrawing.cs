@@ -60,8 +60,10 @@ namespace KotNode.AutoCAD
         internal static void SaveNodes(Database db,Transaction tr,DrawingNodes nodes)
         {
             nodes.Schema=2;SheetNumbering.Refresh(nodes);nodes.Validate();var root=Root(db,tr);
+            ModelWeldDrawing.Sync(db,tr,nodes);
             Write(root,NodesKey,nodes,tr);
             AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
+            GeneratedBlockCleanup.Run(db,tr);
             // Old readers must reject this DWG, not treat it as empty or overwrite
             // an arbitrary node. Current readers always consult NodesKey first.
             Write(root,MarkKey,new AssemblyMark{Schema=5,Code="MULTI",Name="Узлы и листы — требуется Knot 0.3.15 или новее"},tr);
@@ -234,7 +236,42 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            var solid=Extrude(ContourRing(p.Contour()),p.Thickness);
+            var cylinder=p.PipeEdge?.Oblique;
+            bool oblique=cylinder!=null||p.PipeEdge?.StretchX>1;
+            Solid3d solid;
+            if(cylinder!=null)
+            {
+                solid=Polygon(cylinder.ChordBlank(p));
+                try
+                {
+                    var axis=new Vector3d(cylinder.SlopeX,cylinder.SlopeY,1).GetNormal();
+                    var x=axis.GetPerpendicularVector().GetNormal();
+                    var origin=new Point3d(cylinder.CenterX,cylinder.CenterY,0);
+                    double extension=(cylinder.Radius+1)/axis.Z;
+                    using(var cut=CircleSolid(cylinder.Radius,p.Thickness/axis.Z+2*extension))
+                    {
+                        cut.TransformBy(Matrix3d.AlignCoordinateSystem(Point3d.Origin,Vector3d.XAxis,Vector3d.YAxis,
+                            Vector3d.ZAxis,origin-axis*extension,x,axis.CrossProduct(x),axis));
+                        solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
+                    }
+                }
+                catch{solid.Dispose();throw;}
+            }
+            else if(oblique)
+            {
+                solid=new Solid3d();
+                try
+                {
+                    using(var bottom=ContourRing(p.Contour()))
+                    using(var top=ContourRing(p.UpperContour()))
+                    {
+                        top.TransformBy(Matrix3d.Displacement(new Vector3d(0,0,p.Thickness)));
+                        solid.CreateLoftedSolid(new Entity[]{bottom,top},new Entity[0],null,new LoftOptions());
+                    }
+                }
+                catch{solid.Dispose();throw;}
+            }
+            else solid=Extrude(ContourRing(p.StockContour()),p.Thickness);
             try
             {
                 foreach(var hole in p.Holes)
@@ -243,9 +280,40 @@ namespace KotNode.AutoCAD
                 foreach(var hole in p.RoundHoles)
                     using(var cut=Extrude(new Circle(new Point3d(hole.Center.X,hole.Center.Y,0),Vector3d.ZAxis,hole.Radius),p.Thickness))
                         solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
+                if(p.SideBevel!=null&&!oblique)
+                {
+                    TrimPlateSide(solid,p.Outer[0],p.Outer[3],p.Thickness,p.SideBevel.LeftShift,true);
+                    TrimPlateSide(solid,p.Outer[1],p.Outer[2],p.Thickness,p.SideBevel.RightShift,false);
+                    foreach(var corner in p.SideBevel.CornerCutters(p))
+                    {
+                        using(var region=MakeRegion(ContourRing(corner.Contour)))
+                        using(var cutter=new Solid3d())
+                        {
+                            var direction=new Vector3d(corner.Shift,0,p.Thickness);
+                            // Extend the cutter along its path through both broad faces.
+                            const double extension=.01;
+                            var unit=direction.GetNormal();
+                            region.TransformBy(Matrix3d.Displacement(-unit*extension));
+                            cutter.CreateExtrudedSolid(region,direction+unit*(2*extension),new SweepOptions());
+                            solid.BooleanOperation(BooleanOperationType.BoolSubtract,cutter);
+                        }
+                    }
+                }
                 return solid;
             }
             catch {solid.Dispose();throw;}
+        }
+
+        static void TrimPlateSide(Solid3d solid,KotNode.Core.Point2 bottom,KotNode.Core.Point2 top,
+            double thickness,double shift,bool left)
+        {
+            if(shift==0)return;
+            var along=new Vector3d(top.X-bottom.X,top.Y-bottom.Y,0);
+            var through=new Vector3d(shift,0,thickness);
+            var inward=along.CrossProduct(through);
+            if(!left)inward=-inward;
+            using(var plane=new Plane(new Point3d(bottom.X,bottom.Y,0),inward.GetNormal()))
+                solid.Slice(plane,false);
         }
         static Solid3d Curved(CurvedPlateShape p)
         {
@@ -271,6 +339,12 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Beam(IBeamShape p)
         {
+            if(p.FlangeSlope!=0)
+            {
+                var section=BeamSection.Contour(p);var outline=new Polyline();
+                for(int k=0;k<section.ControlPoints.Count;k++)outline.AddVertexAt(k,new Point2d(section.ControlPoints[k].X,section.ControlPoints[k].Y),section.Bulges[k],0,0);
+                outline.Closed=true;return Extrude(outline,p.Length);
+            }
             double b=p.Width/2,h=p.Height/2,w=p.WebThickness/2,t=p.FlangeThickness;
             var points=new[]{new KotNode.Core.Point2(-b,-h),new KotNode.Core.Point2(b,-h),
                 new KotNode.Core.Point2(b,-h+t),new KotNode.Core.Point2(w,-h+t),new KotNode.Core.Point2(w,h-t),
@@ -327,6 +401,11 @@ namespace KotNode.AutoCAD
                 var solid=Beam(part.IBeam);
                 try
                 {
+                    if(part.UpperHalfBeam)
+                    {
+                        using(var plane=new Plane(Point3d.Origin,Vector3d.YAxis))
+                            solid.Slice(plane,false);
+                    }
                     foreach(var notch in part.FlangeNotches??new List<BeamFlangeNotch>())
                     {
                         var rectangle=BeamFlangeNotches.Rectangle(part.IBeam,notch);
@@ -338,7 +417,7 @@ namespace KotNode.AutoCAD
                             if(!BeamFlangeNotches.Positive(notch.Wing)&&point.X== -part.IBeam.Width/2)point.X-=margin;
                             point.Y+=point.Y>(BeamFlangeNotches.Upper(notch.Wing)?part.IBeam.Height/2-part.IBeam.FlangeThickness/2:-part.IBeam.Height/2+part.IBeam.FlangeThickness/2)?margin:-margin;
                         }
-                        double a=BeamFlangeNotches.Start(part.IBeam,notch),b=BeamFlangeNotches.End(part.IBeam,notch);
+                        double a=BeamFlangeNotches.Start(part,notch),b=BeamFlangeNotches.End(part,notch);
                         if(a==0)a-=margin;if(b==part.IBeam.Length)b+=margin;
                         using(var cut=Extrude(Ring(rectangle),b-a))
                         {

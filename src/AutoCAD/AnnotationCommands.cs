@@ -156,6 +156,7 @@ namespace KotNode.AutoCAD
                 if(entry==null)throw new InvalidOperationException("Представление не найдено.");
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,entry);
                 mutate(entry.Data);
+                if(entry.Data.Dimensions?.Any(d=>d.AngularByLines)==true)m.Schema=Math.Max(m.Schema,33);
                 if((entry.Data.Breaks?.Count??0)>0||(entry.Data.Dimensions?.Any(d=>d.Kind==ViewDimensionKind.Angular)??false))m.Schema=Math.Max(m.Schema,19);
                 AssemblyViews.Rebuild(doc.Database,tr,m,refs,entry,false);
                 AssemblyDrawing.Save(doc.Database,tr,m);
@@ -386,6 +387,7 @@ namespace KotNode.AutoCAD
                     using(var form=new Fields(dim!=null?"Изменить размер":"Изменить выноску"))
                     {
                         form.TextField("Текст (пусто — автоматически)","text",dim!=null?dim.TextOverride:leader.CustomText);
+                        form.Check("Прежнее смещение от привязки (без учёта контура)","fixed",dim!=null?chainOwner.FixedPlacement:leader.FixedPlacement);
                         if(leader!=null)
                         {
                             if(leader.Kind==ViewLeaderKind.Weld)
@@ -412,6 +414,18 @@ namespace KotNode.AutoCAD
                             }
                             else leader.Kind=form.Get("kind")=="position"?ViewLeaderKind.Position:ViewLeaderKind.Note;
                         }
+                        bool fixedPlacement=form.Checked("fixed");
+                        if(dim!=null)
+                        {
+                            if(chainOwner.FixedPlacement!=fixedPlacement)
+                            {
+                                chainOwner.Layout=null;
+                                if(fixedPlacement)ArrayAnnotations.CaptureChainOffset(chainOwner,dim,tag.LastOffsetX,tag.LastOffsetY);
+                                if(dim.TextOffsetX.HasValue&&tag.LastTextOffsetX.HasValue){dim.TextOffsetX=tag.LastTextOffsetX;dim.TextOffsetY=tag.LastTextOffsetY;dim.TextPlacement=null;}
+                            }
+                            chainOwner.FixedPlacement=fixedPlacement;
+                        }
+                        else {if(leader.FixedPlacement!=fixedPlacement)leader.Layout=null;leader.FixedPlacement=fixedPlacement;}
                         landing=form.Checked("landing");
                     }
                     var view=views.Single(v=>v.ViewId==tag.ViewId);
@@ -447,6 +461,7 @@ namespace KotNode.AutoCAD
                     {
                         var tip=ViewAnnotations.ResolveLeaders(new[]{leader},mark,view.RawCurves,welds,view.AnnotationScale,out _,patches).SingleOrDefault()?.Tip;
                         if(tip==null)throw new InvalidOperationException("Новая привязка не найдена.");
+                        if(landing||arrow)leader.Layout=null;
                         leader.LandingOffsetX=land.X-tip.X;leader.LandingOffsetY=land.Y-tip.Y;
                         if(leader.CombLanding!=null)leader.CombLanding=land;
                     }
@@ -455,6 +470,7 @@ namespace KotNode.AutoCAD
                         var resolved=ViewAnnotations.ResolveDimensions(new[]{dim},view.RawCurves,welds,view.AnnotationScale,out _,patches,mark).SingleOrDefault();
                         if(resolved==null)throw new InvalidOperationException("Привязка размера не найдена.");
                         var origin=resolved.Center??new Point2((resolved.A.X+resolved.B.X)/2,(resolved.A.Y+resolved.B.Y)/2);
+                        chainOwner.Layout=null;dim.TextPlacement=null;
                         ArrayAnnotations.CaptureChainOffset(chainOwner,dim,land.X-origin.X,land.Y-origin.Y);
                         dim.TextOffsetX=null;dim.TextOffsetY=null;
                     }

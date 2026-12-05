@@ -40,6 +40,11 @@ namespace KotNode.AutoCAD
                     chosen=dlg.Result;
                 }
                 if(chosen==null)return;
+                if(chosen.BraceReference.HasValue||chosen.CornerReference.HasValue||chosen.WallReference.HasValue)
+                {
+                    chosen=ConfigureWaler(chosen);
+                    if(chosen==null)return;
+                }
                 var point=doc.Editor.GetPoint(new Autodesk.AutoCAD.EditorInput.PromptPointOptions("\nТочка размещения узла в мировой XY (Enter — начало координат): "){AllowNone=true});
                 if(point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.OK&&point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.None)return;
                 var target=point.Status==Autodesk.AutoCAD.EditorInput.PromptStatus.None?Point3d.Origin:point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
@@ -48,6 +53,7 @@ namespace KotNode.AutoCAD
                 using(var tr=doc.Database.TransactionManager.StartTransaction())
                 {
                     var mark=chosen.Mark;
+                    FamilyManualGraphics.ImportArrows(doc.Database,chosen);
                     var refs=new Dictionary<Guid,BlockReference>();
                     var geomByPart=new Dictionary<Guid,ObjectId>();
                     foreach(var part in mark.Parts)
@@ -57,8 +63,6 @@ namespace KotNode.AutoCAD
                     // Normalize placements from inserted BlockReferences BEFORE computing view SourceHash
                     // so newly inserted views immediately match Signature(mark) with zero false [обновить] warnings.
                     AssemblyDrawing.Synchronize(doc.Database,tr,mark);
-                    double maxViewX=(mark.LayoutOrigin?.X??0)+1500,maxViewY=(mark.LayoutOrigin?.Y??0)+400;
-                    bool hasViewExt=false;
                     if(chosen.Views!=null)
                     {
                         foreach(var vt in chosen.Views)
@@ -68,7 +72,7 @@ namespace KotNode.AutoCAD
                                 Id=vt.Id,Name=vt.Name,IsSection=vt.IsSection,FullCut=vt.FullCut,
                                 Hidden=vt.Hidden,NoHatch=vt.NoHatch,AnnotationScale=mark.AnnotationScale??vt.AnnotationScale,
                                 ParametricPrototype=true,Frame=vt.Frame,
-                                FrameAnchorId=vt.FrameAnchorId,IncludedPartIds=vt.IncludedPartIds,
+                                FrameAnchorId=vt.FrameAnchorId,IncludedPartIds=vt.IncludedPartIds,SinglePartDetail=vt.SinglePartDetail,
                                 RelativeFrame=vt.RelativeFrame,
                                 LineOverrides=vt.LineOverrides??new List<ViewLineOverride>(),
                                 Welds=vt.Welds??new List<ViewWeldOverlay>(),
@@ -82,41 +86,16 @@ namespace KotNode.AutoCAD
                             };
                             var vref=AssemblyViews.Create(doc.Database,tr,mark,refs,data,new Point3d(vt.OffsetX,vt.OffsetY,0));
                             FamilyManualGraphics.Import(doc.Database,tr,vref,vt.ManualGraphicsDwg);
-                            try
-                            {
-                                var ext=vref.GeometricExtents;
-                                if(!hasViewExt||ext.MaxPoint.X>maxViewX)maxViewX=ext.MaxPoint.X;
-                                if(!hasViewExt||ext.MaxPoint.Y>maxViewY)maxViewY=ext.MaxPoint.Y;
-                                hasViewExt=true;
-                            }
-                            catch { if(vt.OffsetX+1200>maxViewX)maxViewX=vt.OffsetX+1200; }
                         }
                     }
                     AssemblyViews.Update(doc.Database,tr,mark,refs);
-                    double tableScale=mark.AnnotationScale??20;
-                    double tableX=maxViewX+600;
-                    double nextTableY=maxViewY;
-                    var space=AssemblyDrawing.ModelSpace(doc.Database,tr,OpenMode.ForWrite);
-                    if(chosen.IncludeSpecTable)
-                    {
-                        var spec=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkSpec(mark));
-                        AssemblyDrawing.Write((DBDictionary)tr.GetObject(spec.ExtensionDictionary.IsNull?CreateExt(spec):spec.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="spec",AnnotationScale=tableScale,SelfHandle=spec.Handle.ToString()},tr);
-                        nextTableY=AssemblyTableDrawing.PositionBelow(spec,tableScale).Y;
-                    }
-                    if(chosen.IncludeVrsTable)
-                    {
-                        var vrs=AssemblyTableDrawing.RenderTable(doc.Database,tr,space,null,new Point3d(tableX,nextTableY,0),tableScale,AssemblyReporting.BuildMarkVrs(mark));
-                        AssemblyDrawing.Write((DBDictionary)tr.GetObject(vrs.ExtensionDictionary.IsNull?CreateExt(vrs):vrs.ExtensionDictionary,OpenMode.ForRead),
-                            AssemblyTableDrawing.TableKey,new AssemblyTableDrawing.TableTag{MarkId=mark.Id,Kind="vrs",AnnotationScale=tableScale,SelfHandle=vrs.Handle.ToString()},tr);
-                    }
                     AssemblyDrawing.Save(doc.Database,tr,mark);
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
                 doc.Editor.Regen();
                 AssemblyCommands.RefreshPalette(doc);
-                doc.Editor.WriteMessage("\nСемейство «"+chosen.Name+"» (марка "+chosen.Mark.Code+") вставлено с видами и таблицами. Изменяйте параметры через NAPARAMS.");
+                doc.Editor.WriteMessage("\nСемейство «"+chosen.Name+"» (марка "+chosen.Mark.Code+") вставлено. Изменяйте параметры через NAPARAMS.");
             }
             catch(System.Exception ex)
             {
@@ -124,8 +103,41 @@ namespace KotNode.AutoCAD
                 doc.Editor.WriteMessage("\nСемейства: "+ex.Message+"\nЖурнал: "+log);
             }
         }
-        static ObjectId CreateExt(Entity e){e.CreateExtensionDictionary();return e.ExtensionDictionary;}
-
+        static NodeFamilyTemplate ConfigureWaler(NodeFamilyTemplate chosen)
+        {
+            string[] Profiles(IEnumerable<Guid> ids)=>ids.Select(id=>chosen.Mark.Instances.Single(i=>i.Id==id).PartId)
+                .Select(id=>chosen.Mark.Parts.Single(p=>p.Id==id).IBeam.Profile).ToArray();
+            bool corner=chosen.CornerReference.HasValue;
+            var initialA=corner?Profiles(chosen.Mark.WalerCorner.First.Beams):
+                chosen.Mark.Parts.Where(p=>p.Kind==PartKind.IBeam&&!p.UpperHalfBeam).Select(p=>p.IBeam.Profile).ToArray();
+            var initialB=corner?Profiles(chosen.Mark.WalerCorner.Second.Beams):Array.Empty<string>();
+            using(var form=new Fields("Состав распределительного пояса"))
+            {
+                form.TextField(corner?"Ветвь А, снизу вверх (через ;)":"Профили снизу вверх (через ;)", "a",string.Join("; ",initialA));
+                if(corner)form.TextField("Ветвь Б, снизу вверх (через ;)","b",string.Join("; ",initialB));
+                string[] Read(string field)=>form.Get(field).Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
+                    .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
+                NodeFamilyTemplate configured=null;
+                form.ValidateFields=()=>{
+                    var a=Read("a");
+                    var b=corner?Read("b"):Array.Empty<string>();
+                    if(a.SequenceEqual(initialA)&&b.SequenceEqual(initialB)){configured=chosen;return;}
+                    var values=chosen.Mark.Parameters.Where(p=>!p.IsComputed).ToDictionary(p=>p.Name,p=>p.Value);
+                    NodeFamilyTemplate template;
+                    if(chosen.CornerReference is int cornerNumber)template=NodeFamilyLibrary.CreateReferenceCorner(cornerNumber,a,b);
+                    else if(chosen.WallReference is int wallNumber)
+                    {
+                        template=NodeFamilyLibrary.CreateReferenceWall(wallNumber,a);
+                        var oldSeat=chosen.Mark.Parts.Single(p=>p.UpperHalfBeam);
+                        double oldDefault=oldSeat.IBeam.Profile=="55Б1"?690:640;
+                        if(values["Seat_length"]==oldDefault)values.Remove("Seat_length");
+                    }
+                    else template=NodeFamilyLibrary.CreateReferenceBrace(chosen.BraceReference.Value,a);
+                    configured=NodeFamilyLibrary.Instantiate(template,chosen.Mark.Code,chosen.Mark.Name,values);
+                };
+                return AcApp.ShowModalDialog(form)==DialogResult.OK?configured:null;
+            }
+        }
         [CommandMethod("NAFAMILYSAVE",CommandFlags.Modal)]
         public void SaveFamily()
         {
@@ -156,6 +168,7 @@ namespace KotNode.AutoCAD
                         Hidden=e.Data.Hidden,NoHatch=e.Data.NoHatch,
                         AnnotationScale=e.Data.AnnotationScale>0?e.Data.AnnotationScale:20,
                         Frame=ModelJson.Copy(e.Data.Frame),FrameAnchorId=e.Data.FrameAnchorId,
+                        SinglePartDetail=e.Data.SinglePartDetail,
                         IncludedPartIds=e.Data.IncludedPartIds==null?null:ModelJson.Copy(e.Data.IncludedPartIds),
                         RelativeFrame=e.Data.RelativeFrame==null?null:ModelJson.Copy(e.Data.RelativeFrame),
                         OffsetX=e.Reference.Position.X,OffsetY=e.Reference.Position.Y,
@@ -171,11 +184,12 @@ namespace KotNode.AutoCAD
                     }).ToList();
                     template=new NodeFamilyTemplate
                     {
-                        Schema=(m.WeldConnectionRules?.Count??0)>0||entries.Any(e=>(e.Data.AnnotationRules??new List<AnnotationRule>()).Any(r=>r.Schema==2)||(e.Data.Leaders??new List<ViewLeader>()).Any(l=>l.TargetConnectionRuleId!=Guid.Empty))?5:entries.Any(e=>(e.Data.AnnotationRules?.Count??0)>0)?4:3,
+                        Schema=7,
                         Name=m.Name,Category="Пользовательские семейства",
                         Description="Сохранено из марки "+m.Code,
                         Mark=ModelJson.Copy(m),Views=views
                     };
+                    template.ArrowSymbols=FamilyManualGraphics.ExportArrows(doc.Database,tr,template);
                     tr.Commit();
                 }
                 using(var f=new Fields("Сохранить параметрическое семейство"))
@@ -207,6 +221,7 @@ namespace KotNode.AutoCAD
     internal sealed class FamilyPickerDialog : Form
     {
         readonly List<NodeFamilyTemplate> items;
+        readonly int builtInCount;
         readonly ListBox list=new ListBox{Dock=DockStyle.Fill};
         readonly Label desc=new Label{Dock=DockStyle.Top,Height=48,AutoEllipsis=true};
         readonly TextBox codeBox=new TextBox{Width=120};
@@ -221,6 +236,7 @@ namespace KotNode.AutoCAD
         public FamilyPickerDialog()
         {
             items=NodeFamilyLibrary.BuiltIn();
+            builtInCount=items.Count;
             var doc=AcApp.DocumentManager.MdiActiveDocument;
             if(doc!=null)using(var tr=doc.Database.TransactionManager.StartTransaction())
             {
@@ -328,11 +344,11 @@ namespace KotNode.AutoCAD
                 foreach(var p in f.Mark.Parameters)
                 {
                     int row=paramGrid.Rows.Add(p.Name,p.Label,p.Value.ToString("0.###",CultureInfo.InvariantCulture),p.Unit);
-                    if(!string.IsNullOrWhiteSpace(p.Formula))
+                    if(p.IsComputed)
                     {
                         paramGrid.Rows[row].Cells[2].ReadOnly=true;
                         paramGrid.Rows[row].Cells[2].Style.BackColor=SystemColors.Control;
-                        paramGrid.Rows[row].Cells[1].Value=p.Label+" (= "+p.Formula+")";
+                        paramGrid.Rows[row].Cells[1].Value=p.BeamPartId.HasValue?p.Label+" (по профилю)":p.Label+" (= "+p.Formula+")";
                     }
                 }
             }
@@ -357,10 +373,38 @@ namespace KotNode.AutoCAD
                 if(doc!=null)using(var tr=doc.Database.TransactionManager.StartTransaction())
                     if(AssemblyDrawing.LoadNodes(doc.Database,tr).Nodes.Any(n=>string.Equals(n.Code.Trim(),codeBox.Text.Trim(),StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("Шифр узла уже занят в этом DWG. Задайте другой шифр.");
-                Result=NodeFamilyLibrary.Instantiate(template,codeBox.Text,nameBox.Text,overrides);
+                if(list.SelectedIndex<builtInCount&&template.Mark.WalerSplice?.Layout==WalerSpliceLayout.CenteredWithShims)
+                {
+                    Result=ConfigureSplice(template,overrides);
+                    if(Result==null)return;
+                }
+                else Result=NodeFamilyLibrary.Instantiate(template,codeBox.Text,nameBox.Text,overrides);
                 DialogResult=DialogResult.OK;Close();
             }
             catch(System.Exception ex){MessageBox.Show(ex.Message,"Параметры семейства",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        }
+
+        NodeFamilyTemplate ConfigureSplice(NodeFamilyTemplate template,Dictionary<string,double> overrides)
+        {
+            string Profiles(IEnumerable<Guid> ids)=>string.Join("; ",ids.Select(id=>
+            {
+                var partId=template.Mark.Instances.Single(i=>i.Id==id).PartId;
+                return template.Mark.Parts.Single(p=>p.Id==partId).IBeam.Profile;
+            }));
+            var rows=template.Mark.WalerSplice.Rows;
+            using(var form=new Fields("Двутавры продольного перехода"))
+            {
+                form.TextField("Начало пояса, по рядам (через ;)","start",Profiles(rows.Select(r=>r.StartBeam)));
+                form.TextField("Конец пояса, в том же порядке (через ;)","end",Profiles(rows.Select(r=>r.EndBeam)));
+                string[] Read(string key)=>form.Get(key).Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
+                    .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
+                NodeFamilyTemplate result=null;
+                form.ValidateFields=()=>{
+                    var configured=NodeFamilyLibrary.CreateCenteredWalerTransition(Read("start"),Read("end"));
+                    result=NodeFamilyLibrary.Instantiate(configured,codeBox.Text,nameBox.Text,overrides);
+                };
+                return AcApp.ShowModalDialog(form)==DialogResult.OK?result:null;
+            }
         }
     }
 }

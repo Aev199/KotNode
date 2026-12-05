@@ -7,6 +7,13 @@ namespace KotNode.Core
 {
     public enum ViewWeldStyle { Factory=0, Site=1, Hidden=2 }
     public enum ViewWeldSide { Both=0, Left=1, Right=-1 }
+    public enum ModelWeldVisibility { Auto=0, Visible=1, Hidden=2, Suppressed=3, VisibleOnly=4 }
+    public sealed class ModelWeldVisibilityFragment
+    {
+        public double From { get; set; }
+        public double To { get; set; }
+        public ModelWeldVisibility Mode { get; set; }
+    }
     public sealed class ViewWeldOverlay
     {
         public Guid Id { get; set; }=Guid.NewGuid();
@@ -34,12 +41,19 @@ namespace KotNode.Core
         public ViewWeldSide Side { get; set; }=ViewWeldSide.Left;
         public double LegMm { get; set; }=6;
         public double OffsetMm { get; set; }
+        // Clearance of the displayed marks only, along the projected root in model mm.
+        public double? ObstacleClearanceMm { get; set; }
         public bool ReverseBoundaryLabels { get; set; }
         public WeldBoundary StartBoundary { get; set; }
         public WeldBoundary EndBoundary { get; set; }
         public double? MinimumSectionSizePaperMm { get; set; }
         // Visibility belongs to a presentation, not to its shared factory/site definition.
         public bool IsHidden { get; set; }
+        // Null preserves automatic behavior for existing model weld presentations.
+        public bool? ModelAutoSide { get; set; }
+        public bool? ModelHiddenOverride { get; set; }
+        public ModelWeldVisibility? ModelVisibility { get; set; }
+        public List<ModelWeldVisibilityFragment> ModelVisibilityFragments { get; set; }
         public bool? ShowInSections { get; set; }
     }
     public sealed class WeldStroke
@@ -61,6 +75,10 @@ namespace KotNode.Core
                 !Enum.IsDefined(typeof(ViewWeldStyle),w.Style)||!Enum.IsDefined(typeof(ViewWeldSide),w.Side)||
                 !Guard.Finite(w.LegMm)||w.LegMm<=0||w.LegMm>100||!Guard.Finite(w.OffsetMm))
                 throw new InvalidDataException("Повреждена запись параметрического сварного шва.");
+            Guard.Require(!w.ObstacleClearanceMm.HasValue||(Guard.Finite(w.ObstacleClearanceMm.Value)&&w.ObstacleClearanceMm.Value>=0&&w.ObstacleClearanceMm.Value<=10000),"Графический отступ от препятствия должен быть от 0 до 10000 мм.");
+            Guard.Require(!w.ModelVisibility.HasValue||Enum.IsDefined(typeof(ModelWeldVisibility),w.ModelVisibility.Value),"Неверный режим видимости шва.");
+            var fragments=w.ModelVisibilityFragments??new List<ModelWeldVisibilityFragment>();
+            Guard.Require(fragments.Count<=1000&&fragments.All(r=>r!=null&&Guard.Finite(r.From)&&Guard.Finite(r.To)&&r.From>=0&&r.To<=1&&r.To-r.From>E&&Enum.IsDefined(typeof(ModelWeldVisibility),r.Mode)),"Неверный участок видимости шва.");
             WeldBounds.Validate(w.StartBoundary);WeldBounds.Validate(w.EndBoundary);
             if(w.SectionOnly&&(w.StartBoundary!=null||w.EndBoundary!=null))throw new InvalidDataException("Границы участка допустимы только для продольного изображения шва.");
             if(w.MinimumSectionSizePaperMm.HasValue&&(!Guard.Finite(w.MinimumSectionSizePaperMm.Value)||w.MinimumSectionSizePaperMm.Value<0||w.MinimumSectionSizePaperMm.Value>20))throw new InvalidDataException("Минимальное изображение шва должно быть от 0 до 20 мм на бумаге.");
@@ -133,7 +151,7 @@ namespace KotNode.Core
                 Validate(w);return w;
             }).ToList();
         }
-        static void SampleAt(CurveChain chain,double dist,out double px,out double py,out double tx,out double ty)
+        static void SampleAt(CurveChain chain,double dist,out double px,out double py,out double tx,out double ty,out ParametricProjection.Curve2 sampled)
         {
             double accum=0;
             var last=chain.Segments[chain.Segments.Count-1];
@@ -145,7 +163,7 @@ namespace KotNode.Core
                 {
                     double t=len>E?Math.Max(0,Math.Min(1,(dist-accum)/len)):0.5;
                     var p=seg.At(t);
-                    px=p.X;py=p.Y;
+                    px=p.X;py=p.Y;sampled=seg;
                     if(seg.Circular)
                     {
                         double ang=seg.Start+seg.Sweep*t;
@@ -160,29 +178,95 @@ namespace KotNode.Core
                 }
                 accum+=len;
             }
-            var end=last.At(1);px=end.X;py=end.Y;tx=1;ty=0;
+            var end=last.At(1);px=end.X;py=end.Y;tx=1;ty=0;sampled=last;
         }
-        static void EmitChainStrokes(CurveChain chain,ViewWeldOverlay w,double scale,List<WeldStroke> strokes)
+        static int SideAt(ViewWeldOverlay w,ParametricProjection.Curve2 c,double tx,double ty)
+        {
+            if(!ModelWelds.IsModelSource(w.SourceKey)||w.ModelAutoSide==false)return (int)w.Side;
+            double sign=tx*c.WeldSideY-ty*c.WeldSideX;
+            return Math.Abs(sign)>1e-8?(sign>0?1:-1):1;
+        }
+        public static ModelWeldVisibility Visibility(ViewWeldOverlay w)
+            =>w.ModelVisibility??(w.ModelHiddenOverride==true?ModelWeldVisibility.Suppressed:w.ModelHiddenOverride==false?ModelWeldVisibility.Visible:
+                w.IsHidden?ModelWeldVisibility.Suppressed:ModelWeldVisibility.Auto);
+
+        // Source fractions belong to the original seam, not the temporary HLR
+        // segments or drawing coordinates. Last override wins on overlap.
+        public static void SetVisibilityFragment(ViewWeldOverlay w,double a,double b,ModelWeldVisibility mode)
+        {
+            double from=Math.Max(0,Math.Min(a,b)),to=Math.Min(1,Math.Max(a,b));
+            Guard.Require(Guard.Finite(from)&&Guard.Finite(to)&&to-from>E&&Enum.IsDefined(typeof(ModelWeldVisibility),mode),"Укажите две различные границы шва.");
+            var result=new List<ModelWeldVisibilityFragment>();
+            foreach(var r in w.ModelVisibilityFragments??new List<ModelWeldVisibilityFragment>())
+            {
+                if(r.To<=from||r.From>=to){result.Add(r);continue;}
+                if(r.From<from)result.Add(new ModelWeldVisibilityFragment{From=r.From,To=from,Mode=r.Mode});
+                if(r.To>to)result.Add(new ModelWeldVisibilityFragment{From=to,To=r.To,Mode=r.Mode});
+            }
+            result.Add(new ModelWeldVisibilityFragment{From=from,To=to,Mode=mode});
+            Guard.Require(result.Count<=1000,"Слишком много правок видимости. Сбросьте участки.");
+            w.ModelVisibilityFragments=result;
+        }
+        static IEnumerable<ParametricProjection.Curve2> VisibilityPieces(ParametricProjection.Curve2 c,ViewWeldOverlay w,bool forAnchor)
+        {
+            if(forAnchor){yield return c;yield break;}
+            var fragments=w.ModelVisibilityFragments??new List<ModelWeldVisibilityFragment>();
+            double d=c.SourceTo-c.SourceFrom;
+            if(Math.Abs(d)<=E)yield break;
+            var cuts=new List<double>{0,1};
+            foreach(var r in fragments)
+                foreach(double t in new[]{(r.From-c.SourceFrom)/d,(r.To-c.SourceFrom)/d})
+                    if(t>E&&t<1-E)cuts.Add(t);
+            cuts.Sort();
+            for(int i=1;i<cuts.Count;i++)
+            {
+                double a=cuts[i-1],b=cuts[i];if(b-a<=E)continue;
+                double mid=c.SourceFrom+d*(a+b)/2;
+                var mode=fragments.LastOrDefault(r=>mid>=r.From&&mid<=r.To)?.Mode??Visibility(w);
+                if(mode==ModelWeldVisibility.Suppressed||mode==ModelWeldVisibility.VisibleOnly&&c.Hidden)continue;
+                var piece=c.Piece(a,b);
+                if(mode==ModelWeldVisibility.Visible)piece.Hidden=false;
+                else if(mode==ModelWeldVisibility.Hidden)piece.Hidden=true;
+                yield return piece;
+            }
+        }
+        static void EmitChainStrokes(CurveChain chain,ViewWeldOverlay w,double scale,List<WeldStroke> strokes,bool includeHiddenModel)
         {
             double L=chain.TotalLength;
             if(L<=1e-6)return;
-            int sideSign=(int)w.Side;
-            bool hidden=w.IsHidden||w.Style==ViewWeldStyle.Hidden;
+            bool model=ModelWelds.IsModelSource(w.SourceKey);
+            bool hidden=w.Style==ViewWeldStyle.Hidden||(model?chain.Hidden:w.IsHidden);
+            double start=0,end=0;
+            bool trimStart=model&&!chain.Closed&&chain.Segments[0].WeldObstacleStart;
+            bool trimEnd=model&&!chain.Closed&&chain.Segments.Last().WeldObstacleEnd;
+            if(!includeHiddenModel)
+            {
+                if(trimStart)start=w.ObstacleClearanceMm??0;
+                if(trimEnd)end=w.ObstacleClearanceMm??0;
+            }
+            double available=L-start-end;
+            if(available<=1e-6)return;
             if(w.Style==ViewWeldStyle.Site)
             {
-                double r=Math.Min(0.45*scale,Math.Max(0.4,L/4));
+                double r=Math.Min(0.45*scale,Math.Max(0.4,available/4));
+                if(model)r=Math.Min(r,available/Math.Sqrt(2));
                 double step=Math.Max(r*3.6,1e-3);
-                int count=Math.Max(1,Math.Min(500,(int)Math.Round(L/step)));
+                int count=Math.Max(1,Math.Min(500,(int)Math.Round(available/step)));
+                // Entire X, not only its center, must clear the obstacle.
+                double margin=r/Math.Sqrt(2);
+                double first=model?start+margin:start,last=model?L-end-margin:L-end;
+                if(last<first)return;
                 // The normal projection of each 45-degree stroke is r/sqrt(2).
                 // Place its near endpoints directly on the selected straight edge;
                 // only the explicitly requested OffsetMm may introduce clearance.
-                double off=sideSign*r*0.7071067811865476;
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
+                    SampleAt(chain,Math.Max(first,Math.Min(last,start+available*(i+0.5)/count)),out var px,out var py,out var tx,out var ty,out var sampled);
+                    int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
+                    double off=sideSign*r*0.7071067811865476;
                     double cx=px+nx*off,cy=py+ny*off;
                     double d1x=(tx+nx)*r*0.7071067811865476,d1y=(ty+ny)*r*0.7071067811865476;
                     double d2x=(tx-nx)*r*0.7071067811865476,d2y=(ty-ny)*r*0.7071067811865476;
@@ -192,13 +276,14 @@ namespace KotNode.Core
             }
             else
             {
-                double tickLen=Math.Min(1.1*scale,Math.Max(0.8,L/2));
+                double tickLen=Math.Min(1.1*scale,Math.Max(0.8,available/2));
                 double step=Math.Max(0.75*scale,1e-3);
-                int count=Math.Max(2,Math.Min(600,(int)Math.Floor(L/step)+1));
+                int count=Math.Max(2,Math.Min(600,(int)Math.Floor(available/step)+1));
                 for(int i=0;i<count;i++)
                 {
                     if(hidden&&i%6>=3)continue;
-                    SampleAt(chain,L*(i+0.5)/count,out var px,out var py,out var tx,out var ty);
+                    SampleAt(chain,start+available*(i+0.5)/count,out var px,out var py,out var tx,out var ty,out var sampled);
+                    int sideSign=SideAt(w,sampled,tx,ty);
                     double nx=-ty,ny=tx;
                     px+=nx*w.OffsetMm;py+=ny*w.OffsetMm;
                     if(sideSign==0)
@@ -214,7 +299,7 @@ namespace KotNode.Core
                 }
             }
         }
-        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null)
+        public static List<WeldStroke> Build(IEnumerable<ParametricProjection.Curve2> baseCurves,IEnumerable<ViewWeldOverlay> welds,double annotationScale,out int unmatched,AssemblyMark mark=null,IEnumerable<Guid> omittedInstances=null,bool includeHiddenModel=false,Action<ViewWeldOverlay,string> reportFailure=null,Action<ViewWeldOverlay> reportNoProjection=null)
         {
             var list=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             foreach(var w in list)Validate(w);
@@ -227,8 +312,13 @@ namespace KotNode.Core
             {
                 if(stored.SectionOnly)continue;
                 var state=lifecycle.Weld(stored);
-                if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
-                if(!WeldBounds.TryResolve(stored,curves,mark,out var w)){unmatched++;continue;}
+                if(state!=AnnotationReferenceState.Active)
+                {
+                    if(state==AnnotationReferenceState.Lost){unmatched++;reportFailure?.Invoke(stored,"Утрачена ссылка на деталь или соединение.");}
+                    continue;
+                }
+                if(!WeldBounds.TryResolve(stored,curves,mark,out var w,out var reason))
+                {unmatched++;reportFailure?.Invoke(stored,reason);continue;}
                 var matched=new List<ParametricProjection.Curve2>();
                 foreach(var c in curves)
                 {
@@ -242,12 +332,27 @@ namespace KotNode.Core
                     if(b-a<=E)continue;
                     var piece=c.Piece(a,b);
                     // Normalize Hidden/Cut flags so contiguous sub-pieces merge into one smooth chain.
-                    piece.Hidden=false;piece.Cut=false;
+                    if(!ModelWelds.IsModelSource(w.SourceKey))piece.Hidden=false;
+                    piece.Cut=false;
                     matched.Add(piece);
                 }
-                if(matched.Count==0){unmatched++;continue;}
+                if(matched.Count==0)
+                {
+                    // A valid, resolved physical seam may be parallel to the
+                    // viewing direction, clipped by the section plane or have
+                    // no longitudinal image. This is not a broken edge binding.
+                    if(ModelWelds.IsModelSource(w.SourceKey)&&w.ConnectionRuleId!=Guid.Empty&&mark!=null&&stored.StartBoundary==null&&stored.EndBoundary==null)
+                    {reportNoProjection?.Invoke(stored);continue;}
+                    unmatched++;reportFailure?.Invoke(stored,"Не найдена исходная кромка или диапазон шва на виде.");continue;
+                }
+                // Coincident forward/back projections of the same physical seam are drawn once.
+                if(ModelWelds.IsModelSource(w.SourceKey))matched=matched.GroupBy(c=>{
+                    var a=Tuple.Create(Math.Round(c.X0,5),Math.Round(c.Y0,5));var b=Tuple.Create(Math.Round(c.X1,5),Math.Round(c.Y1,5));
+                    return a.Item1<b.Item1||a.Item1==b.Item1&&a.Item2<=b.Item2?Tuple.Create(a,b):Tuple.Create(b,a);
+                }).Select(g=>g.OrderBy(c=>c.Hidden).First()).ToList();
+                if(ModelWelds.IsModelSource(w.SourceKey))matched=matched.SelectMany(c=>VisibilityPieces(c,w,includeHiddenModel)).ToList();
                 foreach(var chain in ViewLineOverrides.Chain(matched))
-                    EmitChainStrokes(chain,w,scale,strokes);
+                    EmitChainStrokes(chain,w,scale,strokes,includeHiddenModel);
             }
             return strokes;
         }

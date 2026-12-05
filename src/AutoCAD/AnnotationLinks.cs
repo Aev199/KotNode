@@ -62,7 +62,7 @@ namespace KotNode.AutoCAD
                     if(d.Chain.End!=null)add(d.Id,"Цепочка, вторая кромка",d.Chain.End,a=>d.Chain.End=a,()=>data.Dimensions.Remove(d));
                     continue;
                 }
-                if(d.Kind==ViewDimensionKind.Angular)add(d.Id,"Угол, вершина",d.Vertex,a=>d.Vertex=a,()=>data.Dimensions.Remove(d));
+                if(d.Kind==ViewDimensionKind.Angular&&!d.AngularByLines)add(d.Id,"Угол, вершина",d.Vertex,a=>d.Vertex=a,()=>data.Dimensions.Remove(d));
                 add(d.Id,"Размер "+d.Kind+", точка 1",d.AnchorA,a=>d.AnchorA=a,()=>data.Dimensions.Remove(d));
                 if(d.Kind!=ViewDimensionKind.Diameter&&d.Kind!=ViewDimensionKind.Radius)add(d.Id,"Размер "+d.Kind+", точка 2",d.AnchorB,a=>d.AnchorB=a,()=>data.Dimensions.Remove(d));
             }
@@ -157,7 +157,12 @@ namespace KotNode.AutoCAD
                 {
                     bool circle=link.Rule?.Template.Axis!=null||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Diameter||link.Rule?.Template.Dimension?.Kind==ViewDimensionKind.Radius||entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius))||entry.Data.Axes.Any(a=>a.Id==link.OwnerId);
                     AnchorSnap snap;
-                    if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint||link.Anchor?.WeldConnectionRuleId!=Guid.Empty&&link.Anchor!=null)
+                    bool lines=link.Rule?.Template.Dimension?.AngularByLines==true||entry.Data.Dimensions.Any(d=>d.Id==link.OwnerId&&d.AngularByLines);
+                    if(lines)
+                    {
+                        if(!PickAngularEdge(doc.Editor,views,"Новая прямая кромка угла: ",ref view,out snap))return;
+                    }
+                    else if(link.Anchor?.Kind==ViewAnchorKind.WeldMidpoint||link.Anchor?.WeldConnectionRuleId!=Guid.Empty&&link.Anchor!=null)
                     {
                         if(!PickCombWeld(doc,views,ref view,out var anchor,out _))return;
                         snap=new AnchorSnap{Anchor=anchor};

@@ -25,7 +25,10 @@ namespace KotNode.Core
             if(value is IEnumerable list)return Record(list.Cast<object>().Select(Canonical).ToArray());
             if(value.GetType().IsPrimitive||value is decimal)return Convert.ToString(value,CultureInfo.InvariantCulture);
             return Record(value.GetType().GetProperties(BindingFlags.Public|BindingFlags.Instance)
-                .Where(p=>p.CanRead&&p.CanWrite&&p.GetIndexParameters().Length==0).OrderBy(p=>p.Name,StringComparer.Ordinal)
+                .Where(p=>p.CanRead&&p.CanWrite&&p.GetIndexParameters().Length==0&&
+                    !(value is BeamFlangeNotch notch&&!notch.OpenAtEnd&&p.Name==nameof(BeamFlangeNotch.OpenAtEnd))&&
+                    !(value is PlatePipeEdge edge&&edge.StretchX==0&&p.Name==nameof(PlatePipeEdge.StretchX)))
+                .OrderBy(p=>p.Name,StringComparer.Ordinal)
                 .Select(p=>Record(p.Name,Canonical(p.GetValue(value,null)))).ToArray());
         }
         static string Bar(RebarShape bar)
@@ -82,11 +85,13 @@ namespace KotNode.Core
             string data=Record(part.Kind==PartKind.RectangularPlate||part.Kind==PartKind.PolygonPlate?"FLAT_PLATE":Canonical(part.Kind),part.Material.Trim().ToUpperInvariant(),N(part.DensityKgM3),shape,
                 MemberEndCuts.HasCuts(part)?Canonical(part.EndCuts):"none",
                 Record((part.FlangeNotches??new List<BeamFlangeNotch>()).Select(Canonical).OrderBy(n=>n,StringComparer.Ordinal).ToArray()));
+            if(part.UpperHalfBeam)data=Record(data,"upper-half-beam");
             using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(data)));
         }
         static string Polygon(PolygonPlateShape plate)
         {
             var contour=plate.Contour();var points=contour.ControlPoints;var candidates=new List<string>();
+            var upper=plate.SideBevel==null&&plate.PipeEdge?.Oblique==null?null:plate.UpperContour();
             for(int k=0;k<points.Count*2;k++)
             {
                 var origin=points[k%points.Count];var next=points[(k%points.Count+(k<points.Count?1:points.Count-1))%points.Count];
@@ -102,9 +107,10 @@ namespace KotNode.Core
                     }
                     return Record(edges.OrderBy(e=>e,StringComparer.Ordinal).ToArray());
                 };
-                candidates.Add(Record(loop(points,contour.Bulges),
+                string face=Record(loop(points,contour.Bulges),
                     Record(plate.Holes.Select(h=>loop(h,null)).OrderBy(h=>h,StringComparer.Ordinal).ToArray()),
-                    Record(plate.RoundHoles.Select(h=>Record(at(h.Center),N(h.Radius))).OrderBy(h=>h,StringComparer.Ordinal).ToArray())));
+                    Record(plate.RoundHoles.Select(h=>Record(at(h.Center),N(h.Radius))).OrderBy(h=>h,StringComparer.Ordinal).ToArray()));
+                candidates.Add(upper==null?face:Record(face,loop(upper.ControlPoints,upper.Bulges)));
             }
             return Record(N(plate.Thickness),Canonical(plate.MassBasis),N(plate.MassBasis==PlateMassBasis.ExplicitRectangle?Math.Min(plate.BlankLength,plate.BlankWidth):0),N(plate.MassBasis==PlateMassBasis.ExplicitRectangle?Math.Max(plate.BlankLength,plate.BlankWidth):0),candidates.OrderBy(c=>c,StringComparer.Ordinal).First());
         }

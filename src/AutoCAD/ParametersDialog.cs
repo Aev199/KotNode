@@ -369,8 +369,9 @@ namespace KotNode.AutoCAD
 				{
 					int index = paramsGrid.Rows.Add(item2.Name, item2.Label, item2.Value.ToString("R", CultureInfo.InvariantCulture), item2.Formula ?? "", item2.Unit ?? "мм", item2.Group ?? "");
 					paramsGrid.Rows[index].Tag = item2;
-					paramsGrid.Rows[index].Cells[2].ReadOnly = !string.IsNullOrWhiteSpace(item2.Formula);
-					if (!string.IsNullOrWhiteSpace(item2.Formula))
+					paramsGrid.Rows[index].Cells[2].ReadOnly = item2.IsComputed;
+					paramsGrid.Rows[index].Cells[3].ReadOnly = item2.BeamPartId.HasValue;
+					if (item2.IsComputed)
 					{
 						paramsGrid.Rows[index].Cells[2].Style.BackColor = Color.WhiteSmoke;
 					}

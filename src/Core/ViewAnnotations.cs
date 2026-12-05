@@ -41,6 +41,10 @@ namespace KotNode.Core
         public ViewAnchor AnchorA { get; set; }
         public ViewAnchor AnchorB { get; set; }
         public ViewAnchor Vertex { get; set; }
+        public bool AngularByLines { get; set; }
+        public bool FixedPlacement { get; set; }
+        public ContourPlacement Layout { get; set; }
+        public Point2 TextPlacement { get; set; }
         public double OffsetX { get; set; }
         public double OffsetY { get; set; }
         public string TextOverride { get; set; }="";
@@ -50,9 +54,11 @@ namespace KotNode.Core
         public int Precision { get; set; }
     }
     public enum ViewLeaderKind { Position=0, Weld=1, Note=2 }
-    public enum ArraySliceKind { All=0, Row=1, Column=2 }
+    public enum ArraySliceKind { All=0, Row=1, Column=2, Perimeter=3 }
     public sealed class ViewLeader
     {
+        public bool FixedPlacement { get; set; }
+        public ContourPlacement Layout { get; set; }
         public Guid Id { get; set; }=Guid.NewGuid();
         public ViewLeaderKind Kind { get; set; }
         public ViewAnchor Target { get; set; }
@@ -113,6 +119,11 @@ namespace KotNode.Core
     }
     public sealed class ResolvedDimension
     {
+        public Point2 TextPoint { get; set; }
+        public Point2 LineAStart { get; set; }
+        public Point2 LineAEnd { get; set; }
+        public Point2 LineBStart { get; set; }
+        public Point2 LineBEnd { get; set; }
         public ViewDimension Source { get; set; }
         public Point2 A { get; set; }
         public Point2 B { get; set; }
@@ -182,11 +193,15 @@ namespace KotNode.Core
                 throw new InvalidDataException("Повреждена запись ассоциативного размера.");
             if(d.TextOffsetX.HasValue!=d.TextOffsetY.HasValue||(d.TextOffsetX.HasValue&&(!Guard.Finite(d.TextOffsetX.Value)||!Guard.Finite(d.TextOffsetY.Value))))
                 throw new InvalidDataException("Неверное ручное положение текста размера.");
+            d.Layout?.Validate();
+            if(d.TextPlacement!=null&&(!Guard.Finite(d.TextPlacement.X)||!Guard.Finite(d.TextPlacement.Y)))throw new InvalidDataException("Повреждено положение текста размера.");
             ValidateAnchor(d.AnchorA);
             if(d.Chain!=null){ArrayAnnotations.Validate(d);return;}
             if(d.Kind==ViewDimensionKind.Horizontal||d.Kind==ViewDimensionKind.Vertical||d.Kind==ViewDimensionKind.Aligned||d.Kind==ViewDimensionKind.Angular)
                 ValidateAnchor(d.AnchorB);
-            if(d.Kind==ViewDimensionKind.Angular)ValidateAnchor(d.Vertex);
+            if(d.AngularByLines&&(d.Kind!=ViewDimensionKind.Angular||d.AnchorA.Kind!=ViewAnchorKind.EdgePoint||d.AnchorB?.Kind!=ViewAnchorKind.EdgePoint))
+                throw new InvalidDataException("Угол по двум линиям требует двух привязок к кромкам.");
+            if(d.Kind==ViewDimensionKind.Angular&&!d.AngularByLines)ValidateAnchor(d.Vertex);
         }
         public static void ValidateLeader(ViewLeader l)
         {
@@ -196,6 +211,7 @@ namespace KotNode.Core
             if(l.CombLanding!=null&&(!Guard.Finite(l.CombLanding.X)||!Guard.Finite(l.CombLanding.Y)))throw new InvalidDataException("Повреждено положение общей полки.");
             Guard.Require(Enum.IsDefined(typeof(ArraySliceKind),l.TargetSliceKind)&&
                 Enum.IsDefined(typeof(ArrayAnchorRole),l.TargetSliceRole)&&l.TargetSliceIndex>=0,"Повреждена фильтрация гребёнки массива.");
+            l.Layout?.Validate();
             ValidateAnchor(l.Target);
             if(l.TargetConnectionRuleId!=Guid.Empty&&(l.Kind!=ViewLeaderKind.Weld||l.Target.WeldConnectionRuleId!=l.TargetConnectionRuleId||l.TargetArrayId!=Guid.Empty))throw new InvalidDataException("Гребёнка соединений требует правила соединения и соответствующего шаблона привязки.");
             foreach(var target in l.ExtraTargets??new List<ViewAnchor>())ValidateAnchor(target);
@@ -302,12 +318,18 @@ namespace KotNode.Core
                     foreach(var image in group)
                     {
                         var imageStrokes=ViewWelds.Build(curves,new[]{image},scale,out var missing,mark);
+                        // Hiding graphics must not destroy a saved leader to a physical weld.
+                        // Prefer visible strokes; a fully occluded seam can still resolve its anchor.
+                        if(missing==0&&imageStrokes.Count==0&&ModelWelds.IsModelSource(image.SourceKey))
+                            imageStrokes=ViewWelds.Build(curves,new[]{image},scale,out missing,mark,includeHiddenModel:true);
                         if(missing>0||imageStrokes.Count==0)continue;
                         var middle=imageStrokes[imageStrokes.Count/2];return new Point2((middle.X0+middle.X1)/2,(middle.Y0+middle.Y1)/2);
                     }
                     return null;
                 }
                 var strokes=ViewWelds.Build(curves,group,scale,out var unmatched,mark);
+                if(unmatched==0&&strokes.Count==0&&group.Any(w=>ModelWelds.IsModelSource(w.SourceKey)))
+                    strokes=ViewWelds.Build(curves,group,scale,out unmatched,mark,includeHiddenModel:true);
                 if(unmatched>0||strokes.Count==0)return null;
                 var mid=strokes[strokes.Count/2];
                 return new Point2((mid.X0+mid.X1)/2,(mid.Y0+mid.Y1)/2);
@@ -420,13 +442,28 @@ namespace KotNode.Core
                 }
                 if(d.Kind==ViewDimensionKind.Angular)
                 {
-                    var c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
-                    var a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
-                    var b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
+                    Point2 c,a,b;
+                    if(d.AngularByLines)
+                    {
+                        if(!ViewAngularLines.Resolve(d.AnchorA,d.AnchorB,curves,mark,out c,out a,out b)){unmatched++;continue;}
+                    }
+                    else
+                    {
+                        c=ResolveAnchor(d.Vertex,curves,weldList,scale,out _,sectionPatches,mark);
+                        a=ResolveAnchor(d.AnchorA,curves,weldList,scale,out _,sectionPatches,mark);
+                        b=ResolveAnchor(d.AnchorB,curves,weldList,scale,out _,sectionPatches,mark);
+                    }
                     if(c==null||a==null||b==null||Dist(c,a)<1e-6||Dist(c,b)<1e-6||
                        Math.Abs((a.X-c.X)*(b.Y-c.Y)-(a.Y-c.Y)*(b.X-c.X))<1e-8*Dist(c,a)*Dist(c,b))
                     {unmatched++;continue;}
-                    result.Add(new ResolvedDimension{Source=d,A=a,B=b,Center=c,LinePoint=new Point2(c.X+d.OffsetX,c.Y+d.OffsetY)});
+                    var resolved=new ResolvedDimension{Source=d,A=a,B=b,Center=c,LinePoint=new Point2(c.X+d.OffsetX,c.Y+d.OffsetY)};
+                    if(d.AngularByLines)
+                    {
+                        ViewAngularLines.Ends(d.AnchorA,curves,mark,out var a0,out var a1);
+                        ViewAngularLines.Ends(d.AnchorB,curves,mark,out var b0,out var b1);
+                        resolved.LineAStart=a0;resolved.LineAEnd=a1;resolved.LineBStart=b0;resolved.LineBEnd=b1;
+                    }
+                    result.Add(resolved);
                 }
                 else if(d.Kind==ViewDimensionKind.Diameter||d.Kind==ViewDimensionKind.Radius)
                 {
@@ -494,16 +531,18 @@ namespace KotNode.Core
                 return definition.Name+" из трубы Ø"+definition.Pipe.OuterDiameter.ToString("0.###",CultureInfo.InvariantCulture)+"×"+definition.Pipe.Thickness.ToString("0.###",CultureInfo.InvariantCulture);
             return definition.Name;
         }
-        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,IEnumerable<Guid> omittedInstances=null)
+        public static List<ResolvedLeader> ResolveLeaders(IEnumerable<ViewLeader> leaders,AssemblyMark mark,IEnumerable<ParametricProjection.Curve2> rawCurves,IEnumerable<ViewWeldOverlay> welds,double scale,out int unmatched,IEnumerable<WeldCutPatch> sectionPatches=null,IEnumerable<Guid> omittedInstances=null,IEnumerable<Guid> disabledModelConnections=null)
         {
             var result=new List<ResolvedLeader>();unmatched=0;
             if(leaders==null)return result;
             var curves=(rawCurves??Enumerable.Empty<ParametricProjection.Curve2>()).ToList();
             var weldList=(welds??Enumerable.Empty<ViewWeldOverlay>()).ToList();
             var lifecycle=new AnnotationLifecycle(mark,weldList,omittedInstances);
+            var disabled=new HashSet<Guid>(disabledModelConnections??Enumerable.Empty<Guid>());
             foreach(var l in leaders)
             {
                 ValidateLeader(l);
+                if(l.TargetConnectionRuleId!=Guid.Empty&&disabled.Contains(l.TargetConnectionRuleId))continue;
                 if(l.TargetArrayId!=Guid.Empty)
                 {
                     var arrayState=lifecycle.Array(l.TargetArrayId);
@@ -514,6 +553,8 @@ namespace KotNode.Core
                 var tips=new List<Point2>();ViewAnchor first=null;int unresolvedActive=0;
                 foreach(var target in targets)
                 {
+                    if(target.WeldConnectionRuleId!=Guid.Empty&&disabled.Contains(target.WeldConnectionRuleId))continue;
+                    if(target.WeldId!=Guid.Empty&&weldList.Any(w=>disabled.Contains(w.ConnectionRuleId)&&(w.Id==target.WeldId||w.ConnectionId==target.WeldId)))continue;
                     var state=lifecycle.Anchor(target);
                     if(state!=AnnotationReferenceState.Active){if(state==AnnotationReferenceState.Lost)unmatched++;continue;}
                     var point=ResolveAnchor(target,curves,weldList,scale,out _,sectionPatches,mark);

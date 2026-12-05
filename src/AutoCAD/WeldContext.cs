@@ -56,7 +56,7 @@ namespace KotNode.AutoCAD
         }
         internal static List<ViewWeldOverlay> Effective(AssemblyMark mark,IEnumerable<Source> sources)
         {
-            var result=new List<ViewWeldOverlay>();var raw=new Dictionary<Guid,List<ParametricProjection.Curve2>>();
+            var result=new List<ViewWeldOverlay>();var raw=new Dictionary<Tuple<Guid,bool>,List<ParametricProjection.Curve2>>();
             var lifecycle=new AnnotationLifecycle(mark);
             foreach(var source in sources.GroupBy(s=>s.Weld.Id).Select(g=>g.First()))
             {
@@ -67,15 +67,17 @@ namespace KotNode.AutoCAD
                 {result.Add(weld);continue;}
                 if(weld.StartBoundary!=null||weld.EndBoundary!=null)
                 {
-                    if(!raw.TryGetValue(source.Owner.Data.Id,out var curves))
+                    bool spatial=ModelWelds.IsModelSource(weld.SourceKey)||ModelWelds.IsModelSource(weld.StartBoundary?.Edge?.SourceKey)||ModelWelds.IsModelSource(weld.EndBoundary?.Edge?.SourceKey);
+                    var key=Tuple.Create(source.Owner.Data.Id,spatial);
+                    if(!raw.TryGetValue(key,out var curves))
                     {
                         // The physical fragment also feeds other sections. Resolve bounds
                         // against the complete active model if its source view omits a participant.
                         var sourceData=source.Owner.Data;
                         if(sourceData.IncludedPartIds!=null)
-                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;}
-                        curves=ParametricViewDrawing.ComputeRawCurves(mark,sourceData);
-                        raw.Add(source.Owner.Data.Id,curves);
+                        {sourceData=KotNode.Core.Json.Copy(sourceData);sourceData.IncludedPartIds=null;sourceData.SinglePartDetail=false;}
+                        curves=ParametricViewDrawing.ComputeRawCurves(mark,sourceData,spatial);
+                        raw.Add(key,curves);
                     }
                     if(!WeldBounds.TryResolve(weld,curves,mark,out weld))continue;
                 }
@@ -87,13 +89,38 @@ namespace KotNode.AutoCAD
         {
             var omitted=AnnotationViewContext.OmittedInstances(mark,data.IncludedPartIds);
             var lifecycle=new AnnotationLifecycle(mark,all,omitted);
-            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
-            patches.AddRange(WeldSections.BuildLocal(raw,All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)),out _,mark,omitted));
+            var patches=data.IsSection?WeldSections.Build(ViewComposition.Scene(mark,data.IncludedPartIds,data.SinglePartDetail),AssemblyViews.ResolveFrame(mark,data),all.Where(w=>lifecycle.Weld(w)==AnnotationReferenceState.Active)):new List<WeldCutPatch>();
+            var local=All(mark,data).Select(w=>WeldCatalog.Effective(mark,w)).ToList();
+            {
+                var frame=AssemblyViews.ResolveFrame(mark,data);
+                Func<Vector3,Vector3,List<Tuple<double,double,bool>>> visibility=null;
+                foreach(var group in local.Where(w=>w.ConnectionRuleId!=Guid.Empty&&w.SourceKey==ModelWelds.Source(w.ConnectionRuleId)&&w.ShowInSections!=false&&ViewWelds.Visibility(w)!=ModelWeldVisibility.Suppressed)
+                    .GroupBy(w=>w.ConnectionRuleId))
+                {
+                    var rule=mark.WeldConnectionRules.First(r=>r.Id==group.Key);
+                    var pairs=WeldConnections.Resolve(mark,rule).Where(c=>c.Path!=null&&!omitted.Contains(c.PrimaryId)&&!omitted.Contains(c.SecondaryId)).ToDictionary(c=>c.Id);
+                    foreach(var weld in group)
+                        if(pairs.TryGetValue(weld.ConnectionId,out var pair))
+                        {
+                            var cut=data.IsSection?WeldSections.ModelSection(pair.Path,frame,weld).ToList():new List<WeldCutPatch>();
+                            patches.AddRange(cut);
+                            if(cut.Count==0&&(!data.IsSection||data.FullCut))
+                            {
+                                if(visibility==null)visibility=ParametricViewDrawing.VisibilityFor(mark,data,frame);
+                                patches.AddRange(WeldSections.ModelEndView(pair.Path,frame,weld,visibility,data.IsSection));
+                            }
+                        }
+                }
+            }
+            patches.AddRange(WeldSections.BuildLocal(raw,local,out _,mark,omitted));
             return patches;
         }
-        internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance)
+        internal static Hit Pick(Database db,Transaction tr,AssemblyMark mark,Point3d world,double tolerance,bool includeHiddenRoots=false)
         {
-            var sources=Sources(db,tr,mark);var all=Effective(mark,sources);Hit best=null;
+            using(var batch=WeldConnections.BeginReadBatch(mark))
+            using(var projection=ParametricViewDrawing.BeginBatch(mark))
+            {
+            var sources=Sources(db,tr,mark);var all=Effective(mark,sources);Hit best=null,rootBest=null;
             foreach(var view in AssemblyViews.Find(db,tr,mark).Where(v=>v.Data.ParametricPrototype&&!v.Data.ManualSnapshot))
             {
                 var local=world.TransformBy(view.Reference.BlockTransform.Inverse());
@@ -106,9 +133,19 @@ namespace KotNode.AutoCAD
                 foreach(var w in All(mark,view.Data).Select(w=>WeldCatalog.Effective(mark,w)))
                     foreach(var s in ViewWelds.Build(raw,new[]{w},view.Data.AnnotationScale,out _,mark))
                         consider(w.Id,ViewLineOverrides.DistanceToCurve(new ParametricProjection.Curve2{X0=s.X0,Y0=s.Y0,X1=s.X1,Y1=s.Y1},local.X,local.Y,out _,out _,out _));
+                // Only the edit command can pick a suppressed seam via its raw
+                // projected root; ordinary picking/deletion still sees drawn symbols.
+                if(includeHiddenRoots)
+                    foreach(var source in sources.Where(s=>s.Owner.Data.Id==view.Data.Id&&ModelWelds.IsModelSource(s.Weld.SourceKey)))
+                    foreach(var curve in raw.Where(c=>c.InstanceId==source.Weld.InstanceId&&c.SourceKey==source.Weld.SourceKey))
+                    {
+                        double d=ViewLineOverrides.DistanceToCurve(curve,local.X,local.Y,out _,out _,out _);
+                        if(d<=tolerance&&(rootBest==null||d<rootBest.Distance))rootBest=new Hit{Displayed=view,Source=source,Distance=d};
+                    }
                 foreach(var patch in WeldSections.Display(Patches(mark,view.Data,raw,all),all,view.Data.AnnotationScale,mark.WeldSectionMinimumPaperMm??0))consider(patch.WeldId,WeldSections.Distance(patch,local.X,local.Y));
             }
-            return best;
+            return best??rootBest;
+            }
         }
     }
 }
