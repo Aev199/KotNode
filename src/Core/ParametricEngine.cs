@@ -330,6 +330,13 @@ namespace KotNode.Core
                 if(bits[3]=="Length")cut.Length=val;else if(bits[3]=="Width")cut.Width=val;else if(bits[3]=="Offset")cut.Offset=val;
                 else throw new InvalidDataException("Неизвестный размер местного выреза.");return;
             }
+            if(prop=="PolygonPlate.SideBevel.LeftShift")
+            {
+                Guard.Require(part.Kind==PartKind.PolygonPlate,"Скос применим только к контурному листу.");
+                if(part.PolygonPlate.SideBevel==null)part.PolygonPlate.SideBevel=new PlateSideBevel();
+                part.PolygonPlate.SideBevel.LeftShift=val;
+                return;
+            }
             if(prop!=null&&prop.StartsWith("PolygonPlate.CornerSize.",StringComparison.Ordinal))
             {
                 Guard.Require(part.Kind==PartKind.PolygonPlate,"Обработка угла доступна только для контурного листа.");

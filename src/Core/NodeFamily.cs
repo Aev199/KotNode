@@ -48,6 +48,8 @@ namespace KotNode.Core
     {
         public int Schema { get; set; }=1;
         public int? BraceReference { get; set; }
+        public int? CornerReference { get; set; }
+        public int? WallReference { get; set; }
         public Guid Id { get; set; }=Guid.NewGuid();
         public string Name { get; set; }="";
         public string Category { get; set; }="Узлы ограждения котлована";
@@ -209,7 +211,15 @@ namespace KotNode.Core
                 CreateReferenceBrace(6),
                 CreateReferenceBrace(10),
                 CreateReferenceBrace(11),
-                CreateReferenceBrace(12)
+                CreateReferenceBrace(12),
+                CreateReferenceCorner(18),
+                CreateReferenceCorner(19),
+                CreateReferenceCorner(20),
+                CreateReferenceCorner(21),
+                CreateReferenceWall(22),
+                CreateReferenceWall(23),
+                CreateReferenceSeat("50Б1"),
+                CreateReferenceSeat("55Б1")
             };
         }
 

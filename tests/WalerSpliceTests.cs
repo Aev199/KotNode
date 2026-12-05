@@ -40,7 +40,7 @@ static class WalerSpliceTests
 
     static void Corners()
     {
-        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner!=null&&f.Mark.WalerCorner.Covers==null).ToList();
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerCorner!=null&&f.Mark.WalerCorner.Covers==null&&!f.CornerReference.HasValue).ToList();
         Check(families.Select(f=>f.Mark.WalerCorner.First.Beams.Count).SequenceEqual(new[]{2,3}),"both corner package sizes are offered");
         var variant=NodeFamilyLibrary.Instantiate(families.Last(),"C","Угловой стык",new Dictionary<string,double>{
             {"Angle",63},{"Setback_A",12},{"Setback_B",27},{"Row_gap_A",16},{"L_B",1950}});

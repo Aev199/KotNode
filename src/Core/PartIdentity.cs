@@ -85,6 +85,7 @@ namespace KotNode.Core
             string data=Record(part.Kind==PartKind.RectangularPlate||part.Kind==PartKind.PolygonPlate?"FLAT_PLATE":Canonical(part.Kind),part.Material.Trim().ToUpperInvariant(),N(part.DensityKgM3),shape,
                 MemberEndCuts.HasCuts(part)?Canonical(part.EndCuts):"none",
                 Record((part.FlangeNotches??new List<BeamFlangeNotch>()).Select(Canonical).OrderBy(n=>n,StringComparer.Ordinal).ToArray()));
+            if(part.UpperHalfBeam)data=Record(data,"upper-half-beam");
             using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(data)));
         }
         static string Polygon(PolygonPlateShape plate)

@@ -265,7 +265,9 @@ namespace KotNode.Core
                     foreach(var h in p.PolygonPlate.RoundHoles)q.Add(Arc(h.Radius,Tau,true,h.Center.X,h.Center.Y),new int[0]);
                     break;
                 case PartKind.IBeam:
-                    BuildIBeamProfile(q,p.IBeam,MemberEndCuts.TessellationFactor(p));break;
+                    BuildIBeamProfile(q,p.IBeam,MemberEndCuts.TessellationFactor(p));
+                    if(p.UpperHalfBeam)return UpperHalfProfile(q);
+                    break;
                 default:throw new InvalidDataException("Пространственная проекция пока не поддерживает деталь: "+p.Name);
             }
             return q;

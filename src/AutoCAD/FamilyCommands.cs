@@ -40,25 +40,10 @@ namespace KotNode.AutoCAD
                     chosen=dlg.Result;
                 }
                 if(chosen==null)return;
-                if(chosen.BraceReference is int reference)
+                if(chosen.BraceReference.HasValue||chosen.CornerReference.HasValue||chosen.WallReference.HasValue)
                 {
-                    var initial=chosen.Mark.Parts.Where(p=>p.Kind==PartKind.IBeam).Select(p=>p.IBeam.Profile).ToArray();
-                    using(var form=new Fields("Состав распределительного пояса"))
-                    {
-                        form.TextField("Профили снизу вверх (через ;)", "profiles",string.Join("; ",initial));
-                        string[] ReadProfiles()=>form.Get("profiles").Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
-                            .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
-                        NodeFamilyTemplate configured=null;
-                        form.ValidateFields=()=>{
-                            var profiles=ReadProfiles();
-                            if(profiles.SequenceEqual(initial)){configured=chosen;return;}
-                            var values=chosen.Mark.Parameters.Where(p=>!p.IsComputed).ToDictionary(p=>p.Name,p=>p.Value);
-                            configured=NodeFamilyLibrary.Instantiate(NodeFamilyLibrary.CreateReferenceBrace(reference,profiles),
-                                chosen.Mark.Code,chosen.Mark.Name,values);
-                        };
-                        if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
-                        chosen=configured;
-                    }
+                    chosen=ConfigureWaler(chosen);
+                    if(chosen==null)return;
                 }
                 var point=doc.Editor.GetPoint(new Autodesk.AutoCAD.EditorInput.PromptPointOptions("\nТочка размещения узла в мировой XY (Enter — начало координат): "){AllowNone=true});
                 if(point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.OK&&point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.None)return;
@@ -116,6 +101,41 @@ namespace KotNode.AutoCAD
             {
                 var log=Diagnostics.Write(ex);
                 doc.Editor.WriteMessage("\nСемейства: "+ex.Message+"\nЖурнал: "+log);
+            }
+        }
+        static NodeFamilyTemplate ConfigureWaler(NodeFamilyTemplate chosen)
+        {
+            string[] Profiles(IEnumerable<Guid> ids)=>ids.Select(id=>chosen.Mark.Instances.Single(i=>i.Id==id).PartId)
+                .Select(id=>chosen.Mark.Parts.Single(p=>p.Id==id).IBeam.Profile).ToArray();
+            bool corner=chosen.CornerReference.HasValue;
+            var initialA=corner?Profiles(chosen.Mark.WalerCorner.First.Beams):
+                chosen.Mark.Parts.Where(p=>p.Kind==PartKind.IBeam&&!p.UpperHalfBeam).Select(p=>p.IBeam.Profile).ToArray();
+            var initialB=corner?Profiles(chosen.Mark.WalerCorner.Second.Beams):Array.Empty<string>();
+            using(var form=new Fields("Состав распределительного пояса"))
+            {
+                form.TextField(corner?"Ветвь А, снизу вверх (через ;)":"Профили снизу вверх (через ;)", "a",string.Join("; ",initialA));
+                if(corner)form.TextField("Ветвь Б, снизу вверх (через ;)","b",string.Join("; ",initialB));
+                string[] Read(string field)=>form.Get(field).Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
+                    .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
+                NodeFamilyTemplate configured=null;
+                form.ValidateFields=()=>{
+                    var a=Read("a");
+                    var b=corner?Read("b"):Array.Empty<string>();
+                    if(a.SequenceEqual(initialA)&&b.SequenceEqual(initialB)){configured=chosen;return;}
+                    var values=chosen.Mark.Parameters.Where(p=>!p.IsComputed).ToDictionary(p=>p.Name,p=>p.Value);
+                    NodeFamilyTemplate template;
+                    if(chosen.CornerReference is int cornerNumber)template=NodeFamilyLibrary.CreateReferenceCorner(cornerNumber,a,b);
+                    else if(chosen.WallReference is int wallNumber)
+                    {
+                        template=NodeFamilyLibrary.CreateReferenceWall(wallNumber,a);
+                        var oldSeat=chosen.Mark.Parts.Single(p=>p.UpperHalfBeam);
+                        double oldDefault=oldSeat.IBeam.Profile=="55Б1"?690:640;
+                        if(values["Seat_length"]==oldDefault)values.Remove("Seat_length");
+                    }
+                    else template=NodeFamilyLibrary.CreateReferenceBrace(chosen.BraceReference.Value,a);
+                    configured=NodeFamilyLibrary.Instantiate(template,chosen.Mark.Code,chosen.Mark.Name,values);
+                };
+                return AcApp.ShowModalDialog(form)==DialogResult.OK?configured:null;
             }
         }
         [CommandMethod("NAFAMILYSAVE",CommandFlags.Modal)]

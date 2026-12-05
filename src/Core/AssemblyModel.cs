@@ -34,7 +34,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43 || Schema == 44 || Schema == 45 || Schema == 46 || Schema == 47 || Schema == 48 || Schema == 49 || Schema == 50 || Schema == 51) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43 || Schema == 44 || Schema == 45 || Schema == 46 || Schema == 47 || Schema == 48 || Schema == 49 || Schema == 50 || Schema == 51 || Schema == 52) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -49,6 +49,7 @@ namespace KotNode.Core
                 Guard.Require(p != null, "Пустая деталь.");
                 Guard.Require(Schema>=3||!MemberEndCuts.HasCuts(p),"Подрезки требуют версии модели 3.");
                 p.Validate();
+                Guard.Require(Schema>=52||!p.UpperHalfBeam,"Столик требует модели версии 52.");
                 Guard.Require(p.Kind!=PartKind.IBeam||p.IBeam.FlangeSlope==0||Schema>=36,"Наклонные полки требуют модели версии 36.");
                 Guard.Require(Schema>=46||!Guard.Text(p.SpecificationSection),"Раздел детали в спецификации требует модели версии 46.");
                 Guard.Require(Schema>=(p.PolygonPlate?.PipeEdge?.MinimumSchema??1),"Цилиндрическая подгонка требует более новой версии модели.");
@@ -63,6 +64,8 @@ namespace KotNode.Core
                 Guard.Require(ids.Add(p.Id), "Дубли идентификаторов деталей.");
                 if (p.IncludeInSpec) Guard.Require(positions.Add(p.Position.Trim()), "Дубли позиций спецификации.");
             }
+            Guard.Require(Schema>=52||!(Bindings?.Any(b=>b?.Property=="PolygonPlate.SideBevel.LeftShift")??false),
+                "Формула скоса листа требует модели версии 52.");
             foreach(var parameter in (Parameters??new List<MarkParameter>()).Where(p=>p?.BeamPartId!=null))
             {
                 Guard.Require(Schema>=51,"Параметры сечения двутавра требуют модели версии 51.");
@@ -118,6 +121,7 @@ namespace KotNode.Core
             draft.Parts.Add(part);
             draft.Instances.Add(instance);
             if(part.Kind==PartKind.IBeam&&part.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
+            if(part.UpperHalfBeam)draft.Schema=Math.Max(draft.Schema,52);
             if(Guard.Text(part.SpecificationSection))draft.Schema=Math.Max(draft.Schema,46);
             if(part.HasPlatePipeEdge)draft.Schema=Math.Max(draft.Schema,part.PolygonPlate.PipeEdge.MinimumSchema);
             if(part.HasMovingPlateCorners)draft.Schema=Math.Max(draft.Schema,38);
@@ -155,6 +159,7 @@ namespace KotNode.Core
             Guid? mirrored=copy.Kind==PartKind.IBeam?(draft.WalerSplice?.MirrorProfileEdit(draft,copy.Id,copy.IBeam)??
                 draft.WalerCorner?.MirrorProfileEdit(draft,copy.Id,copy.IBeam)):null;
             if(copy.Kind==PartKind.IBeam&&copy.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
+            if(copy.UpperHalfBeam)draft.Schema=Math.Max(draft.Schema,52);
             if(Guard.Text(copy.SpecificationSection))draft.Schema=Math.Max(draft.Schema,46);
             if(copy.HasPlatePipeEdge)draft.Schema=Math.Max(draft.Schema,copy.PolygonPlate.PipeEdge.MinimumSchema);
             if(copy.HasMovingPlateCorners)draft.Schema=Math.Max(draft.Schema,38);
@@ -325,6 +330,7 @@ namespace KotNode.Core
         public IBeamShape IBeam { get; set; }
         public RebarShape Rebar { get; set; }
         public MemberEndTreatment EndCuts { get; set; }
+        public bool UpperHalfBeam { get; set; }
         public List<BeamFlangeNotch> FlangeNotches { get; set; }=new List<BeamFlangeNotch>();
         internal bool HasPlatePipeEdge => Kind==PartKind.PolygonPlate&&PolygonPlate?.PipeEdge!=null;
         internal bool HasMovingPlateCorners => HasPlateSideBevel&&PolygonPlate.SideBevel.HasMovingCorners(PolygonPlate);
@@ -352,6 +358,7 @@ namespace KotNode.Core
             }
             MemberEndCuts.Validate(this);
             BeamFlangeNotches.Validate(this);
+            WalerSeat.Validate(this);
         }
         public double UnitMassKg()
         {

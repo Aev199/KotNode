@@ -401,6 +401,11 @@ namespace KotNode.AutoCAD
                 var solid=Beam(part.IBeam);
                 try
                 {
+                    if(part.UpperHalfBeam)
+                    {
+                        using(var plane=new Plane(Point3d.Origin,Vector3d.YAxis))
+                            solid.Slice(plane,false);
+                    }
                     foreach(var notch in part.FlangeNotches??new List<BeamFlangeNotch>())
                     {
                         var rectangle=BeamFlangeNotches.Rectangle(part.IBeam,notch);

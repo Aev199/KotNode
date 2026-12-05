@@ -20,6 +20,7 @@ namespace KotNode.Core
         public WalerCornerBranch First { get; set; }=new WalerCornerBranch();
         public WalerCornerBranch Second { get; set; }=new WalerCornerBranch();
         public WalerCornerCovers Covers { get; set; }
+        public bool HorizontalRows { get; set; }
 
         IEnumerable<Guid> Beams=>First.Beams.Concat(Second.Beams);
         internal IEnumerable<Guid> Members=>Beams.Concat((Covers?.Plates??Enumerable.Empty<Guid>()).Where(id=>id!=Guid.Empty));
@@ -52,9 +53,9 @@ namespace KotNode.Core
 
         internal void Validate(AssemblyMark mark)
         {
-            Guard.Require(mark.Schema>=42&&Frame!=null&&First?.Beams?.Count>=1&&First.Beams.Count<=3&&
-                Second?.Beams?.Count>=1&&Second.Beams.Count<=3&&Guard.Text(Angle),
-                "Угловой стык требует двух ветвей по 1–3 двутавра и формата модели 42.");
+            Guard.Require(mark.Schema>=42&&Frame!=null&&First?.Beams?.Count>=1&&Second?.Beams?.Count>=1&&Guard.Text(Angle)&&
+                (HorizontalRows?mark.Schema>=52:First.Beams.Count<=3&&Second.Beams.Count<=3),
+                "Задайте обе ветви углового стыка. Свободный состав требует модели версии 52.");
             Frame.Validate();
             foreach(var branch in new[]{First,Second})
                 Guard.Require(Guard.Text(branch.Reach)&&Guard.Text(branch.Setback)&&Guard.Text(branch.RowGap),
@@ -107,7 +108,7 @@ namespace KotNode.Core
             var parts=instances.Select(i=>mark.Parts.Single(p=>p.Id==i.PartId)).ToList();
             double edge=-(parts.Sum(p=>p.IBeam.Width)+rowGap*(parts.Count-1))/2;
             var plane=new RigidPlacement{Origin=Scale(normal,side*setback),AxisX=bisector,AxisY=up}.InParent(Frame);
-            bool horizontalWeb=Covers!=null;
+            bool horizontalWeb=HorizontalRows||Covers!=null;
             var axisX=horizontalWeb?up:across;
             var axisY=horizontalWeb?Scale(across,-1):up;
             for(int i=0;i<parts.Count;i++)
