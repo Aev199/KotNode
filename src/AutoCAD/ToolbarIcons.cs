@@ -72,6 +72,7 @@ namespace KotNode.AutoCAD
             "NASHEET",
             "NASHEETSPEC",
             "NASHEETVRS",
+            "NASHEETDETAILS",
             "NASHEETRENUMBER",
             "NADETAILS",
             "NAUPDATETABLES",
@@ -248,6 +249,8 @@ namespace KotNode.AutoCAD
                         P(steel,2,1,10,1,14,5,14,15,2,15); P(amber,4,6,8,6,8,8,4,8); P(amber,4,10,9,10,9,12,4,12); P(amber,12,7,15,11,13,11,13,15,11,15,11,11,9,11); break;
                     case "NADETAILS":
                         R(steel,1,1,6,6); R(steel,9,1,6,6); P(green,1,15,1,10,7,9,7,15); R(steel,9,9,6,6); break;
+                    case "NASHEETDETAILS":
+                        P(steel,1,1,15,1,15,15,1,15); R(steel,2,5,13,1); R(steel,6,5,1,10); P(green,8,12,8,8,13,7,13,12); break;
                     case "NASHEETVRS":
                         R(steel,1,2,14,3); R(steel,1,6,5,3); R(steel,1,10,5,4); P(amber,8,6,15,6,15,8,11,8,13,10,11,12,15,12,15,14,8,14,8,12,10,10,8,8); break;
                     case "NAUPDATETABLES":

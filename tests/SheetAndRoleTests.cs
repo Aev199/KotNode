@@ -174,5 +174,43 @@ static class SheetAndRoleTests
             "clearing a section moves its quantity without renumbering parts or changing the mass");
     }
 
-    public static void Run(){Roles();Sheets();Identity();SpecificationSections();Console.WriteLine(checks+" sheet/role checks passed");}
+    static void DetailSchedule()
+    {
+        var a=new AssemblyMark{Code="А"};
+        var part=new PartDefinition{Name="Пластина с отверстием",Kind=PartKind.PolygonPlate,Position="7",IncludeInSpec=true,
+            PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<Point2>{
+                new Point2(0,0),new Point2(180,0),new Point2(180,100),new Point2(0,100)},
+                RoundHoles=new List<RoundHole>{new RoundHole{Center=new Point2(60,50),Radius=12}}}};
+        var first=a.AddPart(part,new RigidPlacement());
+        a.CopyInstance(first.Id);
+        var rod=a.AddPart(new PartDefinition{Name="Труба",Kind=PartKind.Pipe,Position="8",IncludeInSpec=true,
+            Pipe=new PipeShape{OuterDiameter=100,Thickness=8,Length=500}},new RigidPlacement());
+        var b=new AssemblyMark{Code="Б"};
+        b.AddPart(part,new RigidPlacement{Origin=new Vector3(600,500,0)});
+        var nodes=new DrawingNodes{Schema=2,Nodes=new List<AssemblyMark>{a,b},ActiveId=a.Id};
+        var sheet=new DrawingSheet{Name="Детали",NodeIds=new List<Guid>{a.Id,b.Id}};
+        nodes.Sheets.Add(sheet);
+        var plan=SheetNumbering.Details(nodes,sheet);
+        Check(plan.DetailSketches.Count==1&&plan.Rows[2][0]=="7"&&plan.Rows[2][5]=="3"&&
+            plan.Rows[2][3]=="180 × 100 × 12"&&Math.Abs(plan.TotalMassKg-3*part.UnitMassKg())<1e-8,
+            "sheet detail schedule combines repeated plates and excludes profile stock");
+        var curves=PartDetailLayout.Sketch(plan.DetailSketches[2]);
+        var hole=ViewLineOverrides.Chain(curves).Single(c=>c.SourceKey.Contains("roundhole:0"));
+        Check(hole.Closed&&hole.Segments.All(c=>Math.Abs(Math.Sqrt(Math.Pow(c.X0-60,2)+Math.Pow(c.Y0-50,2))-12)<1e-7),
+            "the generated sketch includes an accurate closed contour for the round hole");
+        var change=Json.Copy(a.Parts.Single(p=>p.Id==first.PartId));
+        change.PolygonPlate.Outer[1].X=200;
+        change.PolygonPlate.Outer[2].X=200;
+        a.ReplaceDefinition(change.Id,change);
+        plan=SheetNumbering.Details(nodes,sheet);
+        Check(plan.DetailSketches.Count==2&&plan.Rows.Any(r=>r.Length==7&&r[3]=="200 × 100 × 12"&&r[5]=="2")&&
+            plan.Rows.Any(r=>r[0]=="7"&&r[5]=="1"),"recalculation keeps the surviving position and assigns a separate sketch to the changed part");
+        a.RemoveInstance(first.Id);
+        a.RemoveInstance(a.Instances.Single(i=>i.Id!=rod.Id).Id);
+        sheet.NodeIds.Remove(b.Id);
+        plan=SheetNumbering.Details(nodes,sheet);
+        Check(plan.Rows.Count==2&&plan.DetailSketches.Count==0&&plan.TotalMassKg==0,"empty detail schedules retain the title and heading rows");
+    }
+
+    public static void Run(){Roles();Sheets();Identity();SpecificationSections();DetailSchedule();Console.WriteLine(checks+" sheet/role checks passed");}
 }

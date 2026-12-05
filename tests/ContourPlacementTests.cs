@@ -78,7 +78,8 @@ static class ContourPlacementTests
         var family=new NodeFamilyTemplate{Schema=5,Name="Тест",Mark=mark,Views=new List<FamilyViewTemplate>{new FamilyViewTemplate{Dimensions=new List<ViewDimension>{dim}}}};
         var copy=NodeFamilyLibrary.Instantiate(Json.Copy(family),"NEW","Новое семейство");
         Check(copy.Views[0].Dimensions[0].Layout!=null,"contour layout survives family instantiation");
-        foreach(var prefix in new[]{"NA_","NA_PARAM_VIEW_"})Check(GeneratedDefinitionNames.IsDisposable(prefix+Guid.NewGuid().ToString("N")),"generated geometry is a cleanup candidate");
+        foreach(var prefix in new[]{"NA_","NA_PARAM_VIEW_",GeneratedDefinitionNames.DetailSketchPrefix})
+            Check(GeneratedDefinitionNames.IsDisposable(prefix+Guid.NewGuid().ToString("N")),"generated geometry is a cleanup candidate");
         foreach(var name in new[]{"NA_VIEW_SHELL_"+Guid.NewGuid().ToString("N"),"NA_VIEW_"+Guid.NewGuid().ToString("N"),"NA_TICK_1","USER_BLOCK","NA_custom","*U12"})
             Check(!GeneratedDefinitionNames.IsDisposable(name),"cleanup preserves "+name.Split('_')[0]);
         Check(GeneratedDefinitionNames.IsDisposable("*D123"),"unused native dimension pictures are cleanup candidates");

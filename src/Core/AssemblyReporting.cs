@@ -12,6 +12,7 @@ namespace KotNode.Core
         public List<string[]> Rows { get; set; }=new List<string[]>();
         public double[] ColumnWidths { get; set; }
         public int[] MergedRows { get; set; }=new int[0];
+        public Dictionary<int,PartDefinition> DetailSketches { get; set; }
         public double TotalMassKg { get; set; }
     }
     public sealed class VrsSummaryRow

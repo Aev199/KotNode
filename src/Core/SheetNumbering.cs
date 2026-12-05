@@ -130,6 +130,23 @@ namespace KotNode.Core
             rows.Add(Total("Итого:",mass));
             return new TablePlan{Title=rows[0][0],Rows=rows,ColumnWidths=new[]{5.0,23.0,19.0,5.5,11.5,9.0,9.5},MergedRows=merged.ToArray(),TotalMassKg=mass};
         }
+        public static TablePlan Details(DrawingNodes drawing,DrawingSheet sheet)
+        {
+            var items=Items(drawing,sheet).Where(i=>PartDetailLayout.IsPlate(i.Part)).ToList();
+            string title="Ведомость деталей — "+sheet.Name+(items.Count==0?" (нет учитываемых плоских листов)":"");
+            var plan=new TablePlan{Title=title,ColumnWidths=new[]{5.0,22.0,19.0,18.0,9.5,6.0,10.0},
+                MergedRows=new[]{0},DetailSketches=new Dictionary<int,PartDefinition>(),TotalMassKg=Mass(items)};
+            plan.Rows.Add(new[]{title});
+            plan.Rows.Add(new[]{"Поз.","Эскиз","Наименование","Габариты, мм","Материал","Кол.","Масса, кг"});
+            foreach(var item in items)
+            {
+                plan.DetailSketches.Add(plan.Rows.Count,item.Part);
+                plan.Rows.Add(new[]{item.Number.ToString(CultureInfo.InvariantCulture),"",item.Part.Name,PartDetailLayout.Dimensions(item.Part),
+                    item.Part.Material,item.Count.ToString(CultureInfo.InvariantCulture),FormatMass(item.Part.UnitMassKg()*item.Count)});
+            }
+            return plan;
+        }
+
         public static TablePlan SteelConsumption(DrawingNodes drawing,DrawingSheet sheet)
         {
             var summary=Items(drawing,sheet).Select(item=>new VrsSummaryRow

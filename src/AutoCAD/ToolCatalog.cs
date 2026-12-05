@@ -86,6 +86,7 @@ namespace KotNode.AutoCAD
             new ToolAction("NASHEETRENUMBER","Листы","Перенумеровать позиции листа",true),
             new ToolAction("NASHEETSPEC","Листы","Общая спецификация листа",true),
             new ToolAction("NASHEETVRS","Листы","Ведомость расхода стали листа",true),
+            new ToolAction("NASHEETDETAILS","Листы","Ведомость деталей с эскизами",true),
             new ToolAction("NAANNODELETE","Оформление","Удалить один размер или выноску",true),
             new ToolAction("NAANNORESET","Оформление","Сбросить оформление выбранного вида",true),
             new ToolAction("NADETAILS","Ведомости","Разложить эскизы листовых деталей",true),

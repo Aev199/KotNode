@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -20,12 +21,13 @@ namespace KotNode.AutoCAD
         internal const string TableKey="KOTNODE_ASSEMBLY_TABLE_1";
         internal const string SheetSpecKind="sheet_spec";
         internal const string SheetVrsKind="sheet_vrs";
+        internal const string SheetDetailsKind="sheet_details";
         public sealed class TableTag
         {
             public Guid MarkId { get; set; }
             public Guid SheetId { get; set; }
             public Guid ProjectId { get; set; }
-            public string Kind { get; set; } // "spec" | "vrs" | "sheet_spec" | "sheet_vrs" | "project_vrs"
+            public string Kind { get; set; }
             public string Scope { get; set; }
             public double AnnotationScale { get; set; }=20;
             public string SelfHandle { get; set; }
@@ -60,6 +62,33 @@ namespace KotNode.AutoCAD
                     }
                 }
         }
+        static ObjectId SketchBlock(Database db,Transaction tr,PartDefinition part)
+        {
+            string geometry=part.Kind==PartKind.RectangularPlate?KotNode.Core.Json.Write(part.Plate):KotNode.Core.Json.Write(part.PolygonPlate);
+            string name;
+            using(var sha=SHA256.Create())
+            {
+                var hash=sha.ComputeHash(Encoding.UTF8.GetBytes(geometry));
+                name=GeneratedDefinitionNames.DetailSketchPrefix+new Guid(hash.Take(16).ToArray()).ToString("N");
+            }
+            var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+            if(table.Has(name)&&!table[name].IsErased)return table[name];
+            var curves=PartDetailLayout.Sketch(part);
+            if(!table.IsWriteEnabled)table.UpgradeOpen();
+            var block=new BlockTableRecord{Name=name,Units=UnitsValue.Millimeters};
+            var id=table.Add(block);tr.AddNewlyCreatedDBObject(block,true);
+            foreach(var chain in ViewLineOverrides.Chain(curves))
+            {
+                using(var curve=ParametricViewDrawing.CreateEntity(chain))
+                {
+                    curve.SetDatabaseDefaults(db);
+                    curve.Layer="0";curve.ColorIndex=0;
+                    block.AppendEntity(curve);tr.AddNewlyCreatedDBObject(curve,true);
+                }
+            }
+            return id;
+        }
+
         internal static Table RenderTable(Database db,Transaction tr,BlockTableRecord space,Table old,Point3d at,double scale,TablePlan plan)
         {
             ViewAnnotationDrawing.EnsureStylesAndLayers(db,tr);
@@ -96,8 +125,16 @@ namespace KotNode.AutoCAD
                 for(int c=0;c<cols;c++)
                 {
                     if(mergedSet.Contains(r)&&c>0)continue;
+                    if(c==1&&plan.DetailSketches?.TryGetValue(r,out var part)==true)
+                    {
+                        t.Rows[r].Height=Math.Max(t.Rows[r].Height,12*h);
+#pragma warning disable CS0618
+                        t.SetBlockTableRecordId(r,c,SketchBlock(db,tr,part),true);
+#pragma warning restore CS0618
+                        continue;
+                    }
                     t.Cells[r,c].TextString=c<plan.Rows[r].Length?(plan.Rows[r][c]??""):"";
-                    if(fresh){t.Cells[r,c].TextHeight=h;t.Cells[r,c].TextStyleId=textStyle;}
+                    if(fresh||plan.DetailSketches!=null){t.Cells[r,c].TextHeight=h;t.Cells[r,c].TextStyleId=textStyle;}
                 }
             if(fresh)
             {
@@ -141,14 +178,20 @@ namespace KotNode.AutoCAD
             foreach(ObjectId id in space)
             {
                 if(id.IsErased)continue;var table=tr.GetObject(id,OpenMode.ForRead) as Table;var tag=ReadTag(table,tr);
-                if(tag==null||(tag.Kind!=SheetSpecKind&&tag.Kind!=SheetVrsKind))continue;
+                if(tag==null||(tag.Kind!=SheetSpecKind&&tag.Kind!=SheetVrsKind&&tag.Kind!=SheetDetailsKind))continue;
                 var sheet=sheets.SingleOrDefault(s=>s.Id==tag.SheetId);
                 if(sheet==null)continue;
-                var plan=tag.Kind==SheetSpecKind?SheetNumbering.Specification(nodes,sheet):SheetNumbering.SteelConsumption(nodes,sheet);
+                var plan=SheetPlan(nodes,sheet,tag.Kind);
                 RenderTable(db,tr,space,table,table.Position,tag.AnnotationScale,plan);
                 updated++;
             }
             return updated;
+        }
+        internal static TablePlan SheetPlan(DrawingNodes nodes,DrawingSheet sheet,string kind)
+        {
+            if(kind==SheetSpecKind)return SheetNumbering.Specification(nodes,sheet);
+            if(kind==SheetDetailsKind)return SheetNumbering.Details(nodes,sheet);
+            return SheetNumbering.SteelConsumption(nodes,sheet);
         }
         internal static int UpdateMarkTables(Database db,Transaction tr,AssemblyMark mark)
         {
@@ -212,6 +255,7 @@ namespace KotNode.AutoCAD
                     if(active==null)throw new InvalidOperationException("В текущем DWG нет узлов.");
                     foreach(var node in nodes.Nodes)AssemblyDrawing.Synchronize(doc.Database,tr,node);
                     count=UpdateSheetTables(doc.Database,tr,nodes)+UpdateMarkTables(doc.Database,tr,active);
+                    GeneratedBlockCleanup.Run(doc.Database,tr);
                     tr.Commit();
                 }
                 doc.TransactionManager.QueueForGraphicsFlush();
