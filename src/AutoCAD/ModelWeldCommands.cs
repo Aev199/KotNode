@@ -45,6 +45,11 @@ namespace KotNode.AutoCAD
         static ModelWeldPath PickPath(Editor ed,AssemblyMark mark,Guid primary,Guid support,Point3d pick)
         {
             var choices=new List<Tuple<ModelWeldPath,List<ModelWeldSegment>>>();
+            foreach(string key in new[]{ModelWelds.PositivePipeFlank,ModelWelds.NegativePipeFlank})
+            {
+                var flank=ModelWelds.Contact(mark,primary,support,true,key);
+                if(flank.Count>0)choices.Add(Tuple.Create(new ModelWeldPath{Top=true,FaceKey=key},flank));
+            }
             foreach(bool top in new[]{true,false})
             {
                 var contacts=ModelWelds.Contact(mark,primary,support,top);
@@ -69,7 +74,8 @@ namespace KotNode.AutoCAD
             while(true)
             {
                 var choice=choices[index];
-                string contour=choice.Item1.FaceKey==ModelWelds.BothPipeEndFaces?" (оба контура торца)":
+                string contour=ModelWelds.IsPipeFlank(choice.Item1.FaceKey)?" (двусторонний продольный шов)":
+                    choice.Item1.FaceKey==ModelWelds.BothPipeEndFaces?" (оба контура торца)":
                     ModelWelds.IsPipeEndFace(choice.Item1.FaceKey)?
                         choice.Item1.FaceKey.EndsWith(":inner",StringComparison.Ordinal)?" (внутренний контур)":" (наружный контур)":"";
                 var result=Preview(ed,choice.Item2,"\nУчасток "+(index+1)+" из "+choices.Count+contour+" [Accept/Next] <Accept>: ",true);
@@ -155,7 +161,8 @@ namespace KotNode.AutoCAD
                     path.TrimObstacles=form.Checked("trim")?(bool?)null:false;
                     pairArrays=canPair&&form.Checked("pair");graphicGap=form.Value("graphicGap");
                 }
-                mark.Schema=Math.Max(ModelWelds.IsPipeEndFace(path.FaceKey)?49:pipeFit?40:32,mark.Schema);
+                mark.Schema=Math.Max(ModelWelds.IsPipeFlank(path.FaceKey)?50:
+                    ModelWelds.IsPipeEndFace(path.FaceKey)?49:pipeFit?40:32,mark.Schema);
                 if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
                 mark.WeldDefinitions.Add(definition);
                 var root=new WeldConnectionRule{SourcePrimaryId=primary,SourceSecondaryId=support,FixedSecondaryId=support,

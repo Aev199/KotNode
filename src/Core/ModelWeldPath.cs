@@ -337,6 +337,10 @@ namespace KotNode.Core
         public const string PipeFitFaceKey="plate-fit:pipe-outside";
 
         public const string BothPipeEndFaces="pipe-end:both";
+        public const string PositivePipeFlank="pipe-flank:positive";
+        public const string NegativePipeFlank="pipe-flank:negative";
+
+        public static bool IsPipeFlank(string key)=>key==PositivePipeFlank||key==NegativePipeFlank;
 
         internal static string PipeEndFaceKey(bool start,bool inner)
             =>"pipe-end:"+(start?"start:":"end:")+(inner?"inner":"outer");
@@ -573,6 +577,8 @@ namespace KotNode.Core
             if(primary==null||support==null||primary==support)return new List<ModelWeldSegment>();
             var primaryPart=mark.Parts.Single(p=>p.Id==primary.PartId);
             var supportPart=mark.Parts.Single(p=>p.Id==support.PartId);
+            if(IsPipeFlank(faceKey))
+                return SpatialProjection.PipeFlankContact(primary,primaryPart,support,supportPart,faceKey==PositivePipeFlank);
             int fittedEdge=PipeFitEdgeIndex(mark,primaryId,supportId);
             if(fittedEdge>=0&&(faceKey==null||faceKey==PipeFitFaceKey))
                 return SpatialProjection.PipeFitContact(primary,primaryPart,support,supportPart.PolygonPlate,top,fittedEdge);

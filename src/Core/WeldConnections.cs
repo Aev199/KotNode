@@ -53,6 +53,8 @@ namespace KotNode.Core
                         "Шов по дуге контакта с трубой требует модели версии 40.");
                     Guard.Require(!ModelWelds.IsPipeEndFace(rule.ModelPath.FaceKey)||mark.Schema>=49,
                         "Шов по контуру торца трубы требует модели версии 49.");
+                    Guard.Require(!ModelWelds.IsPipeFlank(rule.ModelPath.FaceKey)||mark.Schema>=50,
+                        "Двусторонний продольный шов по трубе требует модели версии 50.");
                 }
                 Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
                     (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
@@ -170,7 +172,8 @@ namespace KotNode.Core
                     path=ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey);
                     if(path.Count==0)
                         state=(rule.ModelPath.FaceKey==ModelWelds.PipeFitFaceKey&&ModelWelds.IsPipeFitPair(mark,slot.Id,second)||
-                            ModelWelds.IsPipeEndFace(rule.ModelPath.FaceKey)&&ModelWelds.CanUsePipeEnd(mark,slot.Id,second))
+                            (ModelWelds.IsPipeEndFace(rule.ModelPath.FaceKey)||ModelWelds.IsPipeFlank(rule.ModelPath.FaceKey))&&
+                            ModelWelds.CanUsePipeEnd(mark,slot.Id,second))
                             ?AnnotationReferenceState.Dormant:AnnotationReferenceState.Lost;
                     else if(trim!=null)
                     {
