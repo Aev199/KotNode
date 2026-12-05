@@ -55,7 +55,7 @@ namespace KotNode.Core
             =>new PolygonPlateShape
             {
                 Thickness=plate.Thickness,Outer=ShiftedRing(plate,left,right),Corners=corners,
-                Holes=plate.Holes,RoundHoles=plate.RoundHoles
+                Holes=plate.Holes,RoundHoles=plate.RoundHoles,PipeEdge=plate.PipeEdge
             };
     }
 }

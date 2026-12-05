@@ -45,19 +45,20 @@ namespace KotNode.AutoCAD
                     if(answer.StringResult=="Clear")mark.PlateFits?.RemoveAll(r=>r.TargetInstanceId==id.Value);
                     else
                     {
-                        var left=Pick(doc,refs,"Левая опора по локальному X ребра (лист или двутавр): ");if(!left.HasValue)return;
-                        var right=Pick(doc,refs,"Правая опора по локальному X ребра (лист или двутавр): ");if(!right.HasValue)return;
+                        var left=Pick(doc,refs,"Левая опора по локальному X ребра (лист, двутавр или труба): ");if(!left.HasValue)return;
+                        var right=Pick(doc,refs,"Правая опора по локальному X ребра (лист, двутавр или труба): ");if(!right.HasValue)return;
                         var lp=mark.Parts.Single(p=>p.Id==mark.Instances.Single(i=>i.Id==left.Value).PartId);
                         var rp=mark.Parts.Single(p=>p.Id==mark.Instances.Single(i=>i.Id==right.Value).PartId);
-                        var lf=SupportFaceOptions.For(lp);var rf=SupportFaceOptions.For(rp);
-                        using(var f=new Fields("Подгонка ребра между опорными плоскостями"))
+                        var lf=PlateFits.SupportedFaces(lp).ToDictionary(face=>face.ToString(),SupportFaceOptions.Label);
+                        var rf=PlateFits.SupportedFaces(rp).ToDictionary(face=>face.ToString(),SupportFaceOptions.Label);
+                        using(var f=new Fields("Подгонка ребра между опорами"))
                         {
-                            f.Choice("Левая плоскость","left",lf,old!=null&&lf.ContainsKey(old.LeftFace.ToString())?old.LeftFace.ToString():lf.Keys.First());
-                            f.Choice("Правая плоскость","right",rf,old!=null&&rf.ContainsKey(old.RightFace.ToString())?old.RightFace.ToString():rf.Keys.First());
+                            f.Choice("Левая поверхность","left",lf,old!=null&&lf.ContainsKey(old.LeftFace.ToString())?old.LeftFace.ToString():lf.Keys.First());
+                            f.Choice("Правая поверхность","right",rf,old!=null&&rf.ContainsKey(old.RightFace.ToString())?old.RightFace.ToString():rf.Keys.First());
                             f.TextField("Низ по локальному Y, мм / формула","bottom",old?.Bottom??part.PolygonPlate.Outer.Min(p=>p.Y).ToString("R",System.Globalization.CultureInfo.InvariantCulture));
                             f.TextField("Верх по локальному Y, мм / формула","top",old?.Top??part.PolygonPlate.Outer.Max(p=>p.Y).ToString("R",System.Globalization.CultureInfo.InvariantCulture));
-                            f.TextField("Смещение левой плоскости по внешней нормали","lo",old?.LeftOffset??"0");
-                            f.TextField("Смещение правой плоскости по внешней нормали","ro",old?.RightOffset??"0");
+                            f.TextField("Смещение слева / зазор до трубы, мм","lo",old?.LeftOffset??"0");
+                            f.TextField("Смещение справа / зазор до трубы, мм","ro",old?.RightOffset??"0");
                             f.ValidateFields=()=>{var values=ParametricEngine.EvaluateParameters(mark.Parameters);foreach(var key in new[]{"bottom","top","lo","ro"})FormulaEngine.Evaluate(f.Get(key),values);};
                             if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,f,false)!=DialogResult.OK)return;
                             mark.Schema=Math.Max(mark.Schema,35);if(mark.PlateFits==null)mark.PlateFits=new List<PlateFitRule>();

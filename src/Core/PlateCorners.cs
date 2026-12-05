@@ -118,6 +118,7 @@ namespace KotNode.Core
         public static PlateContour Build(PolygonPlateShape shape)
         {
             var ring=shape.Outer;PolygonChecks.ValidateRing(ring);
+            shape.PipeEdge?.Validate(shape);
             var corners=new Dictionary<int,PlateCorner>();
             double signed=0;for(int i=0;i<ring.Count;i++)signed+=(ring[i].X-ring[0].X)*(ring[(i+1)%ring.Count].Y-ring[0].Y)-(ring[(i+1)%ring.Count].X-ring[0].X)*(ring[i].Y-ring[0].Y);
             foreach(var corner in shape.Corners??new List<PlateCorner>())
@@ -141,10 +142,15 @@ namespace KotNode.Core
             }
             var result=new PlateContour();
             Action<Point2,string,string> push=(p,edge,vertex)=>result.Add(p,edge,vertex);
+            void OuterVertex(int i)
+            {
+                double bulge=shape.PipeEdge?.EdgeIndex==i?shape.PipeEdge.Bulge:0;
+                result.Add(new Point2(ring[i].X,ring[i].Y),"outer:"+i,"outer-v:"+i,bulge);
+            }
             if(corners.Count==0)
             {
-                for(int i=0;i<ring.Count;i++)push(new Point2(ring[i].X,ring[i].Y),"outer:"+i,"outer-v:"+i);
-                result.Finish(false);return result;
+                for(int i=0;i<ring.Count;i++)OuterVertex(i);
+                result.Finish(shape.PipeEdge!=null);return result;
             }
             for(int i=0;i<ring.Count;i++)
             {
@@ -153,7 +159,7 @@ namespace KotNode.Core
                 double used=(trims.TryGetValue(i,out var before)?before:0)+(trims.TryGetValue((i+1)%ring.Count,out var after)?after:0);
                 Guard.Require(used<length-PolygonChecks.Eps,"Обработки соседних углов перекрываются или удаляют ребро целиком.");
                 corners.TryGetValue(i,out var here);
-                if(here==null){push(new Point2(b.X,b.Y),"outer:"+i,"outer-v:"+i);continue;}
+                if(here==null){OuterVertex(i);continue;}
                 double prev=PolygonChecks.Distance(a,b);
                 double ux=(a.X-b.X)/prev,uy=(a.Y-b.Y)/prev,vx=(c.X-b.X)/length,vy=(c.Y-b.Y)/length;
                 if(here.Kind==PlateCornerKind.RectangularRelief)

@@ -589,6 +589,7 @@ namespace KotNode.Core
             }
 
             if((draft.PlateFits?.Count??0)>0)draft.Schema=Math.Max(draft.Schema,35);
+            if(draft.PlateFits?.Any(PlateFits.UsesPipe)==true)draft.Schema=Math.Max(draft.Schema,39);
             report.UpdatedParts+=PlateFits.Apply(draft,report.Values);
             report.UpdatedParts+=EndPlaneLinks.Apply(draft,report.Values);
             foreach(var inst in draft.Instances)inst.Placement.Origin=NodePlacement.Add(inst.Placement.Origin,origin);

@@ -26,6 +26,7 @@ namespace KotNode.AutoCAD
                 case PlateFace.BeamLowerInnerNegative:return "Нижняя полка: внутри, крыло -X (уклон)";
                 case PlateFace.BeamWebPositive:return "Стенка: сторона +X";
                 case PlateFace.BeamWebNegative:return "Стенка: сторона -X";
+                case PlateFace.PipeOutside:return "Труба: наружная поверхность";
                 default:return face.ToString();
             }
         }

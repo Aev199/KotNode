@@ -11,7 +11,8 @@ namespace KotNode.Core
         Bottom=0, Top=1, XMin=2, XMax=3, YMin=4, YMax=5,
         BeamUpperOuter=100, BeamLowerOuter=101, BeamUpperInner=102,
         BeamLowerInner=103, BeamWebPositive=104, BeamWebNegative=105,
-        BeamUpperInnerPositive=106, BeamUpperInnerNegative=107, BeamLowerInnerPositive=108, BeamLowerInnerNegative=109
+        BeamUpperInnerPositive=106, BeamUpperInnerNegative=107, BeamLowerInnerPositive=108, BeamLowerInnerNegative=109,
+        PipeOutside=200 // Used by plate fitting only; not a support plane.
     }
     public sealed class EndPlaneLink
     {

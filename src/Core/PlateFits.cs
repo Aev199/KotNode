@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace KotNode.Core
 {
-    // The target's local Y range is bounded by two semantic support planes.
+    // Two supports bound the contour over the target's local Y range.
     // Vertex order is fixed: left-bottom, right-bottom, right-top, left-top.
     public sealed class PlateFitRule
     {
@@ -22,6 +22,12 @@ namespace KotNode.Core
 
     public static class PlateFits
     {
+        public static PlateFace[] SupportedFaces(PartDefinition support)
+            =>support.Kind==PartKind.Pipe?new[]{PlateFace.PipeOutside}:EndPlaneLinks.SupportedFaces(support);
+
+        internal static bool UsesPipe(PlateFitRule rule)
+            =>rule.LeftFace==PlateFace.PipeOutside||rule.RightFace==PlateFace.PipeOutside;
+
         public static void Validate(AssemblyMark mark)
         {
             var rules=mark.PlateFits??new List<PlateFitRule>();
@@ -36,11 +42,17 @@ namespace KotNode.Core
                 Guard.Require(part.Kind==PartKind.PolygonPlate&&part.PolygonPlate.Outer.Count==4,"Подгонка требует контурного листа с четырьмя исходными вершинами.");
                 Guard.Require(mark.Instances.Count(i=>i.PartId==part.Id)==1,"Подгоняемый лист должен иметь отдельную позицию. Используйте NADETACH для копий.");
                 Guard.Require(!(mark.PolygonBindings??new List<PolygonBinding>()).Any(b=>b.PartId==part.Id&&(b.Outer?.Count??0)>0),"Контур одновременно управляется формулами и опорными плоскостями.");
+                Guard.Require(!UsesPipe(r)||mark.Schema>=39,"Подгонка по трубе требует модели версии 39.");
+                Guard.Require(r.LeftFace!=PlateFace.PipeOutside||r.RightFace!=PlateFace.PipeOutside,
+                    "Дуговая подгонка доступна только с одной стороны листа.");
                 foreach(var pair in new[]{Tuple.Create(r.LeftInstanceId,r.LeftFace),Tuple.Create(r.RightInstanceId,r.RightFace)})
                 {
                     var support=mark.Instances.SingleOrDefault(i=>i.Id==pair.Item1);
                     Guard.Require(support!=null,"Опора подгонки листа отсутствует.");
-                    EndPlaneLinks.FacePlane(mark.Parts.Single(p=>p.Id==support.PartId),pair.Item2);
+                    var definition=mark.Parts.Single(p=>p.Id==support.PartId);
+                    if(pair.Item2==PlateFace.PipeOutside)
+                        Guard.Require(definition.Kind==PartKind.Pipe,"Для наружной цилиндрической поверхности выберите трубу.");
+                    else EndPlaneLinks.FacePlane(definition,pair.Item2);
                 }
                 Guard.Require(new[]{r.Bottom,r.Top,r.LeftOffset,r.RightOffset}.All(s=>!string.IsNullOrWhiteSpace(s)),"Не заданы границы или отступы подгонки.");
             }
@@ -62,6 +74,19 @@ namespace KotNode.Core
             return (y,depth)=>x0+byY*y+byZ*depth;
         }
 
+        static Func<double,double,double> Side(AssemblyMark mark,PartInstance target,Guid id,PlateFace face,
+            bool left,double bottom,double top,double thickness,double offset,out PlatePipeEdge pipeEdge)
+        {
+            pipeEdge=null;
+            if(face!=PlateFace.PipeOutside)return Intercept(mark,target,id,face,offset);
+            var support=mark.Instances.Single(i=>i.Id==id);
+            Guard.Require(ArrayExclusions.IsActive(mark,id),"Труба подгонки листа исключена из массива.");
+            var definition=mark.Parts.Single(p=>p.Id==support.PartId);
+            var cylinder=new PipeFitSurface(mark,target,support,definition,left,bottom,top,thickness,offset);
+            pipeEdge=cylinder.Edge;
+            return (y,depth)=>cylinder.X(y);
+        }
+
         internal static int Apply(AssemblyMark mark,IDictionary<string,double> values)
         {
             Validate(mark);int count=0;
@@ -72,12 +97,13 @@ namespace KotNode.Core
                 double bottom=FormulaEngine.Evaluate(r.Bottom,values),top=FormulaEngine.Evaluate(r.Top,values);
                 Guard.Require(top-bottom>1e-6,"Верхняя граница ребра должна быть выше нижней.");
                 double left=FormulaEngine.Evaluate(r.LeftOffset,values),right=FormulaEngine.Evaluate(r.RightOffset,values);
-                var leftX=Intercept(mark,target,r.LeftInstanceId,r.LeftFace,left);
-                var rightX=Intercept(mark,target,r.RightInstanceId,r.RightFace,right);
+                var shape=mark.Parts.Single(p=>p.Id==target.PartId).PolygonPlate;
+                var leftX=Side(mark,target,r.LeftInstanceId,r.LeftFace,true,bottom,top,shape.Thickness,left,out var leftEdge);
+                var rightX=Side(mark,target,r.RightInstanceId,r.RightFace,false,bottom,top,shape.Thickness,right,out var rightEdge);
+                shape.PipeEdge=leftEdge??rightEdge;
                 double lb=leftX(bottom,0),lt=leftX(top,0);
                 double rb=rightX(bottom,0),rt=rightX(top,0);
                 Guard.Require(rb-lb>1e-6&&rt-lt>1e-6,"Опоры пересекаются в диапазоне ребра или выбраны в обратном порядке.");
-                var shape=mark.Parts.Single(p=>p.Id==target.PartId).PolygonPlate;
                 shape.Outer=new List<Point2>{new Point2(lb,bottom),new Point2(rb,bottom),new Point2(rt,top),new Point2(lt,top)};
                 double leftShift=leftX(bottom,shape.Thickness)-lb;
                 double rightShift=rightX(bottom,shape.Thickness)-rb;

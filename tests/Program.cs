@@ -69,6 +69,7 @@ class Program
   EndPlaneLinkTests.Run();
   BeamSupportLinkTests.Run();
   PlateFitTests.Run();
+  PlatePipeFitTests.Run();
   BeamCatalogAndDetailTests.Run();
   SupportFacePlacementTests.Run();
   PlateCornerTests.Run();

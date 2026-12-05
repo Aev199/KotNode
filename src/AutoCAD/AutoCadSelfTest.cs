@@ -810,6 +810,19 @@ namespace KotNode.AutoCAD
                         restored=AssemblyDrawing.Load(cutDb,tr);
                         Assert(restored.Schema==38&&restored.Parts.Single(p=>p.HasPlateSideBevel).PolygonPlate.Corners.Single().Kind==PlateCornerKind.Fillet,
                             "Corner machining on an inclined side persists in DWG model data",log);
+                        const double radius=150, halfWidth=80;
+                        double chordX=Math.Sqrt(radius*radius-halfWidth*halfWidth);
+                        var curvedRib=new PartDefinition{Name="Опорный лист по трубе",Kind=PartKind.PolygonPlate,
+                            PolygonPlate=new PolygonPlateShape{Thickness=12,
+                                Outer=new List<KotNode.Core.Point2>{
+                                    new KotNode.Core.Point2(chordX,-halfWidth),new KotNode.Core.Point2(400,-halfWidth),
+                                    new KotNode.Core.Point2(400,halfWidth),new KotNode.Core.Point2(chordX,halfWidth)},
+                                PipeEdge=new PlatePipeEdge{EdgeIndex=3,Bulge=-Math.Tan(Math.Asin(halfWidth/radius)/2)}}};
+                        var curvedBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,curvedRib),OpenMode.ForRead);
+                        var curvedSolid=curvedBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        double curvedVolume=12*(400*2*halfWidth-halfWidth*chordX-radius*radius*Math.Asin(halfWidth/radius));
+                        Assert(Math.Abs(curvedSolid.MassProperties.Volume-curvedVolume)<.03,
+                            "Native extrusion preserves the exact curved support notch",log);
                         tr.Commit();
                     }
                 });
