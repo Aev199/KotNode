@@ -17,6 +17,10 @@ namespace KotNode.Core
         public Vector3 B { get; set; }
         public Vector3 AlongPlate { get; set; }
         public Vector3 AlongPart { get; set; }
+        // On a curved seam the radial direction changes continuously.
+        // Per-end directions keep adjacent drawing rails and section toes joined.
+        public Vector3 AlongPlateA { get; set; }
+        public Vector3 AlongPlateB { get; set; }
         public Vector3 PlateNormal { get; set; }
         // Derived drawing geometry; never persisted as part of the weld rule.
         public Vector3 BarOutlineA { get; set; }
@@ -265,6 +269,8 @@ namespace KotNode.Core
                         if((hi-lo)*Math.Sqrt(d.Dot(d))<=Join)return;
                         result.Add(new ModelWeldSegment{A=Add(s.A,Mul(d,lo)),B=Add(s.A,Mul(d,hi)),
                             FaceKey=s.FaceKey,AlongPlate=s.AlongPlate,AlongPart=s.AlongPart,PlateNormal=s.PlateNormal,
+                            AlongPlateA=s.AlongPlateA==null?null:Norm(Interpolate(s.AlongPlateA,s.AlongPlateB,lo)),
+                            AlongPlateB=s.AlongPlateB==null?null:Norm(Interpolate(s.AlongPlateA,s.AlongPlateB,hi)),
                             BarOutlineA=Interpolate(s.BarOutlineA,s.BarOutlineB,lo),BarOutlineB=Interpolate(s.BarOutlineA,s.BarOutlineB,hi),
                             BarFlankDirection=s.BarFlankDirection,
                             ObstacleStart=lo>E||s.ObstacleStart,ObstacleEnd=hi<1-E||s.ObstacleEnd,
@@ -316,6 +322,19 @@ namespace KotNode.Core
 
     public static class ModelWelds
     {
+        public const string PipeFitFaceKey="plate-fit:pipe-outside";
+
+        static int PipeFitEdgeIndex(AssemblyMark mark,Guid pipe,Guid plate)
+        {
+            var fit=mark.PlateFits?.FirstOrDefault(r=>r.TargetInstanceId==plate);
+            if(fit?.LeftFace==PlateFace.PipeOutside&&fit.LeftInstanceId==pipe)return 3;
+            if(fit?.RightFace==PlateFace.PipeOutside&&fit.RightInstanceId==pipe)return 1;
+            return -1;
+        }
+
+        public static bool IsPipeFitPair(AssemblyMark mark,Guid pipe,Guid plate)
+            =>PipeFitEdgeIndex(mark,pipe,plate)>=0;
+
         public static string Source(Guid ruleId)=>"model-weld:"+ruleId.ToString("N");
         public static bool IsModelSource(string key)=>key!=null&&key.StartsWith("model-weld:",StringComparison.Ordinal);
         public static Func<Guid,Guid,List<ModelWeldSegment>,List<ModelWeldSegment>> CreateTrimmer(AssemblyMark mark)
@@ -355,8 +374,8 @@ namespace KotNode.Core
                     b=size*(1-fraction);
                     c=lift+(fraction==.5?size*.28:0);
                 }
-                Vector3 Rail(Vector3 point)=>Offset(Offset(point,up,c,across,a),along,b,null,0);
-                yield return Tuple.Create(Rail(s.A),Rail(s.B));
+                Vector3 Rail(Vector3 point,Vector3 transverse)=>Offset(Offset(point,up,c,transverse,a),along,b,null,0);
+                yield return Tuple.Create(Rail(s.A,s.AlongPlateA??across),Rail(s.B,s.AlongPlateB??across));
             }
         }
 
@@ -448,6 +467,24 @@ namespace KotNode.Core
                 var av=Offset(outline?segment.BarOutlineA:a,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
                 var bv=Offset(outline?segment.BarOutlineB:b,segment.PlateNormal,.05,outline?segment.BarFlankDirection:segment.AlongPlate,flankOffset+.05);
                 var ranges=visibility==null?new List<Tuple<double,double,bool>>{Tuple.Create(0.0,1.0,false)}:visibility(av,bv);
+                if(segment.FaceKey==PipeFitFaceKey&&ranges.Count>1)
+                {
+                    ranges=ranges.ToList();
+                    // The outward visibility probe can cross the plate side at
+                    // the two ends by its own 0.05 mm offset.
+                    double length=Math.Sqrt(Math.Pow(b.X-a.X,2)+Math.Pow(b.Y-a.Y,2)+Math.Pow(b.Z-a.Z,2));
+                    if(segment.SourceFrom==0&&ranges[0].Item2*length<=.05)
+                    {
+                        ranges[1]=Tuple.Create(ranges[0].Item1,ranges[1].Item2,ranges[1].Item3);
+                        ranges.RemoveAt(0);
+                    }
+                    int last=ranges.Count-1;
+                    if(last>0&&segment.SourceTo==1&&(1-ranges[last].Item1)*length<=.05)
+                    {
+                        ranges[last-1]=Tuple.Create(ranges[last-1].Item1,ranges[last].Item2,ranges[last-1].Item3);
+                        ranges.RemoveAt(last);
+                    }
+                }
                 foreach(var range in ranges)
                 {
                     double lo=Math.Max(start,range.Item1),hi=Math.Min(end,range.Item2);
@@ -467,8 +504,13 @@ namespace KotNode.Core
             var primary=mark.Instances.FirstOrDefault(i=>i.Id==primaryId);
             var support=mark.Instances.FirstOrDefault(i=>i.Id==supportId);
             if(primary==null||support==null||primary==support)return new List<ModelWeldSegment>();
-            return SpatialProjection.Contact(primary,mark.Parts.Single(p=>p.Id==primary.PartId),
-                support,mark.Parts.Single(p=>p.Id==support.PartId),top,faceKey);
+            var primaryPart=mark.Parts.Single(p=>p.Id==primary.PartId);
+            var supportPart=mark.Parts.Single(p=>p.Id==support.PartId);
+            int fittedEdge=PipeFitEdgeIndex(mark,primaryId,supportId);
+            if(fittedEdge>=0&&(faceKey==null||faceKey==PipeFitFaceKey))
+                return SpatialProjection.PipeFitContact(primary,primaryPart,support,supportPart.PolygonPlate,top,fittedEdge);
+            if(faceKey==PipeFitFaceKey)return new List<ModelWeldSegment>();
+            return SpatialProjection.Contact(primary,primaryPart,support,supportPart,top,faceKey);
         }
     }
 }

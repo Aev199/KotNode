@@ -48,7 +48,12 @@ namespace KotNode.AutoCAD
             foreach(bool top in new[]{true,false})
                 foreach(var group in ModelWelds.Contact(mark,primary,support,top).GroupBy(s=>s.FaceKey))
                     choices.Add(Tuple.Create(new ModelWeldPath{Top=top,FaceKey=group.Key},group.ToList()));
-            if(choices.Count==0)throw new InvalidOperationException("На лицевых гранях опорной плиты нет линии контакта с выбранной деталью.");
+            if(choices.Count==0)
+            {
+                if(ModelWelds.IsPipeFitPair(mark,primary,support))
+                    throw new InvalidOperationException("Нет контакта по дуге. Проверьте нулевой зазор и выход трубы за лицевую грань листа.");
+                throw new InvalidOperationException("На лицевых гранях опорной плиты нет линии контакта с выбранной деталью.");
+            }
             choices=choices.OrderBy(c=>c.Item2.Min(s=>{
                 var a=ModelWeldDrawing.Point(s.A);var ab=ModelWeldDrawing.Point(s.B)-a;
                 double t=Math.Max(0,Math.Min(1,(pick-a).DotProduct(ab)/ab.DotProduct(ab)));
@@ -104,17 +109,24 @@ namespace KotNode.AutoCAD
                 }
                 var views=EditableWeldViews(doc,tr,mark);
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,views);
-                var other=ed.GetEntity("\nВыберите вторую деталь (лист или ребро): ");
+                var other=ed.GetEntity("\nВыберите вторую деталь (для подгонки по трубе порядок выбора свободный): ");
                 if(other.Status!=PromptStatus.OK)return;
                 Guid support=refs.FirstOrDefault(p=>p.Value.ObjectId==other.ObjectId).Key;
                 if(support==Guid.Empty||primary==support)throw new InvalidOperationException("Укажите другую деталь того же узла.");
+                if(ModelWelds.IsPipeFitPair(mark,support,primary))
+                {
+                    Guid pipe=support;
+                    support=primary;
+                    primary=pipe;
+                }
                 var path=PickPath(ed,mark,primary,support,pick.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem));
                 if(path==null)return;
                 var draft=new AnnotationRule{SourceInstanceId=primary,Scope=new AnnotationScope{InstanceId=primary}};
-                if(!AnnotationCommands.ConfigureRuleScope(mark,draft,array=>PickCells(ed,array,refs)))return;
+                bool pipeFit=path.FaceKey==ModelWelds.PipeFitFaceKey;
+                if(!pipeFit&&!AnnotationCommands.ConfigureRuleScope(mark,draft,array=>PickCells(ed,array,refs)))return;
                 var primaryArray=ArrayAnchors.Owner(mark,primary);
                 var secondaryArray=ArrayAnchors.Owner(mark,support);
-                bool canPair=primaryArray!=null&&secondaryArray!=null;
+                bool canPair=!pipeFit&&primaryArray!=null&&secondaryArray!=null;
                 bool pairArrays=false;
                 double graphicGap=0;
                 var definition=new WeldDefinition();
@@ -134,7 +146,7 @@ namespace KotNode.AutoCAD
                     path.TrimObstacles=form.Checked("trim")?(bool?)null:false;
                     pairArrays=canPair&&form.Checked("pair");graphicGap=form.Value("graphicGap");
                 }
-                mark.Schema=Math.Max(32,mark.Schema);
+                mark.Schema=Math.Max(pipeFit?40:32,mark.Schema);
                 if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
                 mark.WeldDefinitions.Add(definition);
                 var root=new WeldConnectionRule{SourcePrimaryId=primary,SourceSecondaryId=support,FixedSecondaryId=support,
@@ -189,6 +201,8 @@ namespace KotNode.AutoCAD
                         if(!ConfigureModelWeldViews(mark,root,views))return;
                         break;
                     case "Scope":
+                        if(root.ModelPath.FaceKey==ModelWelds.PipeFitFaceKey)
+                            throw new InvalidOperationException("Дуговой шов привязан к паре трубы и листа из NAPLATEFIT.");
                         var scope=new AnnotationRule{SourceInstanceId=root.SourcePrimaryId,Scope=KotNode.Core.Json.Copy(root.PrimaryScope)};
                         if(!AnnotationCommands.ConfigureRuleScope(mark,scope,array=>PickCells(ed,array,refs)))return;
                         root.PrimaryScope=scope.Scope;

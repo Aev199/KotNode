@@ -46,8 +46,12 @@ namespace KotNode.Core
                     rule.DefinitionId!=Guid.Empty&&(mark.WeldDefinitions??new List<WeldDefinition>()).Any(d=>d.Id==rule.DefinitionId),"Повреждено правило сварного соединения или общее определение шва.");
                 AnnotationRules.ValidateScope(rule.PrimaryScope);
                 if(rule.ModelPath!=null)
+                {
                     Guard.Require(mark.Schema>=32 && !string.IsNullOrWhiteSpace(rule.ModelPath.FaceKey),
                         "Траектория 3D-шва требует версии модели 32 и выбранной грани.");
+                    Guard.Require(rule.ModelPath.FaceKey!=ModelWelds.PipeFitFaceKey||mark.Schema>=40,
+                        "Шов по дуге контакта с трубой требует модели версии 40.");
+                }
                 Guard.Require(Enum.IsDefined(typeof(WeldPartnerKind),rule.PartnerKind)&&
                     (rule.PartnerKind==WeldPartnerKind.FixedInstance?rule.FixedSecondaryId!=Guid.Empty:rule.SecondaryArrayId!=Guid.Empty),"Не задан второй участник соединения.");
                 Guard.Require(Math.Abs((long)(rule.SecondaryColumnOffset??0))<200&&Math.Abs((long)(rule.SecondaryRowOffset??0))<200,"Смещение ячейки сварного соединения вне диапазона.");
@@ -162,7 +166,9 @@ namespace KotNode.Core
                 if(state==AnnotationReferenceState.Active&&rule.ModelPath!=null)
                 {
                     path=ModelWelds.Contact(mark,slot.Id,second,rule.ModelPath.Top,rule.ModelPath.FaceKey);
-                    if(path.Count==0)state=AnnotationReferenceState.Lost;
+                    if(path.Count==0)
+                        state=rule.ModelPath.FaceKey==ModelWelds.PipeFitFaceKey&&ModelWelds.IsPipeFitPair(mark,slot.Id,second)
+                            ?AnnotationReferenceState.Dormant:AnnotationReferenceState.Lost;
                     else if(trim!=null)
                     {
                         path=trim(slot.Id,second,path);

@@ -277,14 +277,17 @@ namespace KotNode.Core
             var candidates=new List<Tuple<double,WeldCutPatch>>();
             foreach(var s in path)
             {
+                // A chord seen edge-on is not the end profile of a curved seam.
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey)continue;
                 var d=new Vector3(s.B.X-s.A.X,s.B.Y-s.A.Y,s.B.Z-s.A.Z);
                 double length=Math.Sqrt(d.Dot(d));if(length<1e-7)continue;
                 if(Math.Abs(d.Dot(frame.AxisX))>1e-7*length||Math.Abs(d.Dot(frame.AxisY))>1e-7*length)continue;
                 double Depth(Vector3 p)=>new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z).Dot(normal);
-                var end=Depth(s.A)>Depth(s.B)?s.A:s.B;
+                bool atA=Depth(s.A)>Depth(s.B);
+                var end=atA?s.A:s.B;
                 if(section&&Depth(end)>1e-7)continue;
                 Vector3 Toe(Vector3 u)=>new Vector3(end.X+weld.LegMm*u.X,end.Y+weld.LegMm*u.Y,end.Z+weld.LegMm*u.Z);
-                var a=Toe(s.AlongPlate);var b=Toe(s.AlongPart);
+                var a=Toe((atA?s.AlongPlateA:s.AlongPlateB)??s.AlongPlate);var b=Toe(s.AlongPart);
                 var center=new Vector3((end.X+a.X+b.X)/3,(end.Y+a.Y+b.Y)/3,(end.Z+a.Z+b.Z)/3);
                 var probe=new Vector3(center.X+.01*frame.AxisX.X,center.Y+.01*frame.AxisX.Y,center.Z+.01*frame.AxisX.Z);
                 if(mode!=ModelWeldVisibility.Visible&&visibility!=null&&!visibility(center,probe).Any(r=>!r.Item3))continue;
@@ -313,21 +316,34 @@ namespace KotNode.Core
                 var d=new Vector3(p.X-frame.Origin.X,p.Y-frame.Origin.Y,p.Z-frame.Origin.Z);
                 return new Vector3(d.Dot(frame.AxisX),d.Dot(frame.AxisY),d.Dot(normal));
             }
+            var fittedProfiles=new List<WeldCutPatch>();
             foreach(var s in path)
             {
                 var a=InView(s.A);var b=InView(s.B);
                 if(Math.Abs(a.Z-b.Z)<1e-7||Math.Min(a.Z,b.Z)>1e-7||Math.Max(a.Z,b.Z)<-1e-7)continue;
                 var points=new List<Vector3>();
-                foreach(var end in new[]{s.A,s.B})
+                for(int i=0;i<2;i++)
                 {
+                    var end=i==0?s.A:s.B;
+                    var across=(i==0?s.AlongPlateA:s.AlongPlateB)??s.AlongPlate;
                     points.Add(InView(end));
-                    foreach(var dir in new[]{s.AlongPlate,s.AlongPart})points.Add(InView(new Vector3(
+                    foreach(var dir in new[]{across,s.AlongPart})points.Add(InView(new Vector3(
                         end.X+weld.LegMm*dir.X,end.Y+weld.LegMm*dir.Y,end.Z+weld.LegMm*dir.Z)));
                 }
                 var hits=SlicePrism(points);
                 if(hits.Count<3)continue;
                 double t=a.Z/(a.Z-b.Z);
-                yield return new WeldCutPatch{WeldId=weld.Id,Root=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y)),Points=hits};
+                var root=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y));
+                // Adjacent segments can be cut at their common radial station.
+                var patch=new WeldCutPatch{WeldId=weld.Id,Root=root,Points=hits};
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey)
+                {
+                    if(fittedProfiles.Any(p=>PolygonChecks.Distance(p.Root,root)<1e-6&&
+                        p.Points.Count==hits.Count&&hits.All(h=>p.Points.Any(q=>PolygonChecks.Distance(q,h)<1e-6))))
+                        continue;
+                    fittedProfiles.Add(patch);
+                }
+                yield return patch;
             }
         }
 
