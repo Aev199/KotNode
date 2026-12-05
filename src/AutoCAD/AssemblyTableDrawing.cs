@@ -127,14 +127,16 @@ namespace KotNode.AutoCAD
                     if(mergedSet.Contains(r)&&c>0)continue;
                     if(c==1&&plan.DetailSketches?.TryGetValue(r,out var part)==true)
                     {
-                        t.Rows[r].Height=Math.Max(t.Rows[r].Height,12*h);
+                        int lines=1+plan.Rows[r][3].Count(ch=>ch=='\n');
+                        t.Rows[r].Height=Math.Max(t.Rows[r].Height,Math.Max(12,2+1.5*lines)*h);
 #pragma warning disable CS0618
                         t.SetBlockTableRecordId(r,c,SketchBlock(db,tr,part),true);
 #pragma warning restore CS0618
                         continue;
                     }
-                    t.Cells[r,c].TextString=c<plan.Rows[r].Length?(plan.Rows[r][c]??""):"";
-                    if(fresh||plan.DetailSketches!=null){t.Cells[r,c].TextHeight=h;t.Cells[r,c].TextStyleId=textStyle;}
+                    string value=c<plan.Rows[r].Length?(plan.Rows[r][c]??""):"";
+                    t.Cells[r,c].TextString=c==3&&plan.DetailSketches!=null?value.Replace("\n","\\P"):value;
+                    if(fresh||plan.DetailSketches!=null){t.Cells[r,c].TextHeight=r==0?h*1.2:h;t.Cells[r,c].TextStyleId=textStyle;}
                 }
             if(fresh)
             {

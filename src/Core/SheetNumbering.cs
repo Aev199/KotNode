@@ -137,7 +137,7 @@ namespace KotNode.Core
             var plan=new TablePlan{Title=title,ColumnWidths=new[]{5.0,22.0,19.0,18.0,9.5,6.0,10.0},
                 MergedRows=new[]{0},DetailSketches=new Dictionary<int,PartDefinition>(),TotalMassKg=Mass(items)};
             plan.Rows.Add(new[]{title});
-            plan.Rows.Add(new[]{"Поз.","Эскиз","Наименование","Габариты, мм","Материал","Кол.","Масса, кг"});
+            plan.Rows.Add(new[]{"Поз.","Эскиз","Наименование","Габариты и обработка, мм","Материал","Кол.","Масса, кг"});
             foreach(var item in items)
             {
                 plan.DetailSketches.Add(plan.Rows.Count,item.Part);

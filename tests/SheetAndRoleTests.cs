@@ -192,8 +192,8 @@ static class SheetAndRoleTests
         nodes.Sheets.Add(sheet);
         var plan=SheetNumbering.Details(nodes,sheet);
         Check(plan.DetailSketches.Count==1&&plan.Rows[2][0]=="7"&&plan.Rows[2][5]=="3"&&
-            plan.Rows[2][3]=="180 × 100 × 12"&&Math.Abs(plan.TotalMassKg-3*part.UnitMassKg())<1e-8,
-            "sheet detail schedule combines repeated plates and excludes profile stock");
+            plan.Rows[2][3]=="180 × 100 × 12\nØ24"&&Math.Abs(plan.TotalMassKg-3*part.UnitMassKg())<1e-8,
+            "sheet detail schedule combines repeated plates and reports hole diameters per part");
         var curves=PartDetailLayout.Sketch(plan.DetailSketches[2]);
         var hole=ViewLineOverrides.Chain(curves).Single(c=>c.SourceKey.Contains("roundhole:0"));
         Check(hole.Closed&&hole.Segments.All(c=>Math.Abs(Math.Sqrt(Math.Pow(c.X0-60,2)+Math.Pow(c.Y0-50,2))-12)<1e-7),
@@ -201,15 +201,36 @@ static class SheetAndRoleTests
         var change=Json.Copy(a.Parts.Single(p=>p.Id==first.PartId));
         change.PolygonPlate.Outer[1].X=200;
         change.PolygonPlate.Outer[2].X=200;
+        change.PolygonPlate.RoundHoles[0].Radius=14;
         a.ReplaceDefinition(change.Id,change);
         plan=SheetNumbering.Details(nodes,sheet);
-        Check(plan.DetailSketches.Count==2&&plan.Rows.Any(r=>r.Length==7&&r[3]=="200 × 100 × 12"&&r[5]=="2")&&
-            plan.Rows.Any(r=>r[0]=="7"&&r[5]=="1"),"recalculation keeps the surviving position and assigns a separate sketch to the changed part");
+        Check(plan.DetailSketches.Count==2&&plan.Rows.Any(r=>r.Length==7&&r[3]=="200 × 100 × 12\nØ28"&&r[5]=="2")&&
+            plan.Rows.Any(r=>r[0]=="7"&&r[3].EndsWith("Ø24")&&r[5]=="1"),
+            "recalculation keeps the surviving position and updates the changed sketch's dimensions and hole diameter");
         a.RemoveInstance(first.Id);
         a.RemoveInstance(a.Instances.Single(i=>i.Id!=rod.Id).Id);
         sheet.NodeIds.Remove(b.Id);
         plan=SheetNumbering.Details(nodes,sheet);
         Check(plan.Rows.Count==2&&plan.DetailSketches.Count==0&&plan.TotalMassKg==0,"empty detail schedules retain the title and heading rows");
+
+        var machined=Json.Copy(part);machined.Id=Guid.NewGuid();machined.Position="10";
+        machined.PolygonPlate.RoundHoles.Add(new RoundHole{Center=new Point2(105,50),Radius=12});
+        machined.PolygonPlate.Holes.Add(new List<Point2>{new Point2(25,65),new Point2(40,80),new Point2(30,90),new Point2(15,75)});
+        machined.PolygonPlate.Holes.Add(new List<Point2>{new Point2(125,65),new Point2(145,65),new Point2(135,90)});
+        machined.PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=0,Kind=PlateCornerKind.RectangularRelief,Size=10});
+        machined.PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=1,Kind=PlateCornerKind.Chamfer,Size=8});
+        machined.PolygonPlate.Corners.Add(new PlateCorner{VertexIndex=2,Kind=PlateCornerKind.Fillet,Size=5});
+        a.AddPart(machined,new RigidPlacement());
+        var curved=Json.Copy(part);curved.Id=Guid.NewGuid();curved.Position="11";
+        curved.PolygonPlate.PipeEdge=new PlatePipeEdge{EdgeIndex=1,Bulge=-.25};
+        a.AddPart(curved,new RigidPlacement());
+        plan=SheetNumbering.Details(nodes,sheet);
+        var notes=plan.Rows.Single(r=>r[0]=="10")[3].Split('\n');
+        Check(new[]{"2 × Ø24","отверстие 21.21 × 14.14","контурное отверстие","Вырез 10 × 10",
+            "Фаска, отступ 8","Скругление R5"}.All(notes.Contains),
+            "detail notes distinguish rotated rectangular openings, other contours, round holes and corner machining");
+        Check(plan.Rows.Single(r=>r[0]=="11")[3].EndsWith("Дуговой вырез R106.25"),
+            "detail notes report the solved radius of a pipe-side cut");
     }
 
     public static void Run(){Roles();Sheets();Identity();SpecificationSections();DetailSchedule();Console.WriteLine(checks+" sheet/role checks passed");}
