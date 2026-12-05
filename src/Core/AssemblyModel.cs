@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
 
 namespace KotNode.Core
 {
@@ -34,7 +35,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43 || Schema == 44 || Schema == 45 || Schema == 46 || Schema == 47 || Schema == 48 || Schema == 49 || Schema == 50 || Schema == 51 || Schema == 52) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43 || Schema == 44 || Schema == 45 || Schema == 46 || Schema == 47 || Schema == 48 || Schema == 49 || Schema == 50 || Schema == 51 || Schema == 52 || Schema == 53) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -76,6 +77,7 @@ namespace KotNode.Core
             {
                 Guard.Require(i != null && i.Id != Guid.Empty && instanceIds.Add(i.Id), "Неверный или повторный экземпляр.");
                 Guard.Require(ids.Contains(i.PartId), "Экземпляр ссылается на отсутствующую деталь.");
+                Guard.Require(Schema>=53||!i.Inactive,"Временное исключение детали по условиям стыка требует модели версии 53.");
                 Guard.Require(i.Placement != null, "Отсутствует положение детали.");
                 i.Placement.Validate();
             }
@@ -658,11 +660,18 @@ namespace KotNode.Core
         }
     }
 
+    [DataContract]
     public sealed class PartInstance
     {
+        [DataMember]
         public Guid Id { get; set; } = Guid.NewGuid();
+        [DataMember]
         public Guid PartId { get; set; }
+        [DataMember]
         public RigidPlacement Placement { get; set; } = new RigidPlacement();
+        // Keep the instance identity when a solved transition no longer needs this shim.
+        [DataMember(EmitDefaultValue=false)]
+        public bool Inactive { get; set; }
     }
     public sealed class Vector3
     {

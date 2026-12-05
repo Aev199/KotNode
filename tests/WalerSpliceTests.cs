@@ -138,7 +138,8 @@ static class WalerSpliceTests
 
     static void WebCovers()
     {
-        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice!=null&&f.Mark.WalerSplice.Layout!=WalerSpliceLayout.Flanges).ToList();
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice?.Layout==WalerSpliceLayout.FlangesAndWeb||
+            f.Mark.WalerSplice?.Layout==WalerSpliceLayout.AlignedWebAndFlange).ToList();
         Check(families.Select(f=>f.Mark.WalerSplice.Rows.Count).SequenceEqual(new[]{2,3,2,3}),
             "two and three rows are available for both new layouts");
         foreach(var family in families)
@@ -194,6 +195,97 @@ static class WalerSpliceTests
             try{ParametricEngine.Solve(stored);}catch(InvalidDataException){rejected=true;}
             Check(rejected&&Json.Write(stored)==snapshot,"invalid web-cover clearance rolls back the entire solve");
         }
+    }
+
+    static void CenteredTransitions()
+    {
+        var template=NodeFamilyLibrary.CreateCenteredWalerTransition(
+            new[]{"60Б1","10Б1","55Б1","20У"},new[]{"40К4","40К19","55Б1","30Ш1"});
+        var first=NodeFamilyLibrary.Instantiate(template,"ПР-1",null,new Dictionary<string,double>{
+            {"Gap_1",24},{"Joint_1",-350},{"Row_gap",13},{"Cover_length_1",660},{"Web_length_1",620}});
+        var mark=first.Mark;
+        var row=mark.WalerSplice.Rows[0];
+        var a=Part(mark,row.StartBeam).IBeam;
+        var b=Part(mark,row.EndBeam).IBeam;
+        var beam=Local(mark,row.StartBeam).Origin;
+        var end=Local(mark,row.EndBeam).Origin;
+        var flange=Part(mark,row.UpperShim).Plate;
+        var web=Part(mark,row.PositiveWebShim).Plate;
+        var upper=Local(mark,row.UpperShim).Origin;
+        var lower=Local(mark,row.LowerShim).Origin;
+        var positive=Local(mark,row.PositiveWebShim).Origin;
+        var negative=Local(mark,row.NegativeWebShim).Origin;
+        Check(mark.Schema==53&&mark.WalerSplice.Rows.Count==4&&Near(beam.X,end.X)&&Near(beam.Y,end.Y)&&
+            Near(Local(mark,mark.WalerSplice.Rows[1].StartBeam).Origin.X-beam.X,(b.Width+435)/2+13),
+            "mixed package centers both halves and spaces rows by their larger flanges");
+        Check(Near(upper.Y,a.Height/2)&&Near(upper.Y-flange.Thickness,b.Height/2)&&
+            Near(lower.Y,-b.Height/2)&&Near(lower.Y-flange.Thickness,-a.Height/2)&&
+            Near(upper.Z,-338)&&Near(flange.Width,318)&&Near(flange.Length,Part(mark,row.UpperPlate).Plate.Length),
+            "flange shims touch the shorter profile and cover, stopping at the gap");
+        Check(Near(positive.X,beam.X+a.WebThickness/2)&&Near(positive.X+web.Thickness,beam.X+b.WebThickness/2)&&
+            Near(negative.X,beam.X-b.WebThickness/2)&&Near(negative.X+web.Thickness,beam.X-a.WebThickness/2)&&
+            Near(positive.Z,-660)&&Near(web.Width,298)&&Near(web.Length,Part(mark,row.PositiveWebPlate).Plate.Length),
+            "web shims can sit on the opposite half from the flange shims");
+        var same=mark.WalerSplice.Rows[2];
+        var inactive=new[]{same.UpperShim,same.LowerShim,same.PositiveWebShim,same.NegativeWebShim};
+        var projection=ParametricProjection.BuildStable(mark,first.Views[0].Frame);
+        Check(inactive.All(id=>new AnnotationLifecycle(mark).Instance(id)==AnnotationReferenceState.Dormant)&&
+            projection.Curves.Any(c=>c.InstanceId==row.UpperShim)&&
+            !projection.Curves.Any(c=>inactive.Contains(c.InstanceId)),
+            "equal profiles keep dormant references without projecting placeholder plates");
+        foreach(var section in first.Views.Where(v=>v.IsSection))
+        {
+            var cut=ParametricProjection.BuildStable(mark,section.Frame,true,false);
+            var expectedShim=section.Name=="1-1"?row.PositiveWebShim:row.UpperShim;
+            Check(cut.Sections.Any(s=>s.InstanceId==expectedShim),"each section cuts the shims on its own half");
+        }
+        NodePlacement.PlaceFamily(first,new Vector3(12000,-3100,0));
+        first=Json.Copy(first);
+        mark=first.Mark;
+        ParametricEngine.Solve(mark);
+        var second=NodeFamilyLibrary.Instantiate(first,"ПР-2",null).Mark;
+        var sheet=new DrawingSheet{NodeIds=new List<Guid>{mark.Id,second.Id}};
+        var drawing=new DrawingNodes{Schema=2,Nodes=new List<AssemblyMark>{mark,second},ActiveId=mark.Id,
+            Sheets=new List<DrawingSheet>{sheet}};
+        var shimKey=PartIdentity.Key(Part(mark,row.UpperShim));
+        SheetSpecItem FlangeItem()=>SheetNumbering.Items(drawing,sheet).Single(i=>PartIdentity.Key(i.Part)==shimKey);
+        var number=FlangeItem().Number;
+        void CheckTableTotals(long expectedCount)
+        {
+            var items=SheetNumbering.Items(drawing,sheet);
+            double expectedMass=drawing.Nodes.Sum(n=>n.Specification().Sum(s=>s.TotalMassKg));
+            var drawings=SheetNumbering.Details(drawing,sheet);
+            Check(items.Sum(i=>i.Count)==expectedCount&&drawings.DetailSketches.Count==items.Count&&
+                Near(SheetNumbering.Specification(drawing,sheet).TotalMassKg,expectedMass)&&
+                Near(drawings.TotalMassKg,expectedMass)&&Near(SheetNumbering.SteelConsumption(drawing,sheet).TotalMassKg,expectedMass),
+                "common specification, detail sketches and steel schedule reconcile with live plate counts and mass across both nodes");
+        }
+        long originalCount=2*mark.Specification().Sum(s=>s.Count);
+        Check(FlangeItem().Count==4&&FlangeItem().Nodes.Count==2,"identical shims share one position across both nodes");
+        CheckTableTotals(originalCount);
+
+        void EditEnd(string profile)
+        {
+            var replacement=Json.Copy(Part(mark,row.EndBeam));
+            replacement.IBeam=BeamCatalog.Create(profile,replacement.IBeam.Length);
+            mark.ReplaceDefinition(replacement.Id,replacement);
+            ParametricEngine.Solve(mark);
+        }
+        var ids=mark.Instances.Select(i=>i.Id).ToArray();
+        EditEnd("60Б1");
+        Check(Part(mark,row.StartBeam).IBeam.Profile=="60Б1"&&FlangeItem().Number==number&&FlangeItem().Count==2,
+            "changing one beam affects its own transition only and keeps the other node's position");
+        CheckTableTotals(originalCount-4);
+        EditEnd("40К4");
+        Check(mark.Instances.Select(i=>i.Id).SequenceEqual(ids)&&FlangeItem().Number==number&&FlangeItem().Count==4&&
+            new AnnotationLifecycle(mark).Instance(row.UpperShim)==AnnotationReferenceState.Active,
+            "returning to the original pair restores shim geometry, position number and annotations");
+        CheckTableTotals(originalCount);
+        mark.Parameters.Single(p=>p.Name=="Web_t_1").Value=1000;
+        var before=Json.Write(mark);
+        bool rejected=false;
+        try{ParametricEngine.Solve(mark);}catch(InvalidDataException){rejected=true;}
+        Check(rejected&&Json.Write(mark)==before,"invalid cover width envelope leaves the previous geometry intact");
     }
 
     public static void Run()
@@ -274,5 +366,6 @@ static class WalerSpliceTests
         Corners();
         MountingCovers();
         WebCovers();
+        CenteredTransitions();
     }
 }

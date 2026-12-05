@@ -221,6 +221,7 @@ namespace KotNode.AutoCAD
     internal sealed class FamilyPickerDialog : Form
     {
         readonly List<NodeFamilyTemplate> items;
+        readonly int builtInCount;
         readonly ListBox list=new ListBox{Dock=DockStyle.Fill};
         readonly Label desc=new Label{Dock=DockStyle.Top,Height=48,AutoEllipsis=true};
         readonly TextBox codeBox=new TextBox{Width=120};
@@ -235,6 +236,7 @@ namespace KotNode.AutoCAD
         public FamilyPickerDialog()
         {
             items=NodeFamilyLibrary.BuiltIn();
+            builtInCount=items.Count;
             var doc=AcApp.DocumentManager.MdiActiveDocument;
             if(doc!=null)using(var tr=doc.Database.TransactionManager.StartTransaction())
             {
@@ -371,10 +373,38 @@ namespace KotNode.AutoCAD
                 if(doc!=null)using(var tr=doc.Database.TransactionManager.StartTransaction())
                     if(AssemblyDrawing.LoadNodes(doc.Database,tr).Nodes.Any(n=>string.Equals(n.Code.Trim(),codeBox.Text.Trim(),StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("Шифр узла уже занят в этом DWG. Задайте другой шифр.");
-                Result=NodeFamilyLibrary.Instantiate(template,codeBox.Text,nameBox.Text,overrides);
+                if(list.SelectedIndex<builtInCount&&template.Mark.WalerSplice?.Layout==WalerSpliceLayout.CenteredWithShims)
+                {
+                    Result=ConfigureSplice(template,overrides);
+                    if(Result==null)return;
+                }
+                else Result=NodeFamilyLibrary.Instantiate(template,codeBox.Text,nameBox.Text,overrides);
                 DialogResult=DialogResult.OK;Close();
             }
             catch(System.Exception ex){MessageBox.Show(ex.Message,"Параметры семейства",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        }
+
+        NodeFamilyTemplate ConfigureSplice(NodeFamilyTemplate template,Dictionary<string,double> overrides)
+        {
+            string Profiles(IEnumerable<Guid> ids)=>string.Join("; ",ids.Select(id=>
+            {
+                var partId=template.Mark.Instances.Single(i=>i.Id==id).PartId;
+                return template.Mark.Parts.Single(p=>p.Id==partId).IBeam.Profile;
+            }));
+            var rows=template.Mark.WalerSplice.Rows;
+            using(var form=new Fields("Двутавры продольного перехода"))
+            {
+                form.TextField("Начало пояса, по рядам (через ;)","start",Profiles(rows.Select(r=>r.StartBeam)));
+                form.TextField("Конец пояса, в том же порядке (через ;)","end",Profiles(rows.Select(r=>r.EndBeam)));
+                string[] Read(string key)=>form.Get(key).Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
+                    .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
+                NodeFamilyTemplate result=null;
+                form.ValidateFields=()=>{
+                    var configured=NodeFamilyLibrary.CreateCenteredWalerTransition(Read("start"),Read("end"));
+                    result=NodeFamilyLibrary.Instantiate(configured,codeBox.Text,nameBox.Text,overrides);
+                };
+                return AcApp.ShowModalDialog(form)==DialogResult.OK?result:null;
+            }
         }
     }
 }

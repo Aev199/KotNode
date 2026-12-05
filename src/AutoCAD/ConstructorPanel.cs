@@ -349,18 +349,21 @@ namespace KotNode.AutoCAD
                     var root=tree.Nodes.Add(m.Code+" — "+m.Name);
                     root.Tag=new NodeTag{Kind=NodeKind.Root};
                     TreeNode selected=null;
+                    var excluded=ArrayExclusions.ExcludedIds(m);
                     foreach(var part in m.Parts)
                     {
                         var instances=m.Instances.Where(i=>i.PartId==part.Id).ToList();
                         var key=part.Id.ToString("D");
-                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count(i=>ArrayExclusions.IsActive(m,i.Id)));
+                        var node=root.Nodes.Add((part.IncludeInSpec?"Поз. "+part.Position+" • ":"[Справ.] ")+part.Name+" × "+instances.Count(i=>!excluded.Contains(i.Id)));
                         node.Tag=new NodeTag{Kind=NodeKind.Part,Key=key};
-                        node.ToolTipText=part.Material+" | "+part.UnitMassKg().ToString("0.###")+" кг/шт.";
+                        node.ToolTipText=instances.Count>0&&instances.All(i=>i.Inactive)?"Прокладка не требуется для текущих профилей.":
+                            part.Material+" | "+part.UnitMassKg().ToString("0.###")+" кг/шт.";
                         if(key==previous)selected=node;
                         for(int i=0;i<instances.Count;i++)
                         {
                             var instKey=instances[i].Id.ToString("D");
-                            var child=node.Nodes.Add("Экземпляр "+(i+1)+(ArrayExclusions.IsActive(m,instances[i].Id)?"":" [исключён из массива]"));
+                            var child=node.Nodes.Add("Экземпляр "+(i+1)+(instances[i].Inactive?" [не требуется]":
+                                excluded.Contains(instances[i].Id)?" [исключён из массива]":""));
                             child.Tag=new NodeTag{Kind=NodeKind.Instance,Key=instKey};
                             if(instKey==previous)selected=child;
                         }
