@@ -38,7 +38,9 @@ namespace KotNode.Core
             lines.AddRange((plate.Corners??new List<PlateCorner>()).GroupBy(corner=>new{corner.Kind,corner.Size})
                 .OrderBy(g=>g.Key.Kind).ThenBy(g=>g.Key.Size)
                 .Select(g=>Quantity(g.Count(),CornerNote(g.Key.Kind,g.Key.Size))));
-            if(plate.PipeEdge!=null)
+            if(plate.PipeEdge?.Oblique is PlateObliquePipeCut oblique)
+                lines.Add("Эллиптический вырез, полуоси "+FormatDimensions(oblique.MajorRadius,oblique.Radius));
+            else if(plate.PipeEdge!=null)
             {
                 var edge=plate.PipeEdge;
                 double stretch=edge.StretchX>1?edge.StretchX:1;

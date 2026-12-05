@@ -43,7 +43,7 @@ namespace KotNode.Core
             var result=new List<ModelWeldSegment>();
             if(plate.Kind!=PartKind.RectangularPlate&&plate.Kind!=PartKind.PolygonPlate)return result;
             var profile=Shape(plate);
-            if(top&&plate.HasPlateSideBevel)
+            if(top&&(plate.HasPlateSideBevel||plate.PolygonPlate?.PipeEdge?.Oblique!=null))
                 profile.Rings[0]=plate.PolygonPlate.UpperContour().Points.Select(pt=>P(pt.X,pt.Y)).ToList();
             var frame=new RigidPlacement{Origin=support.Placement.ToWorld(new Vector3(0,0,top?profile.Length:0)),
                 AxisX=support.Placement.AxisX,AxisY=support.Placement.AxisY};

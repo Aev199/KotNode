@@ -118,6 +118,11 @@ namespace KotNode.Core
         public static PlateContour Build(PolygonPlateShape shape)
         {
             var ring=shape.Outer;PolygonChecks.ValidateRing(ring);
+            if(shape.PipeEdge?.Oblique!=null)
+            {
+                shape.PipeEdge.Validate(shape);
+                return shape.PipeEdge.Oblique.Contour(shape,0);
+            }
             shape.PipeEdge?.Validate(shape);
             var corners=new Dictionary<int,PlateCorner>();
             double signed=0;for(int i=0;i<ring.Count;i++)signed+=(ring[i].X-ring[0].X)*(ring[(i+1)%ring.Count].Y-ring[0].Y)-(ring[(i+1)%ring.Count].X-ring[0].X)*(ring[i].Y-ring[0].Y);

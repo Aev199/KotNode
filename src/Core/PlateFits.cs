@@ -101,13 +101,13 @@ namespace KotNode.Core
                 var leftX=Side(mark,target,r.LeftInstanceId,r.LeftFace,true,bottom,top,shape.Thickness,left,out var leftEdge);
                 var rightX=Side(mark,target,r.RightInstanceId,r.RightFace,false,bottom,top,shape.Thickness,right,out var rightEdge);
                 shape.PipeEdge=leftEdge??rightEdge;
-                if(shape.PipeEdge?.StretchX>1)mark.Schema=Math.Max(mark.Schema,47);
+                if(shape.PipeEdge!=null)mark.Schema=Math.Max(mark.Schema,shape.PipeEdge.MinimumSchema);
                 double lb=leftX(bottom,0),lt=leftX(top,0);
                 double rb=rightX(bottom,0),rt=rightX(top,0);
                 Guard.Require(rb-lb>1e-6&&rt-lt>1e-6,"Опоры пересекаются в диапазоне ребра или выбраны в обратном порядке.");
                 shape.Outer=new List<Point2>{new Point2(lb,bottom),new Point2(rb,bottom),new Point2(rt,top),new Point2(lt,top)};
-                double leftShift=leftX(bottom,shape.Thickness)-lb;
-                double rightShift=rightX(bottom,shape.Thickness)-rb;
+                double leftShift=leftEdge?.Oblique!=null?0:leftX(bottom,shape.Thickness)-lb;
+                double rightShift=rightEdge?.Oblique!=null?0:rightX(bottom,shape.Thickness)-rb;
                 if(Math.Abs(leftShift)<PolygonChecks.Eps)leftShift=0;
                 if(Math.Abs(rightShift)<PolygonChecks.Eps)rightShift=0;
                 shape.SideBevel=leftShift==0&&rightShift==0?null:

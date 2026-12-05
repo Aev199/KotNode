@@ -869,6 +869,21 @@ namespace KotNode.AutoCAD
                         var ellipseBody=ellipseBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
                         Assert(Math.Abs(ellipseBody.MassProperties.Volume-elliptical.PolygonPlate.NetAreaMm2()*12)<.05,
                             "Native loft of oblique pipe fit agrees with the contour volume",log);
+                        var twoAxis=KotNode.Core.Json.Copy(elliptical);
+                        var cutShape=twoAxis.PolygonPlate;
+                        var cylinder=new PlateObliquePipeCut{Radius=150,SlopeX=.45,SlopeY=.6};
+                        cutShape.Thickness=75;
+                        cutShape.SideBevel=new PlateSideBevel{RightShift=-12};
+                        cutShape.PipeEdge=new PlatePipeEdge{EdgeIndex=3,Oblique=cylinder};
+                        double Root(double y)=>.45*.6/1.36*y+Math.Sqrt(1+.45*.45/1.36)*Math.Sqrt(22500-y*y/1.36);
+                        cutShape.Outer[0].X=Root(-80);
+                        cutShape.Outer[3].X=Root(80);
+                        cutShape.RoundHoles.Add(new RoundHole{Center=new KotNode.Core.Point2(300,0),Radius=12});
+                        var twoAxisBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,twoAxis),OpenMode.ForRead);
+                        var twoAxisBody=twoAxisBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        double twoAxisVolume=cutShape.NetAreaMm2()*cutShape.Thickness;
+                        Assert(Math.Abs(twoAxisBody.MassProperties.Volume-twoAxisVolume)<Math.Max(.05,twoAxisVolume*1e-7),
+                            "Native cylinder cut and hole agree with the two-axis fitted plate mass",log);
                         var rib=new PartDefinition{Name="Ребро со скосами",Kind=PartKind.PolygonPlate,
                             PolygonPlate=new PolygonPlateShape{Thickness=12,
                                 Outer=new List<KotNode.Core.Point2>{new KotNode.Core.Point2(0,0),new KotNode.Core.Point2(200,0),

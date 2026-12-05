@@ -236,9 +236,28 @@ namespace KotNode.AutoCAD
         }
         static Solid3d Polygon(PolygonPlateShape p)
         {
-            bool oblique=p.PipeEdge?.StretchX>1;
+            var cylinder=p.PipeEdge?.Oblique;
+            bool oblique=cylinder!=null||p.PipeEdge?.StretchX>1;
             Solid3d solid;
-            if(oblique)
+            if(cylinder!=null)
+            {
+                solid=Polygon(cylinder.ChordBlank(p));
+                try
+                {
+                    var axis=new Vector3d(cylinder.SlopeX,cylinder.SlopeY,1).GetNormal();
+                    var x=axis.GetPerpendicularVector().GetNormal();
+                    var origin=new Point3d(cylinder.CenterX,cylinder.CenterY,0);
+                    double extension=(cylinder.Radius+1)/axis.Z;
+                    using(var cut=CircleSolid(cylinder.Radius,p.Thickness/axis.Z+2*extension))
+                    {
+                        cut.TransformBy(Matrix3d.AlignCoordinateSystem(Point3d.Origin,Vector3d.XAxis,Vector3d.YAxis,
+                            Vector3d.ZAxis,origin-axis*extension,x,axis.CrossProduct(x),axis));
+                        solid.BooleanOperation(BooleanOperationType.BoolSubtract,cut);
+                    }
+                }
+                catch{solid.Dispose();throw;}
+            }
+            else if(oblique)
             {
                 solid=new Solid3d();
                 try

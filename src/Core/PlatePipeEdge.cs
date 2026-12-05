@@ -10,12 +10,18 @@ namespace KotNode.Core
         public int EdgeIndex { get; set; }
         public double Bulge { get; set; }
         public double StretchX { get; set; }
+        public PlateObliquePipeCut Oblique { get; set; }
+        internal int MinimumSchema=>Oblique!=null?48:StretchX>1?47:39;
 
         internal void Validate(PolygonPlateShape plate)
         {
             Guard.Require(plate.Outer?.Count==4&&(EdgeIndex==1||EdgeIndex==3)&&
-                Guard.Finite(Bulge)&&Bulge<0&&Bulge>-1,
+                (Oblique!=null||Guard.Finite(Bulge)&&Bulge<0&&Bulge>-1),
                 "Некорректная дуговая кромка под трубу.");
+            if(Oblique!=null)
+            {
+                Oblique.ValidatePlate(plate);return;
+            }
             int next=(EdgeIndex+1)%4;
             Guard.Require(!(plate.Corners?.Any(c=>c!=null&&(c.VertexIndex==EdgeIndex||c.VertexIndex==next))??false),
                 "Уберите обработку в вершинах дуговой кромки под трубу.");
@@ -28,7 +34,7 @@ namespace KotNode.Core
 
     internal sealed class PipeFitSurface
     {
-        readonly double centerX,centerY,radius,stretch,drift;
+        readonly PlateObliquePipeCut cylinder;
         readonly bool left;
         internal PlatePipeEdge Edge { get; }
 
@@ -41,36 +47,32 @@ namespace KotNode.Core
                 "Подгонка по трубе с подрезанными торцами пока недоступна.");
             var relative=support.Placement.RelativeTo(plate.Placement);
             var axis=relative.AxisX.Cross(relative.AxisY);
-            Guard.Require(Math.Abs(axis.Y)<1e-8&&Math.Abs(axis.Z)>1e-6,
-                "Подгонка косой трубы поддерживает наклон в локальной плоскости XZ листа.");
-            stretch=1/Math.Abs(axis.Z);
-            drift=axis.X/axis.Z;
+            Guard.Require(Math.Abs(axis.Z)>1e-6,"Ось трубы почти параллельна грани листа.");
             double z0=relative.Origin.Z;
             double z1=z0+axis.Z*pipe.Pipe.Length;
             Guard.Require(Math.Min(z0,z1)<=PolygonChecks.Eps&&Math.Max(z0,z1)>=thickness-PolygonChecks.Eps,
                 "Труба не перекрывает лист по всей толщине.");
-            centerX=relative.Origin.X-drift*relative.Origin.Z;
-            centerY=relative.Origin.Y;
-            radius=pipe.Pipe.OuterDiameter/2+gap;
-            Guard.Require(Guard.Positive(radius)&&Math.Max(Math.Abs(bottom-centerY),Math.Abs(top-centerY))<radius-1e-6,
-                "Обе границы по Y должны проходить внутри диаметра подгонки.");
-            double sweep=Math.Asin((top-centerY)/radius)-Math.Asin((bottom-centerY)/radius);
-            Edge=new PlatePipeEdge{EdgeIndex=left?3:1,Bulge=-Math.Tan(sweep/4),StretchX=stretch>1+1e-10?stretch:0};
-            foreach(double y in new[]{bottom,top,Math.Max(bottom,Math.Min(top,centerY))})
-                foreach(double depth in new[]{0.0,thickness})
-                {
-                    double station=(X(y,depth)-relative.Origin.X)*axis.X+(y-relative.Origin.Y)*axis.Y+
-                        (depth-relative.Origin.Z)*axis.Z;
-                    Guard.Require(station>=-PolygonChecks.Eps&&station<=pipe.Pipe.Length+PolygonChecks.Eps,
-                        "Торец косой трубы попадает в зону подгонки листа.");
-                }
+            double slopeX=axis.X/axis.Z,slopeY=Math.Abs(axis.Y)<1e-8?0:axis.Y/axis.Z;
+            cylinder=new PlateObliquePipeCut
+            {
+                CenterX=relative.Origin.X-slopeX*z0,CenterY=relative.Origin.Y-slopeY*z0,
+                SlopeX=slopeX,SlopeY=slopeY,Radius=pipe.Pipe.OuterDiameter/2+gap
+            };
+            cylinder.ValidateSpan(bottom,top,thickness);
+            var station=cylinder.Range(bottom,top,thickness,left,axis);
+            double origin=relative.Origin.Dot(axis);
+            Guard.Require(station.Min-origin>=-PolygonChecks.Eps&&station.Max-origin<=pipe.Pipe.Length+PolygonChecks.Eps,
+                "Торец косой трубы попадает в зону подгонки листа.");
+            double sweep=cylinder.Angle(top,0)-cylinder.Angle(bottom,0);
+            Edge=new PlatePipeEdge{EdgeIndex=left?3:1};
+            if(slopeY!=0)Edge.Oblique=cylinder;
+            else
+            {
+                Edge.Bulge=-Math.Tan(sweep/4);
+                Edge.StretchX=cylinder.XScale>1+1e-10?cylinder.XScale:0;
+            }
         }
 
-        internal double X(double y,double depth)
-        {
-            double dy=y-centerY;
-            double dx=Math.Sqrt((radius-dy)*(radius+dy));
-            return centerX+drift*depth+(left?dx:-dx)*stretch;
-        }
+        internal double X(double y,double depth)=>cylinder.X(y,depth,left);
     }
 }

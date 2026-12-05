@@ -90,7 +90,7 @@ namespace KotNode.Core
         static string Polygon(PolygonPlateShape plate)
         {
             var contour=plate.Contour();var points=contour.ControlPoints;var candidates=new List<string>();
-            var upper=plate.SideBevel==null?null:plate.UpperContour();
+            var upper=plate.SideBevel==null&&plate.PipeEdge?.Oblique==null?null:plate.UpperContour();
             for(int k=0;k<points.Count*2;k++)
             {
                 var origin=points[k%points.Count];var next=points[(k%points.Count+(k<points.Count?1:points.Count-1))%points.Count];

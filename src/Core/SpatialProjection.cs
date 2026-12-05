@@ -657,7 +657,15 @@ namespace KotNode.Core
             Func<Vector3,double,Vector3> world=(v,z)=>View(i.Placement.ToWorld(new Vector3(v.X,v.Y,z)),frame);
             var bottom=profile.Rings.Select(r=>r.Select(v=>world(v,MemberEndCuts.HasCuts(p)?MemberEndCuts.Z(p,true,v.X,v.Y):0)).ToList()).ToArray();
             var upperRings=profile.Rings;
-            if(p.HasPlateSideBevel)
+            var oblique=p.PolygonPlate?.PipeEdge?.Oblique!=null;
+            PlateContour upperContour=null;
+            if(oblique)
+            {
+                upperContour=p.PolygonPlate.UpperContour();
+                upperRings=new List<List<Vector3>>(profile.Rings);
+                upperRings[0]=upperContour.Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+            }
+            else if(p.HasPlateSideBevel)
             {
                 upperRings=new List<List<Vector3>>(profile.Rings);
                 var bevel=p.PolygonPlate.SideBevel;
@@ -676,6 +684,11 @@ namespace KotNode.Core
                 new Face(top){CutKey=Source(p,"cut:top")}};
             for(int k=0;k<bottom.Length;k++)
             {
+                if(oblique&&k==0)
+                {
+                    AddObliquePlateSides(i,p,section,world,bottom[k],top[k],profile,upperContour,own,candidates);
+                    continue;
+                }
                 int n=bottom[k].Count;var side=new Face[n];
                 var bCenter=RingCenter(bottom[k]);var tCenter=RingCenter(top[k]);
                 for(int j=0;j<n;j++)
@@ -699,7 +712,7 @@ namespace KotNode.Core
                 }
             }
             faces.AddRange(own);
-            var all=bottom.Concat(top).SelectMany(r=>r).ToList();
+            var all=own.SelectMany(f=>f.Rings).SelectMany(r=>r).ToList();
             if(section&&all.Min(v=>v.Z)<-E&&all.Max(v=>v.Z)>E)
                 Sections(own.SelectMany(f=>CutFace(f,i.Id)).ToList(),i.Id,p,result,faces,candidates);
         }

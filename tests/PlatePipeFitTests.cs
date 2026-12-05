@@ -121,6 +121,105 @@ static class PlatePipeFitTests
         Check(oldSchemaRejected,"older model schema cannot silently drop the fitted weld");
     }
 
+    static void TwoAxisFit(bool left,double sign)
+    {
+        var mark=Example(left);
+        var pipe=mark.Instances[0];
+        var target=mark.Instances[2];
+        var axis=new Vector3(.36,.48*sign,.8);
+        var x=new Vector3(.8,-.6*sign,0);
+        pipe.Placement.AxisX=x;
+        pipe.Placement.AxisY=axis.Cross(x);
+        pipe.Placement.Origin=new Vector3(-axis.X*450,-axis.Y*450,-axis.Z*450);
+        double side=left?1:-1;
+        mark.Instances[1].Placement.AxisY=new Vector3(.2*side,0,Math.Sqrt(.96));
+        var plate=mark.Parts[2].PolygonPlate;
+        plate.Thickness=75;
+        plate.RoundHoles.Add(new RoundHole{Center=new Point2(side*300,0),Radius=15});
+        ParametricEngine.Solve(mark);
+        plate=mark.Parts[2].PolygonPlate;
+        var cut=plate.PipeEdge.Oblique;
+        Check(mark.Schema==48&&Near(cut.SlopeX,.45)&&Near(cut.SlopeY,.6*sign),
+            "two-axis fit is stored with the correct slopes on either side of the tube");
+        double Radial(double xValue,double y,double z)
+        {
+            var p=new Vector3(xValue,y,z);
+            return Math.Sqrt(p.Dot(p)-Math.Pow(p.Dot(axis),2));
+        }
+        foreach(bool upper in new[]{false,true})
+        {
+            double depth=upper?plate.Thickness:0;
+            var contour=upper?plate.UpperContour():plate.Contour();
+            string edgeKey="outer:"+plate.PipeEdge.EdgeIndex;
+            Check(contour.Points.Where((p,i)=>contour.EdgeKeys[i]==edgeKey).Count()>5&&
+                contour.Points.Where((p,i)=>contour.EdgeKeys[i]==edgeKey).All(p=>Near(Radial(p.X,p.Y,depth),150)),
+                "all sampled rim vertices belong to the true cylinder on both faces");
+        }
+
+        var scene=ViewComposition.Scene(mark,new[]{mark.Parts[2].Id});
+        var front=ParametricProjection.BuildStable(scene,new RigidPlacement(),false,true);
+        string topKey="spatial:PolygonPlate:top:outer:"+plate.PipeEdge.EdgeIndex;
+        var top=front.Curves.Concat(front.CoincidentSources).Where(c=>c.SourceKey==topKey).ToList();
+        Check(top.Count>2&&top.All(c=>Near(Radial(c.X1,c.Y1,plate.Thickness),150,.06)),
+            "top view preserves the fitted rim identity and geometry");
+        var fitAnchor=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=target.Id,SourceKey=topKey,Param=.5};
+        var resolved=ViewAnnotations.ResolveAnchor(fitAnchor,front.Curves.Concat(front.CoincidentSources).ToList(),null,1,out _,mark:mark);
+        Check(resolved!=null&&Near(Radial(resolved.X,resolved.Y,plate.Thickness),150,.06),
+            "view anchors resolve on the two-axis notch");
+        // Cut through local Y=0. The cylinder/section curve varies in X with Z.
+        var section=new RigidPlacement{AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,1)};
+        var slice=ParametricProjection.BuildStable(scene,section,true,true);
+        var trace=slice.Curves.Where(c=>c.Cut&&c.SourceKey!=null&&c.SourceKey.Contains("cut:side:outer:"+plate.PipeEdge.EdgeIndex)).ToList();
+        Check(trace.Count>2&&trace.All(c=>Near(Radial(c.X1,0,c.Y1),150,.06)&&Near(Radial(c.X0,0,c.Y0),150,.06)),
+            "section follows the curved cut through the full plate thickness");
+        var blank=cut.ChordBlank(plate);
+        blank.Validate();
+        foreach(double z in new[]{0.0,plate.Thickness/2,plate.Thickness})
+        {
+            int near=left?0:1,far=left?3:2;
+            double shift=blank.SideBevel.ShiftAt(near)*z/plate.Thickness;
+            Check(Enumerable.Range(0,9).All(i=>
+            {
+                double t=i/8.0;
+                double xChord=blank.Outer[near].X+(blank.Outer[far].X-blank.Outer[near].X)*t+shift;
+                return Radial(xChord,-80+160*t,z)<=150+1e-6&&
+                    side*(cut.X(-80+160*t,z,left)-xChord)>=-1e-6;
+            }),"the native planar blank starts inside the cylinder at each depth");
+        }
+        double width(double y,double z)
+        {
+            double flat=side*400+(plate.SideBevel?.ShiftAt(left?1:0)??0)*z/plate.Thickness;
+            return side*(flat-cut.X(y,z,left));
+        }
+        const int samples=240;
+        double numerical=0;
+        for(int i=0;i<samples;i++)
+            for(int j=0;j<samples;j++)
+                numerical+=width(-80+160*(i+.5)/samples,plate.Thickness*(j+.5)/samples);
+        numerical=numerical*160/(samples*samples)-Math.PI*225;
+        Check(Near(plate.NetAreaMm2(),numerical,.1),"mass uses the net section area integrated through thickness");
+
+        var crossed=Json.Copy(mark);
+        crossed.Instances[1].Placement.Origin.X=side*150;
+        RejectWithoutChange(crossed,"a collision between the bore and opposite face rejects the whole rebuild");
+        var shortPipe=Json.Copy(mark);
+        if(left)shortPipe.Parts[0].Pipe.Length=550;
+        else shortPipe.Instances[0].Placement.Origin=new Vector3(-axis.X*15,-axis.Y*15,-axis.Z*15);
+        RejectWithoutChange(shortPipe,"a pipe end crossing the cut is rejected even if the center spans the plate");
+        var drilled=Json.Copy(mark);
+        drilled.Parts[2].PolygonPlate.RoundHoles[0].Center.X=cut.X(0,plate.Thickness,left);
+        RejectWithoutChange(drilled,"a hole entering the cylinder anywhere through thickness is rejected");
+
+        var template=Json.Copy(new NodeFamilyTemplate{Name="Двухосная подгонка",Mark=mark});
+        var variant=NodeFamilyLibrary.Instantiate(template,"TWO-AXIS",null,new Dictionary<string,double>{{"Diameter",340}}).Mark;
+        Check(Near(variant.Parts[2].PolygonPlate.PipeEdge.Oblique.Radius,170)&&Near(cut.Radius,150),
+            "family round trip and diameter override preserve independent cylindrical cuts");
+        var frozen=Json.Write(plate);
+        mark.PlateFits.Clear();
+        ParametricEngine.Solve(mark);
+        Check(Json.Write(mark.Parts[2].PolygonPlate)==frozen,"clearing the two-axis fitting keeps its shape and mass");
+    }
+
     public static void Run()
     {
         WeldFollowsPipeFit(true);
@@ -182,7 +281,9 @@ static class PlatePipeFitTests
         m=Example(true);m.Instances[0].Placement.Origin.Z=2;
         RejectWithoutChange(m,"the tube must span both broad faces");
         m=Example(true);m.Instances[0].Placement.AxisY=new Vector3(.6,0,.8);
-        RejectWithoutChange(m,"pipe tilt outside local XZ is rejected");
+        RejectWithoutChange(m,"an off-center inclined pipe must still cover the plate at both Y limits");
+        TwoAxisFit(true,1);
+        TwoAxisFit(false,-1);
         foreach(bool left in new[]{true,false})
         {
             m=Example(left);
