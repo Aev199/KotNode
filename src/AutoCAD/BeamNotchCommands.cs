@@ -62,7 +62,7 @@ namespace KotNode.AutoCAD
                             part.FlangeNotches=ModelJson.Copy(original);part.FlangeNotches.RemoveAll(c=>c.Id==current.Id);
                             if(f.Get("action")!="Remove")
                             {
-                                var values=ParametricEngine.EvaluateParameters(mark.Parameters);
+                                var values=ParametricEngine.EvaluateParameters(mark);
                                 bool open=f.Get("mode")=="Open";
                                 part.FlangeNotches.Add(new BeamFlangeNotch{Id=current.Id,Wing=(BeamWing)Enum.Parse(typeof(BeamWing),f.Get("wing")),FromStart=f.Get("end")=="Start",
                                     OpenAtEnd=open,Length=FormulaEngine.Evaluate(f.Get("length"),values),Width=FormulaEngine.Evaluate(f.Get("width"),values),

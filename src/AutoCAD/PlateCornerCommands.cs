@@ -54,7 +54,7 @@ namespace KotNode.AutoCAD
                             edited=(int)number-1;
                             shape.Corners=KotNode.Core.Json.Copy(originalCorners);
                             shape.Corners.RemoveAll(c=>c.VertexIndex==edited);
-                            if(f.Get("kind")!="Sharp")shape.Corners.Add(new PlateCorner{VertexIndex=edited,Kind=(PlateCornerKind)Enum.Parse(typeof(PlateCornerKind),f.Get("kind")),Size=FormulaEngine.Evaluate(f.Get("size"),ParametricEngine.EvaluateParameters(mark.Parameters))});
+                            if(f.Get("kind")!="Sharp")shape.Corners.Add(new PlateCorner{VertexIndex=edited,Kind=(PlateCornerKind)Enum.Parse(typeof(PlateCornerKind),f.Get("kind")),Size=FormulaEngine.Evaluate(f.Get("size"),ParametricEngine.EvaluateParameters(mark))});
                             part.Validate();
                         };
                         if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,f,false)!=DialogResult.OK)return;

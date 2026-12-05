@@ -47,6 +47,7 @@ namespace KotNode.Core
     public sealed class NodeFamilyTemplate
     {
         public int Schema { get; set; }=1;
+        public int? BraceReference { get; set; }
         public Guid Id { get; set; }=Guid.NewGuid();
         public string Name { get; set; }="";
         public string Category { get; set; }="Узлы ограждения котлована";
@@ -107,7 +108,7 @@ namespace KotNode.Core
             long.TryParse(handle,System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out var h)&&h>0;
     }
 
-    public static class NodeFamilyLibrary
+    public static partial class NodeFamilyLibrary
     {
         public static void Save(string path,NodeFamilyTemplate template)
         {
@@ -133,7 +134,7 @@ namespace KotNode.Core
             {
                 foreach(var p in copy.Mark.Parameters)
                 {
-                    if(string.IsNullOrWhiteSpace(p.Formula)&&overrides.TryGetValue(p.Name,out var val))
+                    if(!p.IsComputed&&overrides.TryGetValue(p.Name,out var val))
                         p.Value=val;
                 }
             }
@@ -202,7 +203,10 @@ namespace KotNode.Core
                 CreateLongitudinalWalerSpliceFamily(2,WalerSpliceLayout.FlangesAndWeb),
                 CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.FlangesAndWeb),
                 CreateLongitudinalWalerSpliceFamily(2,WalerSpliceLayout.AlignedWebAndFlange),
-                CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.AlignedWebAndFlange)
+                CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.AlignedWebAndFlange),
+                CreateReferenceBrace(4),
+                CreateReferenceBrace(5),
+                CreateReferenceBrace(6)
             };
         }
 

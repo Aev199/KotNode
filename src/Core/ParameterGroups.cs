@@ -32,7 +32,7 @@ public static class ParameterGroups
 		{
 			return "Общие";
 		}
-		if (!string.IsNullOrWhiteSpace(parameter.Formula))
+		if (parameter.IsComputed)
 		{
 			return "Вычисляемые";
 		}
@@ -45,7 +45,7 @@ public static class ParameterGroups
 		{
 			return false;
 		}
-		bool flag = !string.IsNullOrWhiteSpace(parameter.Formula);
+		bool flag = parameter.IsComputed;
 		if ((mode == 1 && flag) || (mode == 2 && !flag))
 		{
 			return false;

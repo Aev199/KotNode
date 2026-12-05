@@ -14,6 +14,9 @@ namespace KotNode.Core
         public double Value { get; set; }
         public string Formula { get; set; }="";
         public string Unit { get; set; }="мм";
+        public Guid? BeamPartId { get; set; }
+        public string BeamDimension { get; set; }
+        public bool IsComputed=>BeamPartId.HasValue||!string.IsNullOrWhiteSpace(Formula);
     }
     public sealed class PartBinding
     {
@@ -240,6 +243,26 @@ namespace KotNode.Core
 
     public static class ParametricEngine
     {
+        internal static double BeamParameterValue(AssemblyMark mark,MarkParameter parameter)
+        {
+            var beam=mark.Parts.FirstOrDefault(p=>p.Id==parameter.BeamPartId&&p.Kind==PartKind.IBeam)?.IBeam;
+            Guard.Require(beam!=null&&string.IsNullOrWhiteSpace(parameter.Formula),"Параметр сечения требует двутавра и не допускает формулу.");
+            switch(parameter.BeamDimension)
+            {
+                case "Height": return beam.Height;
+                case "Width": return beam.Width;
+                case "WebThickness": return beam.WebThickness;
+                default: throw new InvalidDataException("Неизвестный размер сечения двутавра.");
+            }
+        }
+
+        public static Dictionary<string,double> EvaluateParameters(AssemblyMark mark)
+        {
+            foreach(var p in mark.Parameters??Enumerable.Empty<MarkParameter>())
+                if(p?.BeamPartId!=null)p.Value=BeamParameterValue(mark,p);
+            return EvaluateParameters(mark.Parameters);
+        }
+
         public static Dictionary<string,double> EvaluateParameters(IList<MarkParameter> parameters)
         {
             var values=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
@@ -430,7 +453,7 @@ namespace KotNode.Core
             foreach(var inst in draft.Instances)
                 inst.Placement.Origin=new Vector3(inst.Placement.Origin.X-origin.X,inst.Placement.Origin.Y-origin.Y,inst.Placement.Origin.Z);
             var report=new SolveReport();
-            report.Values=EvaluateParameters(draft.Parameters);
+            report.Values=EvaluateParameters(draft);
 
             if(draft.Bindings!=null)
             {

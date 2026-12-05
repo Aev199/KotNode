@@ -59,7 +59,7 @@ namespace KotNode.AutoCAD
                             f.TextField("Верх по локальному Y, мм / формула","top",old?.Top??part.PolygonPlate.Outer.Max(p=>p.Y).ToString("R",System.Globalization.CultureInfo.InvariantCulture));
                             f.TextField("Смещение слева / зазор до трубы, мм","lo",old?.LeftOffset??"0");
                             f.TextField("Смещение справа / зазор до трубы, мм","ro",old?.RightOffset??"0");
-                            f.ValidateFields=()=>{var values=ParametricEngine.EvaluateParameters(mark.Parameters);foreach(var key in new[]{"bottom","top","lo","ro"})FormulaEngine.Evaluate(f.Get(key),values);};
+                            f.ValidateFields=()=>{var values=ParametricEngine.EvaluateParameters(mark);foreach(var key in new[]{"bottom","top","lo","ro"})FormulaEngine.Evaluate(f.Get(key),values);};
                             if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,f,false)!=DialogResult.OK)return;
                             mark.Schema=Math.Max(mark.Schema,35);if(mark.PlateFits==null)mark.PlateFits=new List<PlateFitRule>();
                             mark.PlateFits.RemoveAll(r=>r.TargetInstanceId==id.Value);

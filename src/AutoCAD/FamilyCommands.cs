@@ -40,6 +40,26 @@ namespace KotNode.AutoCAD
                     chosen=dlg.Result;
                 }
                 if(chosen==null)return;
+                if(chosen.BraceReference is int reference)
+                {
+                    var initial=chosen.Mark.Parts.Where(p=>p.Kind==PartKind.IBeam).Select(p=>p.IBeam.Profile).ToArray();
+                    using(var form=new Fields("Состав распределительного пояса"))
+                    {
+                        form.TextField("Профили снизу вверх (через ;)", "profiles",string.Join("; ",initial));
+                        string[] ReadProfiles()=>form.Get("profiles").Split(new[]{';',','},StringSplitOptions.RemoveEmptyEntries)
+                            .Select(value=>value.Trim().ToUpperInvariant()).Where(value=>value.Length>0).ToArray();
+                        NodeFamilyTemplate configured=null;
+                        form.ValidateFields=()=>{
+                            var profiles=ReadProfiles();
+                            if(profiles.SequenceEqual(initial)){configured=chosen;return;}
+                            var values=chosen.Mark.Parameters.Where(p=>!p.IsComputed).ToDictionary(p=>p.Name,p=>p.Value);
+                            configured=NodeFamilyLibrary.Instantiate(NodeFamilyLibrary.CreateReferenceBrace(reference,profiles),
+                                chosen.Mark.Code,chosen.Mark.Name,values);
+                        };
+                        if(AcApp.ShowModalDialog(form)!=DialogResult.OK)return;
+                        chosen=configured;
+                    }
+                }
                 var point=doc.Editor.GetPoint(new Autodesk.AutoCAD.EditorInput.PromptPointOptions("\nТочка размещения узла в мировой XY (Enter — начало координат): "){AllowNone=true});
                 if(point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.OK&&point.Status!=Autodesk.AutoCAD.EditorInput.PromptStatus.None)return;
                 var target=point.Status==Autodesk.AutoCAD.EditorInput.PromptStatus.None?Point3d.Origin:point.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
@@ -302,11 +322,11 @@ namespace KotNode.AutoCAD
                 foreach(var p in f.Mark.Parameters)
                 {
                     int row=paramGrid.Rows.Add(p.Name,p.Label,p.Value.ToString("0.###",CultureInfo.InvariantCulture),p.Unit);
-                    if(!string.IsNullOrWhiteSpace(p.Formula))
+                    if(p.IsComputed)
                     {
                         paramGrid.Rows[row].Cells[2].ReadOnly=true;
                         paramGrid.Rows[row].Cells[2].Style.BackColor=SystemColors.Control;
-                        paramGrid.Rows[row].Cells[1].Value=p.Label+" (= "+p.Formula+")";
+                        paramGrid.Rows[row].Cells[1].Value=p.BeamPartId.HasValue?p.Label+" (по профилю)":p.Label+" (= "+p.Formula+")";
                     }
                 }
             }

@@ -76,7 +76,7 @@ namespace KotNode.AutoCAD
                         {
                             f.Choice("Плоскость (локальные оси опоры)","face",faces,linked!=null&&faces.ContainsKey(linked.Face.ToString())?linked.Face.ToString():supportedFaces[0].ToString());
                             f.TextField("Отступ по внешней нормали, мм / формула","offset",linked?.OffsetFormula??"0");
-                            f.ValidateFields=()=>{FormulaEngine.Evaluate(f.Get("offset"),ParametricEngine.EvaluateParameters(mark.Parameters));};
+                            f.ValidateFields=()=>{FormulaEngine.Evaluate(f.Get("offset"),ParametricEngine.EvaluateParameters(mark));};
                             if(AcApp.ShowModalDialog(AcApp.MainWindow.Handle,f,false)!=DialogResult.OK)return;
                             if(mark.EndPlaneLinks==null)mark.EndPlaneLinks=new List<EndPlaneLink>();
                             mark.EndPlaneLinks.RemoveAll(l=>l.MemberInstanceId==inst.Id&&l.Start==start);
