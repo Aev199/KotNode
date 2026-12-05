@@ -477,7 +477,7 @@ namespace KotNode.Core
 
             if(draft.WalerSplice!=null)
             {
-                draft.Schema=Math.Max(draft.Schema,41);
+                draft.Schema=Math.Max(draft.Schema,draft.WalerSplice.Layout==WalerSpliceLayout.Flanges?41:45);
                 draft.WalerSplice.Apply(draft,report.Values,report);
             }
             report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);

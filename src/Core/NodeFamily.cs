@@ -198,7 +198,11 @@ namespace KotNode.Core
                 CreateWalerCornerFamily(2),
                 CreateWalerCornerFamily(3),
                 CreateWalerCornerFamily(2,true),
-                CreateWalerCornerFamily(3,true)
+                CreateWalerCornerFamily(3,true),
+                CreateLongitudinalWalerSpliceFamily(2,WalerSpliceLayout.FlangesAndWeb),
+                CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.FlangesAndWeb),
+                CreateLongitudinalWalerSpliceFamily(2,WalerSpliceLayout.AlignedWebAndFlange),
+                CreateLongitudinalWalerSpliceFamily(3,WalerSpliceLayout.AlignedWebAndFlange)
             };
         }
 
@@ -360,14 +364,18 @@ namespace KotNode.Core
             };
         }
 
-        static NodeFamilyTemplate CreateLongitudinalWalerSpliceFamily(int count)
+        static NodeFamilyTemplate CreateLongitudinalWalerSpliceFamily(int count,WalerSpliceLayout layout=WalerSpliceLayout.Flanges)
         {
-            string name="Продольный стык пояса из "+count+" двутавров";
-            var mark=new AssemblyMark{Code="У-ПОЯС-"+count,Name=name};
+            bool web=layout!=WalerSpliceLayout.Flanges;
+            bool transition=layout==WalerSpliceLayout.AlignedWebAndFlange;
+            string name=(transition?"Продольный переход пояса из ":"Продольный стык пояса из ")+count+" двутавров"+
+                (web&&!transition?" с накладками стенок":"");
+            var mark=new AssemblyMark{Code="У-ПОЯС-"+count+(transition?"-П":web?"-С":""),Name=name};
             var group=new WalerSplice
             {
-                HalfLength="L_half",RowGap="Row_gap",
-                Frame=new RigidPlacement{AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)}
+                HalfLength="L_half",RowGap="Row_gap",Layout=layout,
+                Frame=web?new RigidPlacement{AxisX=new Vector3(0,0,1),AxisY=new Vector3(0,-1,0)}:
+                    new RigidPlacement{AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)}
             };
             void Input(string key,string label,double value,string category)
                 =>mark.Parameters.Add(new MarkParameter{Name=key,Label=label,Value=value,Group=category});
@@ -377,15 +385,15 @@ namespace KotNode.Core
             {
                 string suffix="_"+row;
                 string category="Двутавр "+row;
-                string profile=count==2?"50Б1":"55Б1";
+                string profile=count==2||transition?"50Б1":"55Б1";
                 var from=mark.AddPart(new PartDefinition{Name=category+" (начало)",Kind=PartKind.IBeam,
                     Material="С255",IBeam=BeamCatalog.Create(profile,1200)},new RigidPlacement());
                 var to=mark.AddPart(new PartDefinition{Name=category+" (конец)",Kind=PartKind.IBeam,
-                    Material="С255",IBeam=BeamCatalog.Create(profile,1200)},new RigidPlacement());
+                    Material="С255",IBeam=BeamCatalog.Create(transition?"55Б1":profile,1200)},new RigidPlacement());
                 var cover=mark.AddPart(new PartDefinition{Name="Накладка полки, ряд "+row,Position=row.ToString(),
                     Material="С255",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
                     Plate=new RectangularPlateShape{Length=180,Width=600,Thickness=20}},new RigidPlacement());
-                var otherCover=mark.CopyInstance(cover.Id);
+                var otherCover=transition?null:mark.CopyInstance(cover.Id);
                 Input("Joint"+suffix,"Положение середины стыка вдоль пояса, мм",row%2==1?-500:500,category);
                 Input("Gap"+suffix,"Зазор между торцами, мм",10,category);
                 Input("Inset"+suffix,"Отступ накладки от края полки, мм",8,category);
@@ -393,21 +401,39 @@ namespace KotNode.Core
                 Input("Cover_t"+suffix,"Толщина накладки, мм",20,category);
                 mark.Bindings.Add(new PartBinding{PartId=cover.PartId,Property="Plate.Width",Formula="Cover_length"+suffix});
                 mark.Bindings.Add(new PartBinding{PartId=cover.PartId,Property="Plate.Thickness",Formula="Cover_t"+suffix});
-                group.Rows.Add(new WalerSpliceRow{StartBeam=from.Id,EndBeam=to.Id,
-                    UpperPlate=cover.Id,LowerPlate=otherCover.Id,Station="Joint"+suffix,Gap="Gap"+suffix,FlangeInset="Inset"+suffix});
+                var spliceRow=new WalerSpliceRow{StartBeam=from.Id,EndBeam=to.Id,
+                    UpperPlate=transition?Guid.Empty:cover.Id,LowerPlate=transition?cover.Id:otherCover.Id,
+                    Station="Joint"+suffix,Gap="Gap"+suffix,FlangeInset="Inset"+suffix};
+                if(web)
+                {
+                    var webCover=mark.AddPart(new PartDefinition{Name="Накладка стенки, ряд "+row,Position=(count+row).ToString(),
+                        Material="С255",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
+                        Plate=new RectangularPlateShape{Length=400,Width=600,Thickness=12}},new RigidPlacement());
+                    spliceRow.PositiveWebPlate=webCover.Id;
+                    if(!transition)spliceRow.NegativeWebPlate=mark.CopyInstance(webCover.Id).Id;
+                    spliceRow.WebInset="Web_inset"+suffix;
+                    Input(spliceRow.WebInset,"Просвет накладки стенки до скругления, мм",8,category);
+                    Input("Web_length"+suffix,"Длина накладки стенки вдоль пояса, мм",600,category);
+                    Input("Web_t"+suffix,"Толщина накладки стенки, мм",12,category);
+                    mark.Bindings.Add(new PartBinding{PartId=webCover.PartId,Property="Plate.Width",Formula="Web_length"+suffix});
+                    mark.Bindings.Add(new PartBinding{PartId=webCover.PartId,Property="Plate.Thickness",Formula="Web_t"+suffix});
+                }
+                group.Rows.Add(spliceRow);
             }
-            mark.Schema=41;
+            mark.Schema=web?45:41;
             mark.WalerSplice=group;
             ParametricEngine.Solve(mark);
             // Anchor the section to the beginning of the first cover plate.
             // Its station then follows that row when the joint is moved.
-            var first=mark.Instances.Single(i=>i.Id==group.Rows[0].UpperPlate);
+            var first=mark.Instances.Single(i=>i.Id==(transition?group.Rows[0].LowerPlate:group.Rows[0].UpperPlate));
             var across=new RigidPlacement{Origin=new Vector3(0,.1,0),
                 AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,-1)};
             return new NodeFamilyTemplate
             {
                 Name=name,Category="Стыки поясов",
-                Description="Пара двутавров в каждом ряду, независимые смещения торцов и накладки наружных полок. Профиль пары меняется через NAEDIT.",
+                Description=transition?"Разные профили в ряду. По одной накладке на выровненной полке и грани стенки.":
+                    web?"Двутавры с горизонтальными стенками, накладки наружных полок и обеих граней каждой стенки.":
+                    "Пара двутавров в каждом ряду, независимые смещения торцов и накладки наружных полок. Профиль пары меняется через NAEDIT.",
                 Mark=mark,
                 Views=new List<FamilyViewTemplate>
                 {

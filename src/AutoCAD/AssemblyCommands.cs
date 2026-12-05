@@ -1558,7 +1558,8 @@ namespace KotNode.AutoCAD
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
             bool cornerMember=m.WalerCorner?.ControlsPlacement(instance.Id)==true;
             if(cornerMember&&part.EndCuts!=null)part.EndCuts.Start=null;
-            if(!EditForm(part,m.WalerSplice?.ControlsPlacement(instance.Id)==true||m.WalerCorner?.PairsProfile(instance.Id)==true,cornerMember))return;
+            bool pairsProfile=m.WalerSplice?.PairsProfile(instance.Id)==true||m.WalerCorner?.PairsProfile(instance.Id)==true;
+            if(!EditForm(part,pairsProfile,m.ControlsWalerPlacement(instance.Id)))return;
             m.ReplaceDefinition(part.Id,part);
             if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||m.WalerSplice!=null||m.WalerCorner!=null||BeamFlangeNotches.HasCuts(part))
             {

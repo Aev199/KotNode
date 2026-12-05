@@ -136,9 +136,69 @@ static class WalerSpliceTests
         }
     }
 
+    static void WebCovers()
+    {
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice!=null&&f.Mark.WalerSplice.Layout!=WalerSpliceLayout.Flanges).ToList();
+        Check(families.Select(f=>f.Mark.WalerSplice.Rows.Count).SequenceEqual(new[]{2,3,2,3}),
+            "two and three rows are available for both new layouts");
+        foreach(var family in families)
+        {
+            var variant=NodeFamilyLibrary.Instantiate(Json.Copy(family),"WEB",null,new Dictionary<string,double>{
+                {"Joint_1",-350},{"Gap_1",24},{"Row_gap",10},{"Web_length_1",650},{"Web_t_1",14}});
+            var mark=variant.Mark;
+            var splice=mark.WalerSplice;
+            var row=splice.Rows[0];
+            var start=Part(mark,row.StartBeam).IBeam;
+            var end=Part(mark,row.EndBeam).IBeam;
+            var a=Local(mark,row.StartBeam).Origin;
+            var b=Local(mark,row.EndBeam).Origin;
+            var positive=Local(mark,row.PositiveWebPlate).Origin;
+            var web=Part(mark,row.PositiveWebPlate).Plate;
+            double lower=Math.Max(a.Y-start.Height/2+BeamSection.FlangeAt(start,0)+start.RootRadius,
+                b.Y-end.Height/2+BeamSection.FlangeAt(end,0)+end.RootRadius);
+            double upper=Math.Min(a.Y+start.Height/2-BeamSection.FlangeAt(start,0)-start.RootRadius,
+                b.Y+end.Height/2-BeamSection.FlangeAt(end,0)-end.RootRadius);
+            Check(mark.Schema==45&&Near(positive.X,a.X+start.WebThickness/2)&&Near(positive.X,b.X+end.WebThickness/2)&&
+                Near(positive.Y,lower+8)&&Near(positive.Y+web.Length,upper-8)&&
+                Near(positive.Z,-675)&&Near(web.Width,650)&&Near(web.Thickness,14),
+                "web cover makes contact with both webs inside the common root clearance and straddles its shifted joint");
+            bool mixed=splice.Layout==WalerSpliceLayout.AlignedWebAndFlange;
+            var flange=Local(mark,row.LowerPlate).Origin;
+            Check(Near(flange.Y,a.Y-start.Height/2)&&Near(flange.Y,b.Y-end.Height/2)&&
+                (mixed?row.UpperPlate==Guid.Empty&&row.NegativeWebPlate==Guid.Empty:
+                    Near(Local(mark,row.NegativeWebPlate).Origin.X+web.Thickness,a.X-start.WebThickness/2)),
+                "aligned flange stays in contact and the opposite web cover follows the selected layout");
+            Check(mark.Specification().Sum(s=>s.Count)==splice.Rows.Count*(mixed?2:4),
+                "takeoff counts all actual flange and web covers");
+            var section=variant.Views.Single(v=>v.IsSection);
+            var frame=section.RelativeFrame.InParent(Instance(mark,section.FrameAnchorId.Value).Placement);
+            var projection=ParametricProjection.BuildStable(mark,frame,true,false);
+            Check(projection.Sections.Any(s=>s.InstanceId==row.PositiveWebPlate)&&projection.Sections.Any(s=>s.InstanceId==row.StartBeam),
+                "the anchored transverse section cuts the web cover and its host beam");
+            if(mixed)
+            {
+                var replacement=Json.Copy(Part(mark,row.EndBeam));
+                replacement.IBeam=BeamCatalog.Create("60Б1",end.Length);
+                mark.ReplaceDefinition(replacement.Id,replacement);
+                ParametricEngine.Solve(mark);
+                Check(Part(mark,row.StartBeam).IBeam.Profile=="50Б1"&&Part(mark,row.EndBeam).IBeam.Profile=="60Б1",
+                    "independent profile selection preserves the other half during transition updates");
+            }
+            NodePlacement.PlaceFamily(variant,new Vector3(10500,-6500,0));
+            var stored=Json.Copy(variant).Mark;ParametricEngine.Solve(stored);
+            Check(Near(Local(mark,row.PositiveWebPlate).Origin.Z,Local(stored,row.PositiveWebPlate).Origin.Z)&&
+                mark.Specification().Sum(s=>s.TotalMassKg)==stored.Specification().Sum(s=>s.TotalMassKg),
+                "stored families retain cover position and quantities after reinsertion");
+            stored.Parameters.Single(p=>p.Name=="Web_inset_1").Value=500;
+            var snapshot=Json.Write(stored);bool rejected=false;
+            try{ParametricEngine.Solve(stored);}catch(InvalidDataException){rejected=true;}
+            Check(rejected&&Json.Write(stored)==snapshot,"invalid web-cover clearance rolls back the entire solve");
+        }
+    }
+
     public static void Run()
     {
-        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice!=null).ToList();
+        var families=NodeFamilyLibrary.BuiltIn().Where(f=>f.Mark.WalerSplice?.Layout==WalerSpliceLayout.Flanges).ToList();
         Check(families.Select(f=>f.Mark.WalerSplice.Rows.Count).SequenceEqual(new[]{2,3}),
             "both package sizes are available in the family picker");
         foreach(var family in families)
@@ -213,5 +273,6 @@ static class WalerSpliceTests
         }
         Corners();
         MountingCovers();
+        WebCovers();
     }
 }
