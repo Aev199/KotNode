@@ -160,7 +160,9 @@ namespace KotNode.Core
                 CreatePipeSpliceFamily(),
                 CreatePipeBasePlateFamily(),
                 CreateIBeamSpliceFamily(),
-                CreateAngledPipeToWalerFamily()
+                CreateAngledPipeToWalerFamily(),
+                CreateLongitudinalWalerSpliceFamily(2),
+                CreateLongitudinalWalerSpliceFamily(3)
             };
         }
 
@@ -318,6 +320,66 @@ namespace KotNode.Core
                 {
                     new FamilyViewTemplate{Name="Вид сбоку",Frame=new RigidPlacement{Origin=new Vector3(0,0,0),AxisX=new Vector3(0,0,1),AxisY=new Vector3(0,1,0)},Hidden=true,AnnotationScale=20,OffsetX=1800,OffsetY=0},
                     new FamilyViewTemplate{Name="1-1",IsSection=true,FullCut=true,Frame=new RigidPlacement{Origin=new Vector3(0,0,0),AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,1,0)},Hidden=false,AnnotationScale=20,OffsetX=3600,OffsetY=0}
+                }
+            };
+        }
+
+        static NodeFamilyTemplate CreateLongitudinalWalerSpliceFamily(int count)
+        {
+            string name="Продольный стык пояса из "+count+" двутавров";
+            var mark=new AssemblyMark{Code="У-ПОЯС-"+count,Name=name};
+            var group=new WalerSplice
+            {
+                HalfLength="L_half",RowGap="Row_gap",
+                Frame=new RigidPlacement{AxisX=new Vector3(0,1,0),AxisY=new Vector3(0,0,1)}
+            };
+            void Input(string key,string label,double value,string category)
+                =>mark.Parameters.Add(new MarkParameter{Name=key,Label=label,Value=value,Group=category});
+            Input("L_half","Длина пояса от начала до центра, мм",1200,"Пояс");
+            Input("Row_gap","Просвет между двутаврами поперёк пояса, мм",0,"Пояс");
+            for(int row=1;row<=count;row++)
+            {
+                string suffix="_"+row;
+                string category="Двутавр "+row;
+                string profile=count==2?"50Б1":"55Б1";
+                var from=mark.AddPart(new PartDefinition{Name=category+" (начало)",Kind=PartKind.IBeam,
+                    Material="С255",IBeam=BeamCatalog.Create(profile,1200)},new RigidPlacement());
+                var to=mark.AddPart(new PartDefinition{Name=category+" (конец)",Kind=PartKind.IBeam,
+                    Material="С255",IBeam=BeamCatalog.Create(profile,1200)},new RigidPlacement());
+                var cover=mark.AddPart(new PartDefinition{Name="Накладка полки, ряд "+row,Position=row.ToString(),
+                    Material="С255",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
+                    Plate=new RectangularPlateShape{Length=180,Width=600,Thickness=20}},new RigidPlacement());
+                var otherCover=mark.CopyInstance(cover.Id);
+                Input("Joint"+suffix,"Положение середины стыка вдоль пояса, мм",row%2==1?-500:500,category);
+                Input("Gap"+suffix,"Зазор между торцами, мм",10,category);
+                Input("Inset"+suffix,"Отступ накладки от края полки, мм",8,category);
+                Input("Cover_length"+suffix,"Длина накладки вдоль пояса, мм",600,category);
+                Input("Cover_t"+suffix,"Толщина накладки, мм",20,category);
+                mark.Bindings.Add(new PartBinding{PartId=cover.PartId,Property="Plate.Width",Formula="Cover_length"+suffix});
+                mark.Bindings.Add(new PartBinding{PartId=cover.PartId,Property="Plate.Thickness",Formula="Cover_t"+suffix});
+                group.Rows.Add(new WalerSpliceRow{StartBeam=from.Id,EndBeam=to.Id,
+                    UpperPlate=cover.Id,LowerPlate=otherCover.Id,Station="Joint"+suffix,Gap="Gap"+suffix,FlangeInset="Inset"+suffix});
+            }
+            mark.Schema=41;
+            mark.WalerSplice=group;
+            ParametricEngine.Solve(mark);
+            // Anchor the section to the beginning of the first cover plate.
+            // Its station then follows that row when the joint is moved.
+            var first=mark.Instances.Single(i=>i.Id==group.Rows[0].UpperPlate);
+            var across=new RigidPlacement{Origin=new Vector3(0,.1,0),
+                AxisX=new Vector3(1,0,0),AxisY=new Vector3(0,0,-1)};
+            return new NodeFamilyTemplate
+            {
+                Name=name,Category="Стыки поясов",
+                Description="Пара двутавров в каждом ряду, независимые смещения торцов и накладки наружных полок. Профиль пары меняется через NAEDIT.",
+                Mark=mark,
+                Views=new List<FamilyViewTemplate>
+                {
+                    new FamilyViewTemplate{Name="План пояса",Frame=new RigidPlacement(),Hidden=true,
+                        AnnotationScale=20,OffsetX=1600,OffsetY=1100,ShowTitle=true},
+                    new FamilyViewTemplate{Name="1-1",IsSection=true,FullCut=true,Hidden=false,
+                        Frame=across.InParent(first.Placement),RelativeFrame=across,FrameAnchorId=first.Id,
+                        AnnotationScale=20,OffsetX=3400,OffsetY=0,ShowTitle=true}
                 }
             };
         }

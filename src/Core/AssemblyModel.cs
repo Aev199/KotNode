@@ -24,6 +24,7 @@ namespace KotNode.Core
         public List<RebarPathBinding> RebarBindings { get; set; } = new List<RebarPathBinding>();
         public List<PolygonBinding> PolygonBindings { get; set; } = new List<PolygonBinding>();
         public List<PlateFitRule> PlateFits { get; set; } = new List<PlateFitRule>();
+        public WalerSplice WalerSplice { get; set; }
         public List<EndPlaneLink> EndPlaneLinks { get; set; } = new List<EndPlaneLink>();
         public List<PlacementRule> PlacementRules { get; set; } = new List<PlacementRule>();
 
@@ -32,7 +33,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -72,6 +73,7 @@ namespace KotNode.Core
             Guard.Require(Schema>=9||!SupportFacePlacement.HasRules(this),"Размещение по опорной поверхности требует версии модели 9.");
             SupportFacePlacement.Validate(this);
             KotNode.Core.PlateFits.Validate(this);
+            WalerSplice?.Validate(this);
             ArrayExclusions.Validate(this);
             PlacementArrays.ValidateDormant(this);
             Guard.Require(Schema>=13||!RebarPathFormulas.HasBindings(this),"Формулы оси стержня требуют версии модели 13 (Knot 0.3.10).");
@@ -138,6 +140,7 @@ namespace KotNode.Core
             var copy = Json.Copy(replacement);
             var draft = Json.Copy(this);
             draft.Parts[index] = copy;
+            Guid? mirrored=copy.Kind==PartKind.IBeam?draft.WalerSplice?.MirrorProfileEdit(draft,copy.Id,copy.IBeam):null;
             if(copy.Kind==PartKind.IBeam&&copy.IBeam.FlangeSlope!=0)draft.Schema=Math.Max(draft.Schema,36);
             if(copy.HasPlatePipeEdge)draft.Schema=Math.Max(draft.Schema,39);
             if(copy.HasMovingPlateCorners)draft.Schema=Math.Max(draft.Schema,38);
@@ -149,6 +152,8 @@ namespace KotNode.Core
             draft.Validate();
             Schema=draft.Schema;
             Parts[index] = copy;
+            if(mirrored.HasValue)
+                Parts[Parts.FindIndex(p=>p.Id==mirrored.Value)]=draft.Parts.Single(p=>p.Id==mirrored.Value);
         }
 
         // Detach a single instance; the caller supplies a new position for a specifiable part.
@@ -211,6 +216,7 @@ namespace KotNode.Core
         {
             var removed=new HashSet<Guid>(ids);
             KotNode.Core.PlateFits.RemoveReferencesTo(this,removed);
+            if(WalerSplice?.ContainsAny(removed)==true)WalerSplice=null;
             PlacementRules?.RemoveAll(r=>r!=null&&(removed.Contains(r.TargetInstanceId)||removed.Contains(r.ReferenceInstanceId)));
         }
 
@@ -227,6 +233,8 @@ namespace KotNode.Core
             Validate();
             var source=FindInstance(id);
             KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
+            Guard.Require(WalerSplice?.ControlsPlacement(source.Id)!=true,
+                "Деталь управляется продольным стыком. Для копии пояса вставьте ещё один экземпляр семейства.");
             Guard.Require(!(PlateFits??new List<PlateFitRule>()).Any(r=>r.TargetInstanceId==source.Id),"Для копирования подогнанного ребра сначала снимите NAPLATEFIT → Clear. Копирование всего семейства поддерживается.");
             Guard.Require(origins!=null,"Не заданы точки копирования.");
             var points=origins.Take(501).ToList();
@@ -259,6 +267,8 @@ namespace KotNode.Core
             Validate();
             var source = FindInstance(id);
             KotNode.Core.EndPlaneLinks.RequireCopyable(this,source);
+            Guard.Require(WalerSplice?.ControlsPlacement(source.Id)!=true,
+                "Деталь управляется продольным стыком. Для копии пояса вставьте ещё один экземпляр семейства.");
             Guard.Require(!(PlateFits??new List<PlateFitRule>()).Any(r=>r.TargetInstanceId==source.Id),"Для копирования подогнанного ребра сначала снимите NAPLATEFIT → Clear. Копирование всего семейства поддерживается.");
             var copy = Json.Copy(source);
             copy.Id = Guid.NewGuid();

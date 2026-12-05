@@ -94,7 +94,7 @@ namespace KotNode.AutoCAD
             foreach(var pair in refs)if(pair.Value.ObjectId==p.ObjectId)return pair.Key;
             throw new InvalidOperationException("Выбран неуправляемый объект. Для копирования детали используйте NACOPY.");
         }
-        static bool EditForm(PartDefinition part)
+        static bool EditForm(PartDefinition part,bool walerMember=false)
         {
             Diagnostics.Step("Создание формы свойств детали");
             using(var f=new Fields("Свойства детали"))
@@ -114,6 +114,10 @@ namespace KotNode.AutoCAD
                     f.Number("Длина, мм","l",part.Plate.Length);
                     f.Number("Ширина, мм","w",part.Plate.Width);
                     f.Number("Толщина, мм","t",part.Plate.Thickness);
+                    if(walerMember)
+                    {
+                        f.EnabledField("l",false);f.EnabledField("w",false);f.EnabledField("t",false);
+                    }
                 }
                 else if(part.Kind==PartKind.PolygonPlate)
                 {
@@ -144,8 +148,9 @@ namespace KotNode.AutoCAD
                         choices.Add("","Выберите профиль (старые размеры не являются сортаментом)");
                         selected="";
                     }
-                    f.Choice("Профиль (ГОСТ 35087-2024)","profile",choices,selected);
-                    f.Number("Длина, мм","l",b.Length);
+                    f.Choice(walerMember?"Профиль обеих половин ряда":"Профиль (ГОСТ 35087-2024)","profile",choices,selected);
+                    f.Number(walerMember?"Длина по параметрам стыка, мм":"Длина, мм","l",b.Length);
+                    if(walerMember)f.EnabledField("l",false);
                 }
                 else if(part.Kind==PartKind.Rebar)
                 {
@@ -1550,9 +1555,9 @@ namespace KotNode.AutoCAD
             foreach(var link in m.EndPlaneLinks??new List<EndPlaneLink>())
                 if(link.MemberInstanceId==instance.Id&&part.EndCuts!=null)
                 {if(link.Start)part.EndCuts.Start=null;else part.EndCuts.End=null;}
-            if(!EditForm(part))return;
+            if(!EditForm(part,m.WalerSplice?.ControlsPlacement(instance.Id)==true))return;
             m.ReplaceDefinition(part.Id,part);
-            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||BeamFlangeNotches.HasCuts(part))
+            if((m.EndPlaneLinks!=null&&m.EndPlaneLinks.Count>0)||SupportFacePlacement.HasRules(m)||(m.PlateFits?.Count??0)>0||m.WalerSplice!=null||BeamFlangeNotches.HasCuts(part))
             {
                 var report=ParametricEngine.Solve(m);
                 ParametricCommands.ApplySolvedMark(doc.Database,tr,m,refs,report);

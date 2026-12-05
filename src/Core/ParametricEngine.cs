@@ -475,6 +475,11 @@ namespace KotNode.Core
                 }
             }
 
+            if(draft.WalerSplice!=null)
+            {
+                draft.Schema=Math.Max(draft.Schema,41);
+                draft.WalerSplice.Apply(draft,report.Values,report);
+            }
             report.UpdatedParts+=RebarPathFormulas.Apply(draft,report.Values);
             EndPlaneLinks.ClearDerivedCuts(draft);
             // Validate final dimensions together, never transient combinations.
