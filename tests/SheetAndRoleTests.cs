@@ -127,5 +127,52 @@ static class SheetAndRoleTests
         var cut=Json.Copy(pipe);cut.EndCuts=new MemberEndTreatment{Start=new PlanarEndCut{AngleXDeg=30}};
         Check(PartIdentity.Key(pipe)!=PartIdentity.Key(cut),"equal stock lengths with different end cuts cannot merge");
     }
-    public static void Run(){Roles();Sheets();Identity();Console.WriteLine(checks+" sheet/role checks passed");}
+
+    static void SpecificationSections()
+    {
+        var a=new AssemblyMark{Code="ЗД1"};
+        var plate=Plate("19");
+        plate.SpecificationSection=" Закладные детали ";
+        var first=a.AddPart(plate,new RigidPlacement());
+        var unassigned=a.AddPart(Plate("20",30),new RigidPlacement());
+        var b=new AssemblyMark{Code="ОС1"};
+        var second=b.AddPart(Plate("4"),new RigidPlacement());
+        b.CopyInstance(second.Id);
+        var detail=Json.Copy(b.Parts.Single());
+        detail.SpecificationSection="Опорные столики";
+        b.ReplaceDefinition(detail.Id,detail);
+        var c=new AssemblyMark{Code="ЗД2"};
+        var sameSection=Json.Copy(plate);
+        sameSection.SpecificationSection="закладные детали";
+        c.AddPart(sameSection,new RigidPlacement());
+        var drawing=new DrawingNodes{Schema=2,ActiveId=a.Id,Nodes=new List<AssemblyMark>{a,b,c}};
+        var sheet=new DrawingSheet{Name="Лист",NodeIds=new List<Guid>{a.Id,b.Id,c.Id}};
+        drawing.Sheets.Add(sheet);
+        var plan=SheetNumbering.Specification(drawing,sheet);
+        Check(a.Schema==46&&b.Schema==46&&plan.MergedRows.Select(i=>plan.Rows[i][0]).SequenceEqual(new[]{
+                "Спецификация — Лист","Закладные детали","Прочие детали","Опорные столики"}),
+            "sections from different nodes merge by name and produce table-wide headings");
+        Check(plan.Rows.Where(r=>r[0]=="19").Select(r=>r[3]).SequenceEqual(new[]{"2","2"})&&
+            SheetNumbering.Positions(drawing,a)[first.PartId]==SheetNumbering.Positions(drawing,b)[second.PartId],
+            "details in distinct sections retain one sheet position but have section-specific quantities");
+        Check(plan.Rows.Count(r=>r.Length==7&&r[2]=="Итого по разделу")==3&&
+            Math.Abs(plan.TotalMassKg-(plate.UnitMassKg()*4+a.Parts.Single(p=>p.Id==unassigned.PartId).UnitMassKg()))<1e-8&&
+            Math.Abs(plan.TotalMassKg-SheetNumbering.SteelConsumption(drawing,sheet).TotalMassKg)<1e-8,
+            "section subtotals add to the unchanged sheet takeoff and steel consumption");
+        var single=SheetNumbering.Specification(drawing,sheet,b.Id);
+        Check(single.MergedRows.Length==2&&single.Rows[single.MergedRows[1]][0]=="Опорные столики"&&
+            single.Rows.Single(r=>r[0]=="19")[3]=="2","single-node report selects sections only from the requested node");
+        var family=Json.Copy(new NodeFamilyTemplate{Name="Закладная деталь",Mark=a});
+        var inserted=NodeFamilyLibrary.Instantiate(family,"ЗД3",null);
+        Check(inserted.Mark.Parts.Single(p=>p.Id==first.PartId).SpecificationSection==plate.SpecificationSection,
+            "section labels survive saving and inserting a family");
+        var legacy=Json.Copy(a);legacy.Schema=45;Reject(legacy.Validate,"old model schema cannot discard section labels");
+        detail.SpecificationSection=null;b.ReplaceDefinition(detail.Id,detail);
+        var changed=SheetNumbering.Specification(drawing,sheet);
+        Check(changed.MergedRows.Length==3&&SheetNumbering.Positions(drawing,b)[second.PartId]=="19"&&
+            Math.Abs(changed.TotalMassKg-plan.TotalMassKg)<1e-8,
+            "clearing a section moves its quantity without renumbering parts or changing the mass");
+    }
+
+    public static void Run(){Roles();Sheets();Identity();SpecificationSections();Console.WriteLine(checks+" sheet/role checks passed");}
 }

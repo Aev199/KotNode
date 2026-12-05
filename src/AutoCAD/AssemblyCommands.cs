@@ -103,6 +103,7 @@ namespace KotNode.AutoCAD
                 f.TextField("Позиция","position",part.Position);
                 f.TextField("Материал","material",part.Material);
                 f.Check("Включить в спецификацию","spec",part.IncludeInSpec);
+                f.TextField("Раздел спецификации листа","specSection",part.SpecificationSection??"");
                 if(part.Kind==PartKind.Pipe)
                 {
                     f.Number("Наружный диаметр, мм","d",part.Pipe.OuterDiameter);
@@ -163,6 +164,7 @@ namespace KotNode.AutoCAD
                 f.ValidateFields=()=>{
                     part.Name=f.Get("name").Trim();part.Position=f.Get("position").Trim();
                     part.Material=f.Get("material").Trim();part.IncludeInSpec=f.Checked("spec");
+                    part.SpecificationSection=f.Get("specSection").Trim();
                     if(part.Kind==PartKind.Pipe){part.Pipe.OuterDiameter=f.Value("d");part.Pipe.Thickness=f.Value("t");part.Pipe.Length=f.Value("l");}
                     else if(part.Kind==PartKind.RectangularPlate) {part.Plate.Length=f.Value("l");part.Plate.Width=f.Value("w");part.Plate.Thickness=f.Value("t");}
                     else if(part.Kind==PartKind.PolygonPlate)
