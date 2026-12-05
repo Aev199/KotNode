@@ -70,6 +70,7 @@ class Program
   BeamSupportLinkTests.Run();
   PlateFitTests.Run();
   PlatePipeFitTests.Run();
+        PipeEndWeldTests.Run();
   WalerSpliceTests.Run();
   BeamCatalogAndDetailTests.Run();
   SupportFacePlacementTests.Run();

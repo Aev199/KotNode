@@ -278,7 +278,7 @@ namespace KotNode.Core
             foreach(var s in path)
             {
                 // A chord seen edge-on is not the end profile of a curved seam.
-                if(s.FaceKey==ModelWelds.PipeFitFaceKey)continue;
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey||ModelWelds.IsPipeEndFace(s.FaceKey))continue;
                 var d=new Vector3(s.B.X-s.A.X,s.B.Y-s.A.Y,s.B.Z-s.A.Z);
                 double length=Math.Sqrt(d.Dot(d));if(length<1e-7)continue;
                 if(Math.Abs(d.Dot(frame.AxisX))>1e-7*length||Math.Abs(d.Dot(frame.AxisY))>1e-7*length)continue;
@@ -328,23 +328,46 @@ namespace KotNode.Core
 
             double target=AtStation(path[index],rootFraction),best=double.PositiveInfinity;
             Point2 result=null;
-            void Check(int i)
+            void Check(int i,double shift=0)
             {
                 var s=path[i];
                 var a=Toe(s.A,onPipe?s.AlongPartA:s.AlongPlateA);
                 var b=Toe(s.B,onPipe?s.AlongPartB:s.AlongPlateB);
                 if(Math.Abs(a.Z-b.Z)<=tolerance||Math.Min(a.Z,b.Z)>tolerance||Math.Max(a.Z,b.Z)<-tolerance)return;
                 double t=Math.Max(0,Math.Min(1,a.Z/(a.Z-b.Z)));
-                double error=Math.Abs(AtStation(s,t)-target);
-                if(error>=best)return;
-                best=error;
-                result=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y));
+                double error=Math.Abs(AtStation(s,t)+shift-target);
+                if(error<best)
+                {
+                    best=error;
+                    result=new Point2(a.X+t*(b.X-a.X),a.Y+t*(b.Y-a.Y));
+                }
             }
             Check(index);
             for(int i=index-1;i>=0&&Connected(path[i],path[i+1])&&target-path[i].SourceTo.Value<=best;i--)
                 Check(i);
             for(int i=index+1;i<path.Count&&Connected(path[i-1],path[i])&&path[i].SourceFrom.Value-target<=best;i++)
                 Check(i);
+            if(ModelWelds.IsPipeEndFace(path[index].FaceKey))
+            {
+                int first=index,last=index;
+                while(first>0&&path[first-1].FaceKey==path[index].FaceKey)first--;
+                while(last+1<path.Count&&path[last+1].FaceKey==path[index].FaceKey)last++;
+                if(first<last&&Connected(path[last],path[first]))
+                {
+                    double period=path[last].SourceTo.Value-path[first].SourceFrom.Value;
+                    // A toe can cross the angular origin of an unbroken rim.
+                    for(int i=last;i>index&&target-(path[i].SourceTo.Value-period)<=best;i--)
+                    {
+                        if(i<last&&!Connected(path[i],path[i+1]))break;
+                        Check(i,-period);
+                    }
+                    for(int i=first;i<index&&path[i].SourceFrom.Value+period-target<=best;i++)
+                    {
+                        if(i>first&&!Connected(path[i-1],path[i]))break;
+                        Check(i,period);
+                    }
+                }
+            }
             return result;
         }
 
@@ -390,7 +413,7 @@ namespace KotNode.Core
                 }
                 // Adjacent segments can be cut at their common radial station.
                 var patch=new WeldCutPatch{WeldId=weld.Id,Root=root,Points=hits};
-                if(s.FaceKey==ModelWelds.PipeFitFaceKey)
+                if(s.FaceKey==ModelWelds.PipeFitFaceKey||ModelWelds.IsPipeEndFace(s.FaceKey))
                 {
                     if(fittedProfiles.Any(p=>PolygonChecks.Distance(p.Root,root)<1e-6&&
                         p.Points.Count==hits.Count&&hits.All(h=>p.Points.Any(q=>PolygonChecks.Distance(q,h)<1e-6))))

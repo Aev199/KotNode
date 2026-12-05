@@ -37,6 +37,14 @@ namespace KotNode.Core
 
     internal static partial class SpatialProjection
     {
+        static Profile WeldSupportProfile(PartDefinition plate,bool top)
+        {
+            var profile=Shape(plate);
+            if(top&&(plate.HasPlateSideBevel||plate.PolygonPlate?.PipeEdge?.Oblique!=null))
+                profile.Rings[0]=plate.PolygonPlate.UpperContour().Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+            return profile;
+        }
+
         // Intersect the physical primary faces in the support face's XY frame.
         // Clip each intersection against the real plate contour, including holes.
         internal static List<ModelWeldSegment> Contact(PartInstance primary,PartDefinition part,
@@ -44,9 +52,7 @@ namespace KotNode.Core
         {
             var result=new List<ModelWeldSegment>();
             if(plate.Kind!=PartKind.RectangularPlate&&plate.Kind!=PartKind.PolygonPlate)return result;
-            var profile=Shape(plate);
-            if(top&&(plate.HasPlateSideBevel||plate.PolygonPlate?.PipeEdge?.Oblique!=null))
-                profile.Rings[0]=plate.PolygonPlate.UpperContour().Points.Select(pt=>P(pt.X,pt.Y)).ToList();
+            var profile=WeldSupportProfile(plate,top);
             var frame=new RigidPlacement{Origin=support.Placement.ToWorld(new Vector3(0,0,top?profile.Length:0)),
                 AxisX=support.Placement.AxisX,AxisY=support.Placement.AxisY};
             var faces=new List<Face>();
@@ -330,6 +336,47 @@ namespace KotNode.Core
     {
         public const string PipeFitFaceKey="plate-fit:pipe-outside";
 
+        public const string BothPipeEndFaces="pipe-end:both";
+
+        internal static string PipeEndFaceKey(bool start,bool inner)
+            =>"pipe-end:"+(start?"start:":"end:")+(inner?"inner":"outer");
+
+        public static bool IsPipeEndFace(string key)
+            =>key!=null&&key.StartsWith("pipe-end:",StringComparison.Ordinal);
+
+        public static bool CanUsePipeEnd(AssemblyMark mark,Guid pipe,Guid plate)
+        {
+            PartKind? Kind(Guid id)
+            {
+                var instance=mark.Instances.FirstOrDefault(i=>i.Id==id);
+                return instance==null?null:mark.Parts.FirstOrDefault(p=>p.Id==instance.PartId)?.Kind;
+            }
+            var support=Kind(plate);
+            return Kind(pipe)==PartKind.Pipe&&(support==PartKind.RectangularPlate||support==PartKind.PolygonPlate);
+        }
+
+        // The combined path reserves one interval per contour even if the
+        // support clips parts of it. View selections keep the same meaning.
+        public static List<ModelWeldSegment> PairPipeEndContours(List<ModelWeldSegment> candidates)
+        {
+            var outer=candidates.Where(s=>IsPipeEndFace(s.FaceKey)&&s.FaceKey.EndsWith(":outer",StringComparison.Ordinal)).ToList();
+            var inner=candidates.Where(s=>IsPipeEndFace(s.FaceKey)&&s.FaceKey.EndsWith(":inner",StringComparison.Ordinal)).ToList();
+            if(outer.Count==0||inner.Count==0)return new List<ModelWeldSegment>();
+            var path=new List<ModelWeldSegment>(outer.Count+inner.Count);
+            foreach(var s in outer.Concat(inner))
+            {
+                double start=s.FaceKey.EndsWith(":inner",StringComparison.Ordinal)?.5:0;
+                path.Add(new ModelWeldSegment
+                {
+                    A=s.A,B=s.B,FaceKey=s.FaceKey,AlongPlate=s.AlongPlate,AlongPart=s.AlongPart,
+                    AlongPlateA=s.AlongPlateA,AlongPlateB=s.AlongPlateB,
+                    AlongPartA=s.AlongPartA,AlongPartB=s.AlongPartB,PlateNormal=s.PlateNormal,
+                    SourceFrom=start+s.SourceFrom/2,SourceTo=start+s.SourceTo/2
+                });
+            }
+            return path;
+        }
+
         static int PipeFitEdgeIndex(AssemblyMark mark,Guid pipe,Guid plate)
         {
             var fit=mark.PlateFits?.FirstOrDefault(r=>r.TargetInstanceId==plate);
@@ -530,6 +577,15 @@ namespace KotNode.Core
             if(fittedEdge>=0&&(faceKey==null||faceKey==PipeFitFaceKey))
                 return SpatialProjection.PipeFitContact(primary,primaryPart,support,supportPart.PolygonPlate,top,fittedEdge);
             if(faceKey==PipeFitFaceKey)return new List<ModelWeldSegment>();
+            if(faceKey==null||IsPipeEndFace(faceKey))
+            {
+                var ends=SpatialProjection.PipeEndContact(primary,primaryPart,support,supportPart,top);
+                if(faceKey==BothPipeEndFaces)
+                    return ends==null?new List<ModelWeldSegment>():PairPipeEndContours(ends);
+                if(faceKey!=null)
+                    return ends?.Where(s=>s.FaceKey==faceKey).ToList()??new List<ModelWeldSegment>();
+                if(ends!=null)return ends;
+            }
             return SpatialProjection.Contact(primary,primaryPart,support,supportPart,top,faceKey);
         }
     }

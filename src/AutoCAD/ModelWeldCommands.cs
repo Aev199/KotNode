@@ -46,8 +46,14 @@ namespace KotNode.AutoCAD
         {
             var choices=new List<Tuple<ModelWeldPath,List<ModelWeldSegment>>>();
             foreach(bool top in new[]{true,false})
-                foreach(var group in ModelWelds.Contact(mark,primary,support,top).GroupBy(s=>s.FaceKey))
+            {
+                var contacts=ModelWelds.Contact(mark,primary,support,top);
+                var both=ModelWelds.PairPipeEndContours(contacts);
+                if(both.Count>0)
+                    choices.Add(Tuple.Create(new ModelWeldPath{Top=top,FaceKey=ModelWelds.BothPipeEndFaces},both));
+                foreach(var group in contacts.GroupBy(s=>s.FaceKey))
                     choices.Add(Tuple.Create(new ModelWeldPath{Top=top,FaceKey=group.Key},group.ToList()));
+            }
             if(choices.Count==0)
             {
                 if(ModelWelds.IsPipeFitPair(mark,primary,support))
@@ -63,7 +69,10 @@ namespace KotNode.AutoCAD
             while(true)
             {
                 var choice=choices[index];
-                var result=Preview(ed,choice.Item2,"\nУчасток "+(index+1)+" из "+choices.Count+" [Accept/Next] <Accept>: ",true);
+                string contour=choice.Item1.FaceKey==ModelWelds.BothPipeEndFaces?" (оба контура торца)":
+                    ModelWelds.IsPipeEndFace(choice.Item1.FaceKey)?
+                        choice.Item1.FaceKey.EndsWith(":inner",StringComparison.Ordinal)?" (внутренний контур)":" (наружный контур)":"";
+                var result=Preview(ed,choice.Item2,"\nУчасток "+(index+1)+" из "+choices.Count+contour+" [Accept/Next] <Accept>: ",true);
                 if(result.Status==PromptStatus.None||result.StringResult=="Accept")return choice.Item1;
                 if(result.Status!=PromptStatus.OK)return null;
                 index=(index+1)%choices.Count;
@@ -109,11 +118,11 @@ namespace KotNode.AutoCAD
                 }
                 var views=EditableWeldViews(doc,tr,mark);
                 ViewAnnotationDrawing.CaptureOffsets(doc.Database,tr,views);
-                var other=ed.GetEntity("\nВыберите вторую деталь (для подгонки по трубе порядок выбора свободный): ");
+                var other=ed.GetEntity("\nВыберите вторую деталь (для пары трубы и листа порядок выбора свободный): ");
                 if(other.Status!=PromptStatus.OK)return;
                 Guid support=refs.FirstOrDefault(p=>p.Value.ObjectId==other.ObjectId).Key;
                 if(support==Guid.Empty||primary==support)throw new InvalidOperationException("Укажите другую деталь того же узла.");
-                if(ModelWelds.IsPipeFitPair(mark,support,primary))
+                if(ModelWelds.CanUsePipeEnd(mark,support,primary))
                 {
                     Guid pipe=support;
                     support=primary;
@@ -146,7 +155,7 @@ namespace KotNode.AutoCAD
                     path.TrimObstacles=form.Checked("trim")?(bool?)null:false;
                     pairArrays=canPair&&form.Checked("pair");graphicGap=form.Value("graphicGap");
                 }
-                mark.Schema=Math.Max(pipeFit?40:32,mark.Schema);
+                mark.Schema=Math.Max(ModelWelds.IsPipeEndFace(path.FaceKey)?49:pipeFit?40:32,mark.Schema);
                 if(mark.WeldDefinitions==null)mark.WeldDefinitions=new List<WeldDefinition>();
                 mark.WeldDefinitions.Add(definition);
                 var root=new WeldConnectionRule{SourcePrimaryId=primary,SourceSecondaryId=support,FixedSecondaryId=support,
