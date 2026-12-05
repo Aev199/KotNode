@@ -287,6 +287,11 @@ static class PlatePipeFitTests
         var top=front.Curves.Concat(front.CoincidentSources).Where(c=>c.SourceKey==topKey).ToList();
         Check(top.Count>2&&top.All(c=>Near(Radial(c.X1,c.Y1,plate.Thickness),150,.06)),
             "top view preserves the fitted rim identity and geometry");
+        var rimOrdinates=PartDetailLayout.SketchOrdinates(mark.Parts[2]).Where(o=>o.AlongX)
+            .Select(o=>o.Feature).Where(p=>Near(Radial(p.X,p.Y,plate.Thickness),150)).ToList();
+        Check(rimOrdinates.Count>0&&rimOrdinates.Max(p=>side*p.X)>=Enumerable.Range(0,101)
+            .Max(i=>side*cut.X(-80+1.6*i,plate.Thickness,left))-1e-6,
+            "the table sketch marks the exact deepest point of the upper elliptical rim");
         var fitAnchor=new ViewAnchor{Kind=ViewAnchorKind.EdgePoint,InstanceId=target.Id,SourceKey=topKey,Param=.5};
         var resolved=ViewAnnotations.ResolveAnchor(fitAnchor,front.Curves.Concat(front.CoincidentSources).ToList(),null,1,out _,mark:mark);
         Check(resolved!=null&&Near(Radial(resolved.X,resolved.Y,plate.Thickness),150,.06),

@@ -198,15 +198,23 @@ static class SheetAndRoleTests
         var hole=ViewLineOverrides.Chain(curves).Single(c=>c.SourceKey.Contains("roundhole:0"));
         Check(hole.Closed&&hole.Segments.All(c=>Math.Abs(Math.Sqrt(Math.Pow(c.X0-60,2)+Math.Pow(c.Y0-50,2))-12)<1e-7),
             "the generated sketch includes an accurate closed contour for the round hole");
+        var ordinates=PartDetailLayout.SketchOrdinates(plan.DetailSketches[2]);
+        Check(ordinates.Any(o=>o.AlongX&&o.Value==60&&o.Feature.Y==50)&&
+            ordinates.Any(o=>!o.AlongX&&o.Value==50&&o.Feature.X==60),
+            "table sketch locates the round hole on both axes from its actual center");
         var change=Json.Copy(a.Parts.Single(p=>p.Id==first.PartId));
         change.PolygonPlate.Outer[1].X=200;
         change.PolygonPlate.Outer[2].X=200;
         change.PolygonPlate.RoundHoles[0].Radius=14;
+        change.PolygonPlate.RoundHoles[0].Center.X=75;
         a.ReplaceDefinition(change.Id,change);
         plan=SheetNumbering.Details(nodes,sheet);
         Check(plan.DetailSketches.Count==2&&plan.Rows.Any(r=>r.Length==7&&r[3]=="200 × 100 × 12\nØ28"&&r[5]=="2")&&
             plan.Rows.Any(r=>r[0]=="7"&&r[3].EndsWith("Ø24")&&r[5]=="1"),
             "recalculation keeps the surviving position and updates the changed sketch's dimensions and hole diameter");
+        Check(plan.DetailSketches.Values.Select(p=>PartDetailLayout.SketchOrdinates(p)
+            .Single(o=>o.AlongX&&o.Feature.Y==50).Value).OrderBy(x=>x).SequenceEqual(new[]{60.0,75.0}),
+            "a changed hole ordinate updates one shared position without changing the surviving sketch");
         a.RemoveInstance(first.Id);
         a.RemoveInstance(a.Instances.Single(i=>i.Id!=rod.Id).Id);
         sheet.NodeIds.Remove(b.Id);

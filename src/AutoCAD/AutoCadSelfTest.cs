@@ -73,8 +73,11 @@ namespace KotNode.AutoCAD
                 using(var tr=db.TransactionManager.StartTransaction())
                 {
                     var node=new AssemblyMark{Code="TEST-DETAIL",Name="Проверка ведомости"};
-                    node.AddPart(new PartDefinition{Name="Пластина",Position="1",IncludeInSpec=true,Kind=PartKind.RectangularPlate,
-                        Plate=new RectangularPlateShape{Length=180,Width=100,Thickness=12}},new RigidPlacement());
+                    node.AddPart(new PartDefinition{Name="Пластина",Position="1",IncludeInSpec=true,Kind=PartKind.PolygonPlate,
+                        PolygonPlate=new PolygonPlateShape{Thickness=12,Outer=new List<Point2>{
+                            new Point2(0,0),new Point2(180,0),new Point2(180,100),new Point2(140,100),
+                            new Point2(140,75),new Point2(120,75),new Point2(120,100),new Point2(0,100)}}},
+                        new RigidPlacement());
                     var nodes=new DrawingNodes();nodes.Put(node);nodes.Schema=2;
                     var sheet=new DrawingSheet{Name="Лист 1",NodeIds=new List<Guid>{node.Id}};
                     nodes.Sheets.Add(sheet);
@@ -83,13 +86,19 @@ namespace KotNode.AutoCAD
                     AssemblyTableDrawing.WriteTag(table,tr,new AssemblyTableDrawing.TableTag{SheetId=sheet.Id,Kind=AssemblyTableDrawing.SheetDetailsKind});
 #pragma warning disable CS0618
                     var old=table.GetBlockTableRecordId(2,1,0);
-                    Assert(!old.IsNull&&table.Cells[2,3].TextString=="180 × 100 × 12","Detail table has a native sketch block and live dimensions",log);
+                    bool HasOrdinate(ObjectId id,string label)=>((BlockTableRecord)tr.GetObject(id,OpenMode.ForRead))
+                        .Cast<ObjectId>().Any(item=>tr.GetObject(item,OpenMode.ForRead) is MText text&&text.Contents==label);
+                    Assert(!old.IsNull&&table.Cells[2,3].TextString=="180 × 100 × 12"&&HasOrdinate(old,"120")&&HasOrdinate(old,"75"),
+                        "Detail table sketch contains the coordinates of the shaped cut",log);
                     AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
                     Assert(table.GetBlockTableRecordId(2,1,0)==old,"Refreshing unchanged detail geometry reuses the sketch block",log);
-                    nodes.Nodes.Single().Parts.Single().Plate.Length=200;
+                    var contour=nodes.Nodes.Single().Parts.Single().PolygonPlate.Outer;
+                    contour[1].X=contour[2].X=200;
+                    contour[5].X=contour[6].X=110;
                     AssemblyTableDrawing.UpdateSheetTables(db,tr,nodes);
-                    Assert(table.GetBlockTableRecordId(2,1,0)!=old&&table.Cells[2,3].TextString=="200 × 100 × 12",
-                        "Refreshing resized geometry replaces the native sketch in place",log);
+                    var updated=table.GetBlockTableRecordId(2,1,0);
+                    Assert(updated!=old&&table.Cells[2,3].TextString=="200 × 100 × 12"&&HasOrdinate(updated,"110")&&!HasOrdinate(updated,"120"),
+                        "Refreshing the table replaces the sketch and recalculates cut coordinates in place",log);
 #pragma warning restore CS0618
                     tr.Commit();
                 }

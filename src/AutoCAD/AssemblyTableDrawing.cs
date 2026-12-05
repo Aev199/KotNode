@@ -64,7 +64,10 @@ namespace KotNode.AutoCAD
         }
         static ObjectId SketchBlock(Database db,Transaction tr,PartDefinition part)
         {
-            string geometry=part.Kind==PartKind.RectangularPlate?KotNode.Core.Json.Write(part.Plate):KotNode.Core.Json.Write(part.PolygonPlate);
+            // Use a new cache key so refreshing an existing sheet replaces
+            // outline-only polygon sketch blocks too.
+            string geometry=part.Kind==PartKind.RectangularPlate?KotNode.Core.Json.Write(part.Plate):
+                "ordinates-v1:"+KotNode.Core.Json.Write(part.PolygonPlate);
             string name;
             using(var sha=SHA256.Create())
             {
@@ -86,7 +89,41 @@ namespace KotNode.AutoCAD
                     block.AppendEntity(curve);tr.AddNewlyCreatedDBObject(curve,true);
                 }
             }
+            var ordinates=PartDetailLayout.SketchOrdinates(part);
+            if(ordinates.Count>0)AppendOrdinates(db,tr,block,ordinates);
             return id;
+        }
+
+        static void AppendOrdinates(Database db,Transaction tr,BlockTableRecord block,List<PartDetailOrdinate> ordinates)
+        {
+            var style=ViewAnnotationDrawing.TextStyleId(db,tr);
+            Point3d At(Point2 p)=>new Point3d(p.X,p.Y,0);
+            void LeaderSegment(Point2 a,Point2 b)
+            {
+                using(var line=new Line(At(a),At(b)))
+                {
+                    line.SetDatabaseDefaults(db);
+                    line.Layer="0";line.ColorIndex=0;line.LineWeight=LineWeight.LineWeight013;
+                    block.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+                }
+            }
+            foreach(var ordinate in ordinates)
+            {
+                LeaderSegment(ordinate.Feature,ordinate.Bend);
+                LeaderSegment(ordinate.Bend,ordinate.End);
+                using(var label=new MText())
+                {
+                    label.SetDatabaseDefaults(db);
+                    label.Layer="0";label.ColorIndex=0;label.TextStyleId=style;
+                    label.Attachment=AttachmentPoint.MiddleRight;
+                    label.TextHeight=ordinate.TextHeight;label.Contents=ordinate.Label;
+                    label.Rotation=ordinate.AlongX?Math.PI/2:0;
+                    double gap=.2*ordinate.TextHeight;
+                    label.Location=new Point3d(ordinate.End.X-(ordinate.AlongX?0:gap),
+                        ordinate.End.Y-(ordinate.AlongX?gap:0),0);
+                    block.AppendEntity(label);tr.AddNewlyCreatedDBObject(label,true);
+                }
+            }
         }
 
         internal static Table RenderTable(Database db,Transaction tr,BlockTableRecord space,Table old,Point3d at,double scale,TablePlan plan)
