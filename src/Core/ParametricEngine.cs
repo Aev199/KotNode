@@ -613,6 +613,7 @@ namespace KotNode.Core
             if(draft.Parts.Any(PlateCorners.HasCuts))draft.Schema=Math.Max(draft.Schema,10);
             if(draft.Parts.Any(PlateCorners.HasFillets))draft.Schema=Math.Max(draft.Schema,11);
             if(draft.Parts.Any(BeamFlangeNotches.HasCuts))draft.Schema=Math.Max(draft.Schema,12);
+            if(draft.Parts.Any(BeamFlangeNotches.HasOpenEnd))draft.Schema=Math.Max(draft.Schema,43);
             if(RebarPathFormulas.HasBindings(draft))draft.Schema=Math.Max(draft.Schema,13);
             if(draft.PlacementRules.Any(r=>r.Kind==PlacementRuleKind.RectangularArray))draft.Schema=Math.Max(draft.Schema,14);
             if(draft.PlacementRules.Any(r=>(r.ExcludedCells?.Count??0)>0))draft.Schema=Math.Max(draft.Schema,21);

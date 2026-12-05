@@ -483,7 +483,7 @@ namespace KotNode.AutoCAD
                             {
                                 var b=def.IBeam;
                                 double geometric=2*b.Width*b.FlangeThickness+(b.Height-2*b.FlangeThickness)*b.WebThickness+(4-Math.PI)*b.RootRadius*b.RootRadius;
-                                double expected=geometric*b.Length-def.FlangeNotches.Sum(c=>c.Width*b.FlangeThickness*(BeamFlangeNotches.End(b,c)-BeamFlangeNotches.Start(b,c)));
+                                double expected=geometric*b.Length-def.FlangeNotches.Sum(c=>c.Width*b.FlangeThickness*(BeamFlangeNotches.End(def,c)-BeamFlangeNotches.Start(def,c)));
                                 double native=btr.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead) as Solid3d).Where(s=>s!=null).Sum(s=>s.MassProperties.Volume);
                                 Assert(Math.Abs(native-expected)<Math.Max(1e-4,expected*1e-8),"ACIS flange-notch volume matches nominal geometry minus local box",log);
                             }
@@ -817,6 +817,17 @@ namespace KotNode.AutoCAD
                             Assert(part.UnitMassKg()==mass,part.Kind+" takeoff retains original stock mass after ACIS slicing",log);
                             mark.AddPart(part,new RigidPlacement());
                         }
+                        var openBeam=new PartDefinition{Name="Двутавр с открытым вырезом",Kind=PartKind.IBeam,
+                            IBeam=new IBeamShape{Length=1000,Height=200,Width=120,WebThickness=8,FlangeThickness=10},
+                            EndCuts=new MemberEndTreatment{Start=new PlanarEndCut{AngleXDeg=Math.Atan(.5)*180/Math.PI}}};
+                        var bevelBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,openBeam),OpenMode.ForRead);
+                        var bevelBody=bevelBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        openBeam.FlangeNotches.Add(new BeamFlangeNotch{Wing=BeamWing.UpperNegative,OpenAtEnd=true,Length=40,Width=20});
+                        var openBlock=(BlockTableRecord)tr.GetObject(AssemblyDrawing.Geometry(cutDb,tr,openBeam),OpenMode.ForRead);
+                        var openBody=openBlock.Cast<ObjectId>().Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Solid3d>().Single();
+                        // The shoulder lies at Z=100 and the trimmed strip starts at Z=5 on average.
+                        Assert(Math.Abs(bevelBody.MassProperties.Volume-openBody.MassProperties.Volume-19000)<.01,
+                            "Native ACIS flange relief opens onto the inclined end",log);
                         var rib=new PartDefinition{Name="Ребро со скосами",Kind=PartKind.PolygonPlate,
                             PolygonPlate=new PolygonPlateShape{Thickness=12,
                                 Outer=new List<KotNode.Core.Point2>{new KotNode.Core.Point2(0,0),new KotNode.Core.Point2(200,0),

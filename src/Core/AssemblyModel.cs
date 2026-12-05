@@ -34,7 +34,7 @@ namespace KotNode.Core
             Guard.Require(!AnnotationScale.HasValue||(Schema>=22&&Guard.Finite(AnnotationScale.Value)&&AnnotationScale.Value>0&&AnnotationScale.Value<=1000),"Масштаб узла должен быть от 0 до 1000 и требует версии модели 22.");
             Guard.Require(!WeldSectionMinimumPaperMm.HasValue||(Schema>=25&&Guard.Finite(WeldSectionMinimumPaperMm.Value)&&WeldSectionMinimumPaperMm.Value>=0&&WeldSectionMinimumPaperMm.Value<=20),"Минимальный катет изображения должен быть от 0 до 20 мм на бумаге и требует версии модели 25.");
             // Schema 5 is reserved for the multi-node legacy-reader sentinel.
-            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
+            Guard.Require((Schema == 1 || Schema == 2 || Schema == 3 || Schema == 4 || Schema == 6 || Schema == 7 || Schema == 8 || Schema == 9 || Schema == 10 || Schema == 11 || Schema == 12 || Schema == 13 || Schema == 14 || Schema == 15 || Schema == 16 || Schema == 17 || Schema == 18 || Schema == 19 || Schema == 20 || Schema == 21 || Schema == 22 || Schema == 23 || Schema == 24 || Schema == 25 || Schema == 26 || Schema == 27 || Schema == 28 || Schema == 29 || Schema == 30 || Schema == 31 || Schema == 32 || Schema == 33 || Schema == 34 || Schema == 35 || Schema == 36 || Schema == 37 || Schema == 38 || Schema == 39 || Schema == 40 || Schema == 41 || Schema == 42 || Schema == 43) && Id != Guid.Empty && Guard.Text(Code) && Guard.Text(Name), "Неверная марка или версия модели.");
             Guard.Require(Parts != null && Instances != null, "Отсутствует состав марки.");
             Guard.Require(LayoutOrigin==null||(Schema>=4&&LayoutOrigin.IsFinite()&&Math.Abs(LayoutOrigin.Z)<1e-8),"Размещение узла требует версии модели 4 и мировой XY.");
             Guard.Require(Schema>=2||WeldDefinitions==null||WeldDefinitions.Count==0,"Определения швов требуют версии модели 2.");
@@ -54,6 +54,7 @@ namespace KotNode.Core
                 Guard.Require(Schema>=38||!p.HasMovingPlateCorners,"Обработка скошенных углов требует модели версии 38.");
                 Guard.Require(Schema>=37||!p.HasPlateSideBevel,"Скос листа требует модели версии 37.");
                 Guard.Require(Schema>=12||!BeamFlangeNotches.HasCuts(p),"Местные вырезы двутавров требуют версии модели 12.");
+                Guard.Require(Schema>=43||!BeamFlangeNotches.HasOpenEnd(p),"Вырезы, открытые к торцу двутавра, требуют версии модели 43.");
                 Guard.Require(Schema>=11||!PlateCorners.HasFillets(p),"Скругления листа требуют версии модели 11.");
                 Guard.Require(Schema>=10||!PlateCorners.HasCuts(p),"Обработка углов листа требует версии модели 10.");
                 Guard.Require(Schema>=6||!p.UsesPlateBlank,"Учёт листовой заготовки требует версии модели 6.");
@@ -117,6 +118,7 @@ namespace KotNode.Core
             if(PlateCorners.HasCuts(part))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(part))draft.Schema=Math.Max(draft.Schema,11);
             if(BeamFlangeNotches.HasCuts(part))draft.Schema=Math.Max(draft.Schema,12);
+            if(BeamFlangeNotches.HasOpenEnd(part))draft.Schema=Math.Max(draft.Schema,43);
             draft.Validate();
             Schema=draft.Schema;
             Parts.Add(part);
@@ -151,6 +153,7 @@ namespace KotNode.Core
             if(PlateCorners.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,10);
             if(PlateCorners.HasFillets(copy))draft.Schema=Math.Max(draft.Schema,11);
             if(BeamFlangeNotches.HasCuts(copy))draft.Schema=Math.Max(draft.Schema,12);
+            if(BeamFlangeNotches.HasOpenEnd(copy))draft.Schema=Math.Max(draft.Schema,43);
             draft.Validate();
             Schema=draft.Schema;
             Parts[index] = copy;

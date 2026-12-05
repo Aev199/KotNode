@@ -377,7 +377,7 @@ namespace KotNode.AutoCAD
                             if(!BeamFlangeNotches.Positive(notch.Wing)&&point.X== -part.IBeam.Width/2)point.X-=margin;
                             point.Y+=point.Y>(BeamFlangeNotches.Upper(notch.Wing)?part.IBeam.Height/2-part.IBeam.FlangeThickness/2:-part.IBeam.Height/2+part.IBeam.FlangeThickness/2)?margin:-margin;
                         }
-                        double a=BeamFlangeNotches.Start(part.IBeam,notch),b=BeamFlangeNotches.End(part.IBeam,notch);
+                        double a=BeamFlangeNotches.Start(part,notch),b=BeamFlangeNotches.End(part,notch);
                         if(a==0)a-=margin;if(b==part.IBeam.Length)b+=margin;
                         using(var cut=Extrude(Ring(rectangle),b-a))
                         {

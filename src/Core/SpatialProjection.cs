@@ -220,15 +220,15 @@ namespace KotNode.Core
             }
             foreach(var notch in part.FlangeNotches)
             {
-                var rectangle=BeamFlangeNotches.Rectangle(beam,notch);
+                var shoulder=BeamFlangeNotches.Shoulder(beam,notch);
                 foreach(bool start in new[]{true,false})
                 {
-                    double z=start?BeamFlangeNotches.Start(beam,notch):BeamFlangeNotches.End(beam,notch);
+                    double z=start?BeamFlangeNotches.Start(part,notch):BeamFlangeNotches.End(part,notch);
                     double boundary=zones.SelectMany(zone=>new[]{zone.Start,zone.End}).OrderBy(v=>Math.Abs(v-z)).First();
                     if(Math.Abs(boundary-z)<=E)z=boundary;
                     if(z==0||z==beam.Length)continue;
                     string role="notch:"+notch.Id.ToString("N")+":shoulder:"+(start?"start":"end");
-                    var points=rectangle.Select(p=>world(P(p.X,p.Y),z)).ToList();
+                    var points=shoulder.Select(p=>world(P(p.X,p.Y),z)).ToList();
                     own.Add(new Face(points){CutKey=Source(part,"cut:"+role)});
                     for(int j=0;j<points.Count;j++)AddEdge(candidates,points[j],points[(j+1)%points.Count],inst.Id,section,Source(part,role+":edge:"+j));
                 }

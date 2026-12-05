@@ -12,9 +12,58 @@ static class BeamFlangeNotchTests
     static void Reject(Action action,string text){bool bad=false;try{action();}catch(InvalidDataException){bad=true;}Check(bad,text);}
     static PartDefinition Beam(double root=0)=>new PartDefinition{Name="Двутавр",Position="1",IncludeInSpec=true,Kind=PartKind.IBeam,IBeam=new IBeamShape{Height=200,Width=120,WebThickness=8,FlangeThickness=10,RootRadius=root,Length=1000}};
     static BeamFlangeNotch Notch(BeamWing wing=BeamWing.UpperPositive,bool start=true,double offset=100,double length=200,double width=20)=>new BeamFlangeNotch{Wing=wing,FromStart=start,Offset=offset,Length=length,Width=width};
-    static AssemblyMark Mark(PartDefinition part){var mark=new AssemblyMark();mark.AddPart(part,new RigidPlacement());return mark;}
+    static AssemblyMark Mark(PartDefinition part){var mark=new AssemblyMark{Schema=MemberEndCuts.HasCuts(part)?3:1};mark.AddPart(part,new RigidPlacement());return mark;}
     static double Area(ParametricProjection.Result result)=>result.Sections.Sum(s=>s.Loops.Sum(loop=>Math.Abs(loop.Sum(c=>c.X0*c.Y1-c.X1*c.Y0))/2));
     static ParametricProjection.Result Section(AssemblyMark m,double z)=>ParametricProjection.BuildStable(m,new RigidPlacement{Origin=new Vector3(0,0,z)},true,true);
+    static void OpenNotches()
+    {
+        double angle=Math.Atan(.5)*180/Math.PI;
+        foreach(bool start in new[]{true,false})
+        {
+            var beam=Beam();
+            var plane=new PlanarEndCut{AngleXDeg=start?angle:-angle};
+            beam.EndCuts=start?new MemberEndTreatment{Start=plane}:new MemberEndTreatment{End=plane};
+            double inside=start?30:970;
+            double full=start?75:925;
+            double past=start?110:890;
+            double baseline=Area(Section(Mark(beam),inside));
+            var notch=Notch(BeamWing.UpperNegative,start,offset:0,length:40);
+            notch.OpenAtEnd=true;beam.FlangeNotches.Add(notch);
+            var mark=Mark(beam);
+            Check(mark.Schema==43&&Near(BeamFlangeNotches.Start(beam,notch),start?0:900)&&
+                Near(BeamFlangeNotches.End(beam,notch),start?100:1000),"opening reaches the actual oblique "+(start?"start":"end"));
+            Check(Near(Area(Section(mark,inside)),baseline-200)&&Near(Area(Section(mark,full)),3640)&&
+                Near(Area(Section(mark,past)),3840),"closed sections remove only the flange strip on both sides of the oblique cut limit");
+            var old=Json.Copy(mark);old.Schema=42;Reject(old.Validate,"older model schema cannot silently reinterpret an open notch");
+            string cutField=start?"EndCuts.Start.AngleXDeg":"EndCuts.End.AngleXDeg";
+            mark.Parameters.Add(new MarkParameter{Name="Slope_angle",Value=start?45:-45});
+            mark.Bindings.Add(new PartBinding{PartId=beam.Id,Property=cutField,Formula="Slope_angle"});
+            var family=new NodeFamilyTemplate{Name="Вырез у косого торца",Mark=mark};
+            var variant=NodeFamilyLibrary.Instantiate(Json.Copy(family),"TEST",null);
+            var part=variant.Mark.Parts.Single();var restored=part.FlangeNotches.Single();
+            Check(restored.Id==notch.Id&&restored.OpenAtEnd&&
+                Near(start?BeamFlangeNotches.End(part,restored):BeamFlangeNotches.Start(part,restored),start?160:840),
+                "opening keeps its ID and follows the changed inclined plane in a family");
+        }
+
+        var corner=NodeFamilyLibrary.BuiltIn().First(f=>f.Mark.WalerCorner!=null);
+        var variantCorner=NodeFamilyLibrary.Instantiate(corner,"OPEN",null);
+        var markCorner=variantCorner.Mark;
+        var instance=markCorner.Instances.Single(i=>i.Id==markCorner.WalerCorner.First.Beams[0]);
+        var update=Json.Copy(markCorner.Parts.Single(p=>p.Id==instance.PartId));
+        var open=Notch(BeamWing.LowerNegative,offset:0,length:35);
+        open.OpenAtEnd=true;update.FlangeNotches.Add(open);
+        markCorner.ReplaceDefinition(update.Id,update);
+        double initial=BeamFlangeNotches.End(update,open);
+        markCorner.Parameters.Single(p=>p.Name=="Angle").Value=120;
+        ParametricEngine.Solve(markCorner);
+        var revised=markCorner.Parts.Single(p=>p.Id==update.Id);
+        Check(BeamFlangeNotches.End(revised,revised.FlangeNotches.Single())<initial&&
+            ParametricProjection.BuildStable(markCorner,variantCorner.Views[0].Frame,false,true).Curves.Any(c=>
+                c.InstanceId==instance.Id&&c.SourceKey.Contains("notch:"+open.Id.ToString("N"))),
+            "notch tracks the solved waler miter and exposes stable source edges in plan");
+    }
+
     public static void Run()
     {
         foreach(BeamWing wing in Enum.GetValues(typeof(BeamWing)))foreach(bool start in new[]{true,false})
@@ -79,7 +128,7 @@ static class BeamFlangeNotchTests
         Check(missing==0&&!applied.Any(c=>c.SourceKey==oldEdge.SourceKey),"manual edit of untouched original edge survives adding notch zones");
         beam=Beam();notch=Notch(start:false,offset:50);beam.FlangeNotches.Add(notch);m=Mark(beam);
         m.Parameters.Add(new MarkParameter{Name="L",Value=1200});m.Bindings.Add(new PartBinding{PartId=beam.Id,Property="IBeam.Length",Formula="L"});ParametricEngine.Solve(m);
-        Check(Near(BeamFlangeNotches.Start(m.Parts[0].IBeam,m.Parts[0].FlangeNotches[0]),950),"end-referenced notch follows changed stock length");
+        Check(Near(BeamFlangeNotches.Start(m.Parts[0],m.Parts[0].FlangeNotches[0]),950),"end-referenced notch follows changed stock length");
         var duplicate=Json.Copy(m.Bindings[0]);duplicate.Property=BeamFlangeNotches.BindingPrefix(notch.Id)+"Width";duplicate.Formula="10";m.Bindings.Add(duplicate);m.Bindings.Add(Json.Copy(duplicate));
         Reject(()=>ParametricEngine.Solve(m),"multiple formula owners for same notch dimension rejected");
         beam=Beam();beam.FlangeNotches.Add(Notch());beam.FlangeNotches.Add(Json.Copy(beam.FlangeNotches[0]));Reject(beam.Validate,"duplicate notch identity rejected");
@@ -92,6 +141,7 @@ static class BeamFlangeNotchTests
         Check(Near(Area(Section(m,100)),3640),"cut at opposite end does not forbid notch at unchanged flat start");
         beam=Beam();beam.EndCuts=new MemberEndTreatment{Start=new PlanarEndCut()};beam.FlangeNotches.Add(Notch(offset:0));m=new AssemblyMark{Schema=3};m.AddPart(beam,new RigidPlacement());
         Check(Near(Area(Section(m,100)),3640),"zero-angle zero-offset treatment does not block flat-end notch");
+        OpenNotches();
         Console.WriteLine(checks+" beam-flange notch checks passed");
     }
 }

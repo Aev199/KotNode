@@ -25,7 +25,9 @@ namespace KotNode.Core
             if(value is IEnumerable list)return Record(list.Cast<object>().Select(Canonical).ToArray());
             if(value.GetType().IsPrimitive||value is decimal)return Convert.ToString(value,CultureInfo.InvariantCulture);
             return Record(value.GetType().GetProperties(BindingFlags.Public|BindingFlags.Instance)
-                .Where(p=>p.CanRead&&p.CanWrite&&p.GetIndexParameters().Length==0).OrderBy(p=>p.Name,StringComparer.Ordinal)
+                .Where(p=>p.CanRead&&p.CanWrite&&p.GetIndexParameters().Length==0&&
+                    !(value is BeamFlangeNotch notch&&!notch.OpenAtEnd&&p.Name==nameof(BeamFlangeNotch.OpenAtEnd)))
+                .OrderBy(p=>p.Name,StringComparer.Ordinal)
                 .Select(p=>Record(p.Name,Canonical(p.GetValue(value,null)))).ToArray());
         }
         static string Bar(RebarShape bar)
